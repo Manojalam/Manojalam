@@ -18,7 +18,8 @@ import { TemplateValueEditor } from "./TemplateValueEditor";
 import { SutraLookup } from "./SutraLookup";
 
 export function FillCardDialog({ nodeId, onClose, embedded = false }: { nodeId: string; onClose: () => void; embedded?: boolean }) {
-  const [currentId, setCurrentId] = useState(nodeId);
+  const [dialogNodeId, setCurrentId] = useState(nodeId);
+  const currentId = embedded ? nodeId : dialogNodeId;
   const node = useCanvasStore(state => state.nodes.find(item => item.id === currentId));
   const savedTemplate = useCanvasStore(state => state.settings.cardTemplates?.find(item => item.id === node?.data.cardTemplateId));
   const template = savedTemplate ?? normalizeCardTemplates([node?.data.cardTemplateSnapshot])[0];

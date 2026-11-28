@@ -70,6 +70,7 @@ interface UIState {
   setRelationshipDiagramItemSelection: (selection: RelationshipDiagramItemSelection | null) => void;
   selectedTableCell: { nodeId: string; columnId: string; rowId: string } | null;
   fillingTableColumn: { nodeId: string; columnId: string; rowId?: string } | null;
+  pinnedCardNodeId: string | null;
   fillingCardNodeId: string | null;
   setFillingCardNodeId: (id: string | null) => void;
   boardExportRequest: BoardExportRequest | null;
@@ -216,8 +217,9 @@ export const useUIStore = create<UIState>((set, get) => ({
   tableTextCell: null,
   fillingTableColumn: null,
   templateTextTarget: null,
+  pinnedCardNodeId: null,
   fillingCardNodeId: null,
-  setFillingCardNodeId: (id) => set({ fillingCardNodeId: id }),
+  setFillingCardNodeId: (id) => set({ fillingCardNodeId: id, pinnedCardNodeId: null }),
   boardExportRequest: null,
   openBoardExport: (request = {}) => set({
     boardExportRequest: {

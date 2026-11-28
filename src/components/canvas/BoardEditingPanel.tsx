@@ -58,7 +58,7 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
   const candidate = selected.length === 1 ? selected[0] : undefined;
   const noteImageId = candidate?.type === "image" ? candidate.id : typeof candidate?.data.imageNotesFor === "string" || typeof candidate?.data.noteForAttachmentId === "string" ? String(candidate.data.noteForNodeId) : undefined;
   const noteAttachmentId = typeof candidate?.data.noteForAttachmentId === "string" ? candidate.data.noteForAttachmentId : undefined;
-  const card = nodes.find(node => node.id === ui.fillingCardNodeId) ?? (candidate?.data.cardTemplateId ? candidate : undefined);
+  const card = nodes.find(node => node.id === ui.pinnedCardNodeId) ?? (candidate?.data.cardTemplateId ? candidate : undefined) ?? nodes.find(node => node.id === ui.fillingCardNodeId);
   const target = ui.fillingTableColumn;
   const table = normalizeTable(nodes.find(node => node.id === target?.nodeId)?.data.table);
   const cell = target && table.columns.some(column => column.id === target.columnId) && table.rows.some(row => row.id === target.rowId);
@@ -112,8 +112,9 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
         const keepMatrixTab = state.propertiesTab === "specific" && !next.selectedEdgeIds.length
           && selectedNodes.length > 0
           && selectedNodes.every(item => objectPropertiesLabel(item, next.nodes, next.edges) === "Matrix");
-        if (!state.fillingCardNodeId && !keepMatrixTab) useUIStore.setState({ propertiesTab: node?.data.cardTemplateId ? "template" : "style" });
+        if (!state.pinnedCardNodeId && !keepMatrixTab) useUIStore.setState({ propertiesTab: node?.data.cardTemplateId ? "template" : "style" });
       }
+      if (state.fillingCardNodeId && !next.selectedNodeIds.includes(state.fillingCardNodeId)) useUIStore.setState({ fillingCardNodeId: null });
       if (state.tableTextCell && !next.selectedNodeIds.includes(state.tableTextCell.nodeId)) useUIStore.setState({ tableTextCell: null });
       if (state.selectedTableCell && !next.selectedNodeIds.includes(state.selectedTableCell.nodeId)) useUIStore.setState({ selectedTableCell: null });
       if (state.fillingTableColumn && !next.selectedNodeIds.includes(state.fillingTableColumn.nodeId)) useUIStore.setState({ fillingTableColumn: null });
@@ -122,7 +123,7 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
       const key = (state: typeof next) => state.fillingCardNodeId || (state.fillingTableColumn ? JSON.stringify(state.fillingTableColumn) : "");
       if (key(next) && key(next) !== key(previous) && next.propertiesTab !== "text") useUIStore.setState({ propertiesTab: "template" });
     });
-    return () => { selection(); filling(); useUIStore.setState({ fillingTableColumn: null, selectedTableCell: null, tableTextCell: null, fillingCardNodeId: null, objectToolsHost: null }); };
+    return () => { selection(); filling(); useUIStore.setState({ fillingTableColumn: null, selectedTableCell: null, tableTextCell: null, fillingCardNodeId: null, pinnedCardNodeId: null, objectToolsHost: null }); };
   }, []);
   const close = () => { ui.setBoardPanel(null); ui.setLayoutPanelOpen(false); ui.setLayersPanelOpen(false); ui.setFillingCardNodeId(null); useUIStore.setState({ fillingTableColumn: null }); };
   const tabs: { id: typeof ui.propertiesTab; label: string }[] = [
@@ -163,7 +164,8 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
     {ui.boardPanel === "board" && !auxiliary && <div className="min-h-0 flex-1 overflow-y-auto"><CanvasInspector boardOnly /></div>}
     <div id="properties-template" role="tabpanel" aria-label="Template" className={editing && activeTab === "template" ? "min-h-0 flex-1 overflow-y-auto" : "hidden"}>
       <TemplateLauncher />
-      {card && !cell && <button className="m-2 flex shrink-0 items-center gap-1 text-xs" aria-label="Keep this template open" aria-pressed={!!ui.fillingCardNodeId} onClick={() => ui.setFillingCardNodeId(ui.fillingCardNodeId ? null : card.id)}><Pin size={12} />Keep open while copying</button>}
+      {card && !cell && <button className="m-2 flex shrink-0 items-center gap-1 text-xs" aria-label="Keep this template open" aria-pressed={!!ui.pinnedCardNodeId} onClick={() => useUIStore.setState({ pinnedCardNodeId: ui.pinnedCardNodeId ? null : card.id })}><Pin size={12} />Keep open while copying</button>}
+      {ui.pinnedCardNodeId && card && card.id !== candidate?.id && <p className="px-3 text-xs text-muted-foreground">Showing the pinned object’s template. Turn off “Keep open while copying” to follow your selection.</p>}
       {cell ? <TableCellFillPanel /> : card ? <FillCardDialog embedded key={card.id} nodeId={card.id} onClose={() => { ui.setFillingCardNodeId(null); useUIStore.setState({ propertiesTab: "style" }); }} /> : null}
     </div>
     <div role="tabpanel" id={`properties-${activeTab === "template" ? "style" : activeTab}`} aria-label={specific && activeTab === "specific" ? specific : activeTab} className={editing && activeTab !== "template" ? "min-h-0 flex-1 overflow-y-auto" : "hidden"}>
