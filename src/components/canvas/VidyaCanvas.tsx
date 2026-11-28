@@ -1,4 +1,5 @@
 "use client";
+import { rememberObjectStyle, withRememberedObjectStyle } from "@/lib/canvas/remembered-object-style";
 import { boardNodeRect, resizeAlignmentGuides } from "@/lib/canvas/resize-alignment-guides";
 import { useBoardAppearance } from "./useBoardAppearance";
 import { clearBoardSearchHighlight, highlightBoardSearch, observeBoardSearch } from "@/lib/canvas/search-highlight";
@@ -343,6 +344,13 @@ function VidyaCanvasInner({
   const { screenToFlowPosition, fitView, setCenter, zoomTo, getViewport, setViewport: setFlowViewport } = useReactFlow();
   const updateNodeInternals = useUpdateNodeInternals();
   const [spacePressed, setSpacePressed] = useState(false);
+  useEffect(() => useCanvasStore.subscribe((state, previous) => {
+    if (state.selectedNodeIds.length !== 1 || state.board?.accessRole === "viewer") return;
+    const id = state.selectedNodeIds[0];
+    const node = state.nodes.find(item => item.id === id);
+    const old = previous.nodes.find(item => item.id === id);
+    if (node && (previous.selectedNodeIds[0] !== id || node.data !== old?.data)) rememberObjectStyle(node);
+  }), []);
   const [guides, setGuides] = useState<Guides>({ h: [], v: [] });
   const [reparentTargetId, setReparentTargetId] = useState<string | null>(null);
   const pinchRef = useRef<{
@@ -1825,6 +1833,7 @@ function VidyaCanvasInner({
       }
 
       if (newNode) {
+        newNode = withRememberedObjectStyle(newNode);
         setNodes((nds) => {
           const next = [...nds.map(node => ({ ...node, selected: false })), { ...newNode!, selected: true }];
           const placements = resolveInsertedNodeCollisions(next, newNode!.id);
