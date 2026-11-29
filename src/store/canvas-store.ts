@@ -1,4 +1,5 @@
 "use client";
+import { migrateSutraLinks } from "@/lib/sanskrit/migrate-sutra-links";
 import { boardSearchText, boardSearchMatches } from "@/lib/canvas/board-search";
 import { useUIStore } from "./ui-store";
 import { attachmentImageNode } from "@/lib/canvas/attachment-image-node";
@@ -2182,6 +2183,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   setBoard: (board) => {
     cancelPendingLayoutReflows();
+    const sutraMigration = migrateSutraLinks(board.content);
+    if (sutraMigration.changed) board = { ...board, content: sutraMigration.content };
     const rawSettings = board.content.settings ?? DEFAULT_BOARD_SETTINGS;
     const layers = normalizeCanvasLayers(board.content.layers);
     const persistedNodes = normalizePersistedNodes(board.content.nodes);
@@ -2335,7 +2338,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         settings,
       },
     };
-    const migrationRequired = cardContentMigrationRequired || relationshipMigrationRequired
+    const migrationRequired = sutraMigration.changed || cardContentMigrationRequired || relationshipMigrationRequired
       || structuralMigrationRequired
       || hierarchyMigrationRequired
       || styledBoard.migrationRequired
