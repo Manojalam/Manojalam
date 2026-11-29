@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import puppeteer from 'puppeteer-core';
+const browser = await puppeteer.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
+const page = await browser.newPage(); page.setDefaultTimeout(10000);
+const base = process.env.BOARD_TEST_URL ?? 'http://localhost:3095';
+try {
+ await page.setViewport({width:1500,height:1000}); await page.goto(base);
+ await page.evaluate(async()=>{
+ const template={id:'clear-test',name:'Clear test',rows:[{id:'r',indent:0,fields:[{id:'group',label:'Parts',kind:'multipart',color:'#ffffff',parts:[{id:'answer',label:'Answer',kind:'sutra',color:'#ffffff'},{id:'last',label:'Last part',kind:'text',color:'#ffffff'}]}]}],style:{fillColor:'',borderColor:'',textColor:'#ffffff',fontSize:22,lineSpacing:1.5,width:400}};
+ const sections=[{id:'one',values:{answer:{text:'३.४.८९ मेर्निः',href:'https://ashtadhyayi.com/sutraani/3/4/89'}},extraRows:['Extra note'],rowRepeats:[{id:'rep',rowId:'r',values:{answer:{text:'३.४.८९ मेर्निः',href:'https://ashtadhyayi.com/sutraani/3/4/89'}}}]},{id:'two',values:{answer:{text:'Second section'}},extraRows:[]}];
+ const db=await new Promise(resolve=>{const r=indexedDB.open('manojalam-guest-boards',1);r.onupgradeneeded=()=>r.result.createObjectStore('boards',{keyPath:'id'});r.onsuccess=()=>resolve(r.result);});
+ await new Promise(resolve=>{const tx=db.transaction('boards','readwrite');tx.oncomplete=resolve;tx.objectStore('boards').put({id:'guest-clear-template',title:'Clear test',storageMode:'local',accessRole:'owner',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),content:{nodes:[{id:'object',type:'shape',position:{x:150,y:150},style:{width:400,height:300},data:{text:'३.४.८९ मेर्निः',href:'https://ashtadhyayi.com/sutraani/3/4/89',href:'https://example.com/docs',cardTemplateId:template.id,cardTemplateSnapshot:template,cardSections:sections}}],edges:[],settings:{cardTemplates:[template]},viewport:{x:0,y:0,zoom:1}}});});db.close();
+ });
+ await page.goto(base+'/app/boards/guest-clear-template',{waitUntil:'networkidle0'});
+
+ await page.waitForSelector('[data-id="object"] a[href="https://ashtadhyayi.com/sutraani/3/4/89"]');
+ const links=await page.$$eval('[data-id="object"] a[href="https://ashtadhyayi.com/sutraani/3/4/89"]',els=>els.map(e=>e.textContent));
+ assert.ok(links.length>=2);assert.ok(links.every(text=>text==='मेर्निः ३.४.८९'));
+ await page.click('[data-id="object"]');
+ await page.waitForSelector('[data-card-fill-panel]');
+ const row='details[aria-label="Row 1 repeat 1"]';
+ await page.$eval(row,e=>{e.open=true;});
+ await page.waitForSelector(row+' [role=textbox]');
+ assert.equal(await page.$eval(row+' [role=textbox]',e=>e.textContent),'मेर्निः ३.४.८९');
+ console.log('PASS: loading a saved board backfills canvas and repeated Template panel values');
+}finally{await browser.close();}
