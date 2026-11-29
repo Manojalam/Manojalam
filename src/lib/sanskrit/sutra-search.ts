@@ -32,7 +32,7 @@ export function searchSutras(entries: SutraEntry[], query: string): SutraEntry[]
 
 export function sutraFieldValue(entry: SutraEntry) {
   return {
-    text: `${entry.number.replace(/[0-9]/g, digit => String.fromCharCode(0x966 + Number(digit)))} ${entry.text}`,
+    text: `${entry.text} ${entry.number.replace(/[0-9]/g, digit => String.fromCharCode(0x966 + Number(digit)))}`,
     href: `https://ashtadhyayi.com/sutraani/${entry.number.replace(/\./g, "/")}`,
   };
 }

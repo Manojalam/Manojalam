@@ -21,6 +21,7 @@ try {
  await page.click('details[aria-label="Row 1"] > summary');
 
  const search='details[aria-label="Row 1"] input[role=combobox]';
+ await page.waitForSelector(search);
  await page.focus(search);await page.keyboard.type('3.4.');
  await page.waitForSelector('[role=option]');
  const first=await page.$eval('[role=option]',e=>e.id);
@@ -30,11 +31,13 @@ try {
  assert.notEqual(await page.evaluate(()=>document.activeElement.id),first);
  await page.keyboard.down('Shift');await page.keyboard.press('Tab');await page.keyboard.up('Shift');
  assert.equal(await page.evaluate(()=>document.activeElement.id),first);
- const selected=await page.$eval('[role=option]',e=>e.textContent.trim().split(/\s+/)[0]);
+ const selected=await page.$eval('[role=option]',e=>e.textContent.trim().replace(/\s+/g,' '));
+ assert.match(selected, /[0-9]+\.[0-9]+\.[0-9]+$/);
  await page.keyboard.press('Enter');
  await page.waitForFunction(()=>document.activeElement?.getAttribute('role')==='textbox'&&document.activeElement.getAttribute('aria-label')==='Answer');
  assert.equal(await page.$('[role=listbox]'),null);
  assert.ok(await page.$eval('details[aria-label="Row 1"] [role=textbox]',e=>e.innerHTML.includes('ashtadhyayi.com')));
+ assert.equal(await page.$eval('details[aria-label="Row 1"] [role=textbox] a[href*="ashtadhyayi.com"]',e=>e.textContent.trim().replace(/\s+/g,' ')), selected.replace(/[0-9]/g,d=>String.fromCharCode(0x966+Number(d))));
  await page.keyboard.press('Tab');
  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),'Answer link');
  await page.keyboard.press('Tab');
