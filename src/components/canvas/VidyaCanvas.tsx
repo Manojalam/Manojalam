@@ -2205,7 +2205,46 @@ function VidyaCanvasInner({
     longPressPanRef.current = null;
   }, []);
 
+  // Resolve modified object clicks before child editors replace the selection.
+  const modifiedObjectClick = useRef<{ id: string; x: number; y: number } | null>(null);
+  const captureObjectSelection = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    modifiedObjectClick.current = null;
+    if (event.button !== 0 || !(event.shiftKey || event.ctrlKey || event.metaKey)) return false;
+    const ui = useUIStore.getState();
+    if (!canEdit || ui.presentationMode || ui.relationshipSelection || ui.activeTool !== "select") return false;
+    const target = event.target instanceof Element ? event.target : null;
+    const element = target?.closest<HTMLElement>(".react-flow__node[data-id]");
+    if (!element || !target) return false;
+    const moveHandle = target.closest('[aria-label="Move object"], [aria-label="Move table"]');
+    if (!moveHandle && target.closest('button, input, textarea, select, a[href], .react-flow__handle, .react-flow__resize-control, [data-template-toggle]')) return false;
+    const state = useCanvasStore.getState();
+    const node = state.nodes.find(item => item.id === element.dataset.id);
+    if (!node || node.selectable === false || isNodeLocked(node, canvasLayerById(state.layers))) return false;
+    const singleSelected = state.selectedNodeIds.length === 1 && state.selectedNodeIds[0] === node.id;
+    const editor = target.closest('[contenteditable="true"]');
+    if (event.shiftKey && !event.ctrlKey && !event.metaKey && singleSelected && !moveHandle
+      && (node.type === "table" || (editor && editor.contains(document.activeElement)))) return false;
+    modifiedObjectClick.current = { id: node.id, x: event.clientX, y: event.clientY };
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }, [canEdit]);
+  const onObjectClickCapture = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    const click = modifiedObjectClick.current;
+    modifiedObjectClick.current = null;
+    if (!click) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (Math.hypot(event.clientX - click.x, event.clientY - click.y) > 5) return;
+    useCanvasStore.setState(state => {
+      const ids = new Set(state.selectedNodeIds);
+      if (ids.has(click.id)) ids.delete(click.id); else ids.add(click.id);
+      return { nodes: state.nodes.map(node => node.selected === ids.has(node.id) ? node : { ...node, selected: ids.has(node.id) }), selectedNodeIds: [...ids] };
+    });
+  }, []);
+
   const onPointerDownCapture = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (captureObjectSelection(event)) return;
     lastPointerScreenRef.current = { x: event.clientX, y: event.clientY };
     const target = event.target instanceof Element ? event.target : null;
     const boardId = useCanvasStore.getState().board?.id;
@@ -2234,7 +2273,7 @@ function VidyaCanvasInner({
       active: false,
       timeout,
     };
-  }, [activeTool, clearLongPressPan, getViewport, isTouchDevice, touchSelectionMode, screenToFlowPosition]);
+  }, [activeTool, captureObjectSelection, clearLongPressPan, getViewport, isTouchDevice, touchSelectionMode, screenToFlowPosition]);
 
   const onPointerMoveCapture = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     lastPointerScreenRef.current = { x: event.clientX, y: event.clientY };
@@ -2386,6 +2425,7 @@ function VidyaCanvasInner({
       nodeDragThreshold={isTouchDevice ? 6 : 3}
       connectionRadius={isTouchDevice ? 42 : 28}
       deleteKeyCode={null}
+      onClickCapture={onObjectClickCapture}
       onPointerDownCapture={onPointerDownCapture}
       onPointerMoveCapture={onPointerMoveCapture}
       onPointerUpCapture={onPointerEndCapture}
