@@ -125,7 +125,7 @@ test("sūtra lookup accepts both numeral systems, source URLs and words", () => 
   }
   assert.deepEqual(searchSutras(sutras, "nonexistent"), []);
   assert.deepEqual(searchSutras(sutras, ""), []);
-  assert.deepEqual(sutraFieldValue(sutras[0]), { text: "३.४.८९ मेर्निः", href: "https://ashtadhyayi.com/sutraani/3/4/89" });
+  assert.deepEqual(sutraFieldValue(sutras[0]), { text: "मेर्निः ३.४.८९", href: "https://ashtadhyayi.com/sutraani/3/4/89" });
 });
 
 test("adjacent fields use only authored spaces and separators", () => {
