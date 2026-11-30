@@ -337,6 +337,8 @@ export interface CardRowRepeat {
 }
 
 export interface CardSection {
+  /** Template rows removed from this instance, without changing the shared design. */
+  deletedRowIds?: string[];
   /** Local text/layout edits, reconciled when structured values change. */
   editedText?: { html: string; baseline: string };
   id: string;

@@ -144,16 +144,16 @@ export function repeatCardSectionRow(template: BoardCardTemplate, section: CardS
   });
   if (side === "before") paragraphs[0].before(...copies);
   else paragraphs.at(-1)!.after(...copies);
-  return { ...next, editedText: { html: body.innerHTML, baseline: renderCardTemplate(template, next.values, next.extraRows, next.rowRepeats, next.id).richText } };
+  return { ...next, editedText: { html: body.innerHTML, baseline: renderCardTemplate(template, next.values, next.extraRows, next.rowRepeats, next.id, next.deletedRowIds).richText } };
 }
 
 /** Repeat the row design with independent answers on either side of its original. */
-export function expandedCardRows(template: BoardCardTemplate, values: CardFieldValues, repeats: CardRowRepeat[] = []) {
+export function expandedCardRows(template: BoardCardTemplate, values: CardFieldValues, repeats: CardRowRepeat[] = [], deletedRowIds: string[] = []) {
   return template.rows.flatMap((row, index) => {
-    const copies = repeats.filter(repeat => repeat.rowId === row.id);
+    const copies = repeats.filter(repeat => repeat.rowId === row.id && !deletedRowIds.includes(repeat.id));
     const ordered = [...copies.filter(repeat => repeat.position === "before"), ...copies.filter(repeat => repeat.position !== "before")];
     const entries = ordered.map((repeat, copy) => ({ row, rowNumber: index + 1, values: repeat.values, repeatId: repeat.id, copyNumber: copy + 1, newLine: repeat.newLine === true }));
-    entries.splice(copies.filter(repeat => repeat.position === "before").length, 0, { row, rowNumber: index + 1, values, repeatId: "", copyNumber: 0, newLine: false });
+    if (!deletedRowIds.includes(row.id)) entries.splice(copies.filter(repeat => repeat.position === "before").length, 0, { row, rowNumber: index + 1, values, repeatId: "", copyNumber: 0, newLine: false });
     return entries;
   });
 }
@@ -182,8 +182,8 @@ function fieldValue(field: CardTemplateField, row: CardTemplateRow, values: Card
 }
 
 /** Escape values and label metadata, and validate link destinations. */
-export function renderCardTemplate(template: BoardCardTemplate, values: CardFieldValues = {}, extraRows: string[] = [], repeats: CardRowRepeat[] = [], sectionId = "first") {
-  const rows = expandedCardRows(template, values, repeats);
+export function renderCardTemplate(template: BoardCardTemplate, values: CardFieldValues = {}, extraRows: string[] = [], repeats: CardRowRepeat[] = [], sectionId = "first", deletedRowIds: string[] = []) {
+  const rows = expandedCardRows(template, values, repeats, deletedRowIds);
   const paragraphs: (typeof rows)[] = [];
   for (const entry of rows) {
     if (!fieldEntries(entry.row, entry.values).some(({ value }) => value?.text.trim())) continue;
@@ -232,7 +232,7 @@ export function renderCardTemplate(template: BoardCardTemplate, values: CardFiel
 /** Older cards become the first section without changing any of their answers. */
 export function cardSections(data: Record<string, unknown>): CardSection[] {
   const sections = Array.isArray(data.cardSections) ? data.cardSections.filter(section => section && typeof section.id === "string" && section.values && typeof section.values === "object") : [];
-  if (sections.length) return sections.map(section => ({ id: section.id, ...(section.editedText && typeof section.editedText.html === "string" && typeof section.editedText.baseline === "string" ? { editedText: structuredClone(section.editedText) } : {}), values: structuredClone(section.values), extraRows: Array.isArray(section.extraRows) ? section.extraRows.filter((row: unknown) => typeof row === "string") : [],
+  if (sections.length) return sections.map(section => ({ id: section.id, ...(Array.isArray(section.deletedRowIds) ? { deletedRowIds: section.deletedRowIds.filter((id: unknown) => typeof id === "string") } : {}), ...(section.editedText && typeof section.editedText.html === "string" && typeof section.editedText.baseline === "string" ? { editedText: structuredClone(section.editedText) } : {}), values: structuredClone(section.values), extraRows: Array.isArray(section.extraRows) ? section.extraRows.filter((row: unknown) => typeof row === "string") : [],
     ...(Array.isArray(section.rowRepeats) ? { rowRepeats: section.rowRepeats.flatMap((repeat: CardRowRepeat) => repeat && typeof repeat.id === "string" && typeof repeat.rowId === "string" && repeat.values && typeof repeat.values === "object" && !Array.isArray(repeat.values) ? [{ id: repeat.id, rowId: repeat.rowId, ...(typeof repeat.newLine === "boolean" ? { newLine: repeat.newLine } : {}), ...(repeat.position === "before" || repeat.position === "after" ? { position: repeat.position } : {}), values: structuredClone(repeat.values) }] : []) } : {}),
   }));
   return [{ id: "first", values: structuredClone((data.cardFieldValues ?? {}) as CardFieldValues), extraRows: Array.isArray(data.cardExtraRows) ? data.cardExtraRows.filter((row: unknown) => typeof row === "string") : [] }];
@@ -268,7 +268,7 @@ function templateRowAlignment(html: string, template: BoardCardTemplate): string
 
 export function renderCardSections(template: BoardCardTemplate, sections: CardSection[]) {
   const content = sections.map(section => {
-    const generated = renderCardTemplate(template, section.values, section.extraRows, section.rowRepeats, section.id);
+    const generated = renderCardTemplate(template, section.values, section.extraRows, section.rowRepeats, section.id, section.deletedRowIds);
     if (!section.editedText) return generated;
     const richText = templateRowAlignment(refreshEditedTemplate(section.editedText.html, section.editedText.baseline, generated.richText, new Set(template.rows.flatMap(row => templateInputFields(row.fields)).filter(field => field.kind === "constant").map(field => field.id))), template);
     return { richText, text: templateValueText(richText) };
@@ -367,6 +367,29 @@ export function cardSectionsFromText(template: BoardCardTemplate, sections: Card
     if (mark) { try { const id = JSON.parse(mark.dataset.fieldInstance!)[0]; if (chunks.has(id)) active = id; } catch { /* Unrecognized pasted labels remain ordinary text. */ } }
     if (active) chunks.set(active, chunks.get(active)! + element.outerHTML);
   }
-  for (const section of next) section.editedText = { html: chunks.get(section.id) || "", baseline: renderCardTemplate(template, section.values, section.extraRows, section.rowRepeats, section.id).richText };
+  // Only remove rows that were actually rendered before this edit. Empty,
+  // unfilled rows and collapsed rows must remain available in the form.
+  for (const section of next) {
+    const previous = sections.find(item => item.id === section.id)!;
+    const before = new DOMParser().parseFromString(previous.editedText?.html ?? renderCardTemplate(template, previous.values, previous.extraRows, previous.rowRepeats, previous.id, previous.deletedRowIds).richText, "text/html").body;
+    const present = (root: HTMLElement, row: CardTemplateRow, repeatId: string) => {
+      const keys = new Set(templateInputFields(row.fields).map(field => JSON.stringify([section.id, repeatId, field.id])));
+      if (Array.from(root.querySelectorAll("[data-field-instance]")).some(span => keys.has(span.getAttribute("data-field-instance")!))) return true;
+      return false;
+    };
+    const deleted = new Set(section.deletedRowIds ?? []);
+    for (const repeat of section.rowRepeats ?? []) {
+      const row = template.rows.find(row => row.id === repeat.rowId);
+      if (!row) continue;
+      if (present(body, row, repeat.id)) deleted.delete(repeat.id);
+      else if (present(before, row, repeat.id)) deleted.add(repeat.id);
+    }
+    for (const row of template.rows) {
+      if (present(body, row, "")) deleted.delete(row.id);
+      else if (present(before, row, "")) deleted.add(row.id);
+    }
+    section.deletedRowIds = [...deleted];
+  }
+  for (const section of next) section.editedText = { html: chunks.get(section.id) || "", baseline: renderCardTemplate(template, section.values, section.extraRows, section.rowRepeats, section.id, section.deletedRowIds).richText };
   return next;
 }
