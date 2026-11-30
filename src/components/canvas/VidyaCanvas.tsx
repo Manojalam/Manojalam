@@ -10,6 +10,8 @@ import { imageNotePairs, reflowImageNoteRows } from "@/lib/canvas/image-note-pai
 import { attachDroppedImage } from "@/lib/canvas/attach-dropped-image";
 import { TEMPLATE_CLIPBOARD_MIME, copyTemplateContent, parseTemplateClipboard, pasteTemplateContent } from "@/lib/canvas/template-clipboard";
 
+import { SelectedObjectDragSurfaces } from "./SelectedObjectDragSurfaces";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ReactFlow,
@@ -2473,6 +2475,7 @@ function VidyaCanvasInner({
       <StructuredTreeConnectors />
       {canEdit && !presentationMode && !relationshipSelection && <SelectionToolbar />}
       {canEdit && !presentationMode && !relationshipSelection && <MatrixResizeHandles />}
+      {canEdit && !presentationMode && !relationshipSelection && activeTool === "select" && <SelectedObjectDragSurfaces nodes={displayNodes} />}
       <NodeMediaLayer nodes={displayNodes} />
       {canEdit && !presentationMode && <RelationshipSelectionToolbar />}
       {canEdit && !presentationMode && <AlignmentGuides guides={guides} />}
