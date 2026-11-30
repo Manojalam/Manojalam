@@ -3134,6 +3134,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       selectedEdgeIds: [],
       saveStatus: "unsaved",
     });
+    if (typeof window !== "undefined") requestAnimationFrame(() => requestAnimationFrame(() => {
+      window.dispatchEvent(new CustomEvent("vidya:fitview", { detail: { nodeIds: newNodes.map(node => node.id) } }));
+    }));
     if (parentId) {
       const hierarchy = buildHierarchy(newNodes, newEdges);
       for (const node of newNodes) {

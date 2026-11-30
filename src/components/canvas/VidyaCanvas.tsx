@@ -1914,7 +1914,7 @@ function VidyaCanvasInner({
       const store = useCanvasStore.getState();
       if (store.selectedNodeIds.length > 1) return;
       const node = owner ? store.nodes.find(item => item.id === owner.dataset.id) : store.selectedNodeIds.length === 1 ? store.nodes.find(item => item.id === store.selectedNodeIds[0]) : undefined;
-      if (!node) return;
+      if (!node || !store.selectedNodeIds.includes(node.id)) return;
       const cellElement = element?.closest<HTMLElement>("[data-cell-row][data-cell-column]");
       const selectedCell = useUIStore.getState().selectedTableCell;
       const cell = cellElement ? { rowId: cellElement.dataset.cellRow!, columnId: cellElement.dataset.cellColumn! } : selectedCell?.nodeId === node.id ? selectedCell : undefined;
@@ -1926,6 +1926,7 @@ function VidyaCanvasInner({
       if (!target) return;
       const content = copyTemplateContent(target.node, useCanvasStore.getState().settings.cardTemplates ?? [], target.cell);
       if (!content) return;
+      if (!target.cell) useCanvasStore.getState().copySelected();
       const textNode = pasteTemplateContent({ id: "template-copy", type: "text", position: { x: 0, y: 0 }, data: {} }, content);
       event.clipboardData.setData(TEMPLATE_CLIPBOARD_MIME, JSON.stringify(content));
       event.clipboardData.setData(MANOJALAM_NODES_MIME, serializeManojalamClipboard(createManojalamClipboardPayload([target.node.type === "table" ? textNode : target.node], [], [target.node.type === "table" ? textNode.id : target.node.id])));
@@ -1937,7 +1938,17 @@ function VidyaCanvasInner({
       if (!canEdit || useUIStore.getState().presentationMode || !event.clipboardData) return;
       const content = parseTemplateClipboard(event.clipboardData.getData(TEMPLATE_CLIPBOARD_MIME));
       const target = templateTarget(event);
-      if (!content || !target) return;
+      if (!content) return;
+      const objects = parseManojalamClipboard(event.clipboardData.getData(MANOJALAM_NODES_MIME));
+      const owner = (event.target instanceof Element ? event.target : document.activeElement)?.closest(".react-flow__node");
+      if (objects && (!target || (!target.cell && objects.nodes.some(node => node.id === target.node.id)))
+        && !window.getSelection()?.toString() && (owner || shouldHandleCanvasClipboard(event.target, document.activeElement))) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        useCanvasStore.getState().paste(objects, { parentId: null });
+        toast.success("Pasted copied objects.", { action: { label: "Undo", onClick: () => useCanvasStore.getState().undo() } });
+        return;
+      }
+      if (!target) return;
       const store = useCanvasStore.getState();
       if (store.layers.some(layer => layer.id === target.node.data.layerId && layer.locked)) return;
       const next = pasteTemplateContent(target.node, content, target.cell);
@@ -2006,14 +2017,17 @@ function VidyaCanvasInner({
     const handlePaste = (event: ClipboardEvent) => {
       if (!canEdit) return;
       if (useUIStore.getState().presentationMode) return;
-      if (!shouldHandleCanvasClipboard(event.target, document.activeElement)) return;
       const clipboard = event.clipboardData;
       if (!clipboard) return;
       const nodePayload = parseManojalamClipboard(clipboard.getData(MANOJALAM_NODES_MIME));
+      const owner = (event.target instanceof Element ? event.target : document.activeElement)?.closest<HTMLElement>(".react-flow__node");
+      const copyingObject = !!nodePayload && !!owner && !window.getSelection()?.toString()
+        && (nodePayload.nodes.some(node => node.id === owner.dataset.id) || !useCanvasStore.getState().selectedNodeIds.includes(owner.dataset.id!));
+      if (!copyingObject && !shouldHandleCanvasClipboard(event.target, document.activeElement)) return;
       if (nodePayload) {
         event.preventDefault();
         event.stopPropagation();
-        useCanvasStore.getState().paste(nodePayload);
+        useCanvasStore.getState().paste(nodePayload, { parentId: null });
         toast.success("Pasted copied objects.", {
           action: { label: "Undo", onClick: () => useCanvasStore.getState().undo() },
         });
