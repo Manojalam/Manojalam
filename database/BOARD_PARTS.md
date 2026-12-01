@@ -1,8 +1,9 @@
 # Board saves in separate parts
 
 Apply `migrations/006_board_parts.sql` in the existing Supabase project's SQL
-Editor **before deploying this client**. It requires the collaboration migration
-(`002_board_collaboration.sql`). The migration is repeatable. It creates storage
+Editor **before deploying this client**. It supports both the original owner-only
+schema and the optional collaboration migration, preserving existing access rules.
+The migration is repeatable. It creates storage
 and RPC functions without rewriting existing boards.
 
 On the first changed save, the server atomically splits the existing cloud nodes

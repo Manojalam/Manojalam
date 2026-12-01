@@ -1,5 +1,22 @@
--- Requires 002_board_collaboration.sql. Apply before deploying the new client.
+-- Supports the owner-only schema and the optional collaboration migration.
+-- Apply before deploying the new client.
 -- Existing boards are converted atomically on their first save; no bulk rewrite.
+create or replace function public.board_parts_role(target_board_id uuid)
+returns text language plpgsql stable security definer set search_path=public as $$
+declare member_role text;
+begin
+  if to_regprocedure('public.current_board_role(uuid)') is not null then
+    execute 'select public.current_board_role($1)' into member_role using target_board_id;
+    return member_role;
+  end if;
+  if exists(select 1 from public.boards where id=target_board_id and user_id=auth.uid()) then
+    return 'owner';
+  end if;
+  return null;
+end;
+$$;
+revoke all on function public.board_parts_role(uuid) from public;
+grant execute on function public.board_parts_role(uuid) to authenticated;
 create table if not exists public.board_parts (
   board_id uuid not null references public.boards(id) on delete cascade,
   node_id text not null,
@@ -12,7 +29,7 @@ revoke all on public.board_parts from public, authenticated;
 grant select on public.board_parts to authenticated;
 drop policy if exists board_parts_read on public.board_parts;
 create policy board_parts_read on public.board_parts for select to authenticated
-  using (public.current_board_role(board_id) is not null);
+  using (public.board_parts_role(board_id) is not null);
 drop policy if exists board_parts_write on public.board_parts;
 
 create or replace function public.read_board_parts(target_board_id uuid)
@@ -41,7 +58,7 @@ declare
 begin
   -- Only this RPC may write parts: direct writes would bypass revision checks.
   -- Check authorization explicitly before reading/locking as the function owner.
-  if not coalesce(public.current_board_role(target_board_id) in ('owner','editor'), false) then
+  if not coalesce(public.board_parts_role(target_board_id) in ('owner','editor'), false) then
     raise exception 'Board is not editable.' using errcode='42501';
   end if;
   -- Lock + revision check prevents concurrent clients from overwriting each other.

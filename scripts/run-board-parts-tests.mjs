@@ -109,3 +109,26 @@ try {
  console.log('PASS: legacy conversion, layout-only saves, preserved template text, atomic rollback, revisions, lost-response retries, add/delete/reorder, access controls, old-client protection.');
  console.log('PASS: actual storage client load/save, lost HTTP response retry, no-op measurement saves, explicit stale-session protection, classified errors.');
 } finally {await db.close();}
+
+const ownerDb=new PGlite();
+try {
+ await ownerDb.exec(`create role authenticated; create schema auth;
+ create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('test.user',true),'')::uuid$$;
+ grant usage on schema auth to authenticated;
+ create table public.boards(id uuid primary key,user_id uuid,content jsonb,title text,description text,updated_at timestamptz);
+ alter table public.boards enable row level security;
+ grant select,update on public.boards to authenticated;
+ create policy own_read on public.boards for select to authenticated using(user_id=auth.uid());
+ create policy own_update on public.boards for update to authenticated using(user_id=auth.uid());`);
+ const owner='10000000-0000-0000-0000-000000000001';
+ await ownerDb.query('insert into public.boards values($1,$2,$3,$4,null,$5)',[board,owner,{nodes:original},'Owner-only',initial]);
+ await ownerDb.exec(readFileSync('database/migrations/006_board_parts.sql','utf8'));
+ await ownerDb.exec(`set role authenticated; select set_config('test.user','${owner}',false)`);
+ const args=[board,initial,'30000000-0000-0000-0000-000000000099',{version:1},['a','b'],changes,{}];
+ await ownerDb.query('select public.save_board_parts($1,$2,$3,$4,$5,$6,$7)',args);
+ assert.equal((await ownerDb.query('select public.read_board_parts($1) value',[board])).rows[0].value.parts.length,2);
+ await ownerDb.exec("select set_config('test.user','10000000-0000-0000-0000-000000000002',false)");
+ assert.equal((await ownerDb.query('select public.read_board_parts($1) value',[board])).rows[0].value,null);
+ await assert.rejects(ownerDb.query('select public.save_board_parts($1,$2,$3,$4,$5,$6,$7)',args),/not editable/);
+ console.log('PASS: owner-only production schema without collaboration, owner save/read, cross-account read/write denial.');
+} finally {await ownerDb.close();}
