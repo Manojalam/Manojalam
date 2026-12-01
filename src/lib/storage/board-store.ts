@@ -1,3 +1,4 @@
+import { changedBoardParts, joinBoardPart, type BoardPart } from "./board-parts";
 import { backupKey, readBoardBackup, writeBoardBackup, acknowledgeBoardBackup } from "./board-backup";
 import { storeBoardImages, loadBoardImages } from "./board-images";
 import { BOARD_CONTENT_VERSION } from "@/lib/config";
@@ -29,6 +30,20 @@ export interface BoardRow {
   updated_at: string;
 }
 
+// Only acknowledged cloud revisions are used as delta baselines. Recovery drafts
+// never become baselines until their save succeeds.
+const saveBaselines = new Map<string, VidyaBoard>();
+const pendingMutations = new Map<string, { signature: string; id: string }>();
+export function getBoardSaveBaseline(id: string): VidyaBoard | undefined {
+  return saveBaselines.get(id);
+}
+function rememberSavedBoard(board: VidyaBoard): VidyaBoard {
+  saveBaselines.delete(board.id);
+  saveBaselines.set(board.id, structuredClone(board));
+  while (saveBaselines.size > 4) saveBaselines.delete(saveBaselines.keys().next().value!);
+  return board;
+}
+
 function normalizeBoardContent(content: BoardContent): BoardContent {
   const layers = normalizeCanvasLayers(content.layers);
   const membership = normalizeCanvasLayerMembership(
@@ -52,7 +67,21 @@ export async function rowToBoard(
   accessRole: BoardAccessRole = "owner",
   cachedContent?: BoardContent
 ): Promise<VidyaBoard> {
-  return {
+  if ((row.content as unknown as { storage?: string }).storage === "parts-v1") {
+    // One database statement reads the manifest and parts at the same revision.
+    const { data, error } = await requireSupabaseClient().rpc("read_board_parts", { target_board_id: row.id });
+    if (error) throw error;
+    if (!data?.board) throw new Error("Board could not be loaded.");
+    row = data.board as BoardRow;
+    const manifest = row.content as unknown as { nodeIds: string[]; metadata: Omit<BoardContent, "nodes"> };
+    const parts = new Map((data.parts as BoardPart[]).map(part => [part.id, part]));
+    row = { ...row, content: { ...manifest.metadata, nodes: manifest.nodeIds.map(id => {
+      const part = parts.get(id);
+      if (!part) throw new Error("A saved object could not be loaded. Your recovery copy is unchanged.");
+      return joinBoardPart(part);
+    }) } as BoardContent };
+  }
+  return rememberSavedBoard({
     id: row.id,
     userId: row.user_id,
     accessRole,
@@ -63,7 +92,7 @@ export async function rowToBoard(
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     storageMode: "supabase",
-  };
+  });
 }
 
 function createEmptyContent(title = "Untitled Board"): BoardContent {
@@ -293,31 +322,55 @@ export async function createBoardFromContent(
 
 export async function updateBoard(
   id: string,
-  partial: Partial<Pick<VidyaBoard, "title" | "description" | "content">>
+  partial: Partial<Pick<VidyaBoard, "title" | "description" | "content">>,
+  sessionBaseline?: VidyaBoard
 ): Promise<VidyaBoard | null> {
   if (isLocalBoardId(id)) return updateLocalBoard(id, {
     ...partial,
     ...(partial.content && { content: normalizeBoardContent(partial.content) }),
   });
-  const supabase = requireSupabaseClient();
-  const { data, error } = await supabase
-    .from("boards")
-    .update({
-      ...(partial.title !== undefined && { title: partial.title }),
-      ...(partial.description !== undefined && { description: partial.description }),
-      ...(partial.content !== undefined && { content: await storeBoardImages(id, normalizeBoardContent(partial.content)) }),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", id)
-    .select()
-    .maybeSingle();
-
-  if (error) throw error;
-  if (!data) return null;
-  const row = data as BoardRow;
-  const currentUserId = await getCurrentUserId();
-  const role: BoardAccessRole = row.user_id === currentUserId ? "owner" : "editor";
-  return rowToBoard(partial.content ? { ...row, content: partial.content } : row, role);
+  const baseline = sessionBaseline?.id === id ? sessionBaseline : saveBaselines.get(id) ?? await getBoard(id);
+  if (!baseline) return null;
+  const content = partial.content ? normalizeBoardContent(partial.content) : baseline.content;
+  const changes = changedBoardParts(baseline.content.nodes, content.nodes);
+  const { nodes, ...metadata } = content;
+  const { nodes: previousNodes, ...previousMetadata } = baseline.content;
+  const fields = {
+    ...(partial.title !== undefined && partial.title !== baseline.title && { title: partial.title }),
+    ...(partial.description !== undefined && partial.description !== baseline.description && { description: partial.description }),
+  };
+  const nodeOrder = nodes.map(node => node.id);
+  if (!changes.length && !Object.keys(fields).length && JSON.stringify(metadata) === JSON.stringify(previousMetadata)
+    && JSON.stringify(nodeOrder) === JSON.stringify(previousNodes.map(node => node.id))) return baseline;
+  const request = {
+    target_board_id: id,
+    expected_updated_at: baseline.updatedAt,
+    board_metadata: await storeBoardImages(id, metadata),
+    node_order: nodeOrder,
+    changed_parts: await storeBoardImages(id, changes),
+    board_fields: fields,
+  };
+  const signature = JSON.stringify(request);
+  const pending = pendingMutations.get(id);
+  const mutationId = pending?.signature === signature ? pending.id : crypto.randomUUID();
+  pendingMutations.set(id, { signature, id: mutationId });
+  const started = performance.now();
+  const bytes = new TextEncoder().encode(signature).byteLength;
+  try {
+    const { data, error } = await requireSupabaseClient().rpc("save_board_parts", { ...request, mutation_id: mutationId });
+    if (error) throw error;
+    if (!data?.updated_at) throw new Error("The server did not acknowledge this save.");
+    pendingMutations.delete(id);
+    return rememberSavedBoard({ ...baseline, ...partial, content, updatedAt: data.updated_at });
+  } catch (error) {
+    // No board text, credentials, or request body in diagnostics.
+    const code = (error as { code?: string })?.code;
+    console.warn("Board save failed", { operation: "save_board_parts", mutationId, bytes,
+      changedObjects: changes.length, elapsedMs: Math.round(performance.now() - started),
+      online: typeof navigator === "undefined" ? undefined : navigator.onLine, code });
+    if (code === "PGRST202") throw new Error("The board-parts database migration is not installed. Your local recovery copy is preserved.");
+    throw error;
+  }
 }
 
 /** Convenience wrapper used by autosave. */
