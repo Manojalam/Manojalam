@@ -51,6 +51,11 @@ export function acknowledgeBoardBackup(id: string, revision: string): Promise<vo
 export function saveErrorMessage(error: unknown): string {
   if (error && typeof error === "object") {
     const detail = error as { message?: string; details?: string; hint?: string; code?: string };
+    if (detail.code === "57014") return "The database timed out while saving (57014). Your cloud save is not confirmed. Retry save; your local recovery copy is preserved.";
+    if (detail.code === "40001") return detail.message || "The cloud board has a newer revision. Your local recovery copy is preserved.";
+    if (/failed to fetch|networkerror|network request failed/i.test(detail.message ?? "")) {
+      return "The save request lost its connection before confirmation. This does not tell us whether the server received it. Retry save; your local recovery copy is preserved.";
+    }
     return [detail.message, detail.details, detail.hint, detail.code && `(${detail.code})`].filter(Boolean).join(" · ") || "Unknown save error.";
   }
   return String(error || "Unknown save error.");

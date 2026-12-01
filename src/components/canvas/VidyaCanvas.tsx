@@ -50,7 +50,7 @@ import { edgeTypes } from "./edges/VidyaEdge";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
 import { generateId } from "@/lib/utils";
-import { updateBoard } from "@/lib/storage/board-store";
+import { updateBoard, getBoardSaveBaseline } from "@/lib/storage/board-store";
 import { AUTOSAVE_DELAY_MS, BOARD_CONTENT_VERSION } from "@/lib/config";
 import { DEFAULT_BOARD_SETTINGS, type BoardContent, type VidyaEdgeData } from "@/lib/types";
 import {
@@ -622,6 +622,16 @@ function VidyaCanvasInner({
   }, [boardId, canEdit, preserveBackup]);
 
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const saveSessionRef = useRef({ id: boardId, baseline: getBoardSaveBaseline(boardId) });
+  if (saveSessionRef.current.id !== boardId) saveSessionRef.current = { id: boardId, baseline: getBoardSaveBaseline(boardId) };
+  useEffect(() => useCanvasStore.subscribe((state, previous) => {
+    // Only an accepted board load/realtime update replaces this editor's base.
+    // Background exports or previews must not advance an unsaved editor's base.
+    if (state.board?.id === boardId && state.saveStatus === "saved"
+      && state.board.content !== previous.board?.content) {
+      saveSessionRef.current.baseline = getBoardSaveBaseline(boardId);
+    }
+  }), [boardId]);
   const saveTimerRef = useRef<number | null>(null);
   const enqueueSave = useCallback(() => {
     if (!canEdit) return;
@@ -630,6 +640,7 @@ function VidyaCanvasInner({
     // Keep a snapshot for unmount, but use the latest state if this board is still open.
     // Selection/measurement updates can replace arrays without making the board dirty.
     const captured = state;
+    const session = saveSessionRef.current;
     saveQueueRef.current = saveQueueRef.current.catch(() => undefined).then(async () => {
       const current = useCanvasStore.getState();
       const snapshot = current.board?.id === boardId ? current : captured;
@@ -652,8 +663,9 @@ function VidyaCanvasInner({
         if (useCanvasStore.getState().board?.id === boardId) useCanvasStore.setState({ backupStatus: "error", saveError: `Local backup failed: ${saveErrorMessage(error)}` });
       }
       try {
-        const saved = await updateBoard(boardId, { title, content });
+        const saved = await updateBoard(boardId, { title, content }, session.baseline);
         if (!saved) throw new Error("Board could not be saved.");
+        session.baseline = saved;
         if (backup) await acknowledgeBoardBackup(backup.id, backup.revision);
         const latest = useCanvasStore.getState();
         if (latest.board?.id === boardId && latest.saveStatus === "saving") {
