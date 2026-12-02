@@ -38,6 +38,7 @@ import {
 } from "@/components/ui/select";
 import { renderedBorderColor } from "@/lib/canvas/node-border-color";
 import { colorSwatchMatches } from "@/lib/canvas/custom-colors";
+import { ExactNumberField } from "./ExactNumberField";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
 import { DEFAULT_BOARD_SETTINGS, SANSKRIT_TAG_SUGGESTIONS } from "@/lib/types";
@@ -477,92 +478,6 @@ function IconBtn({ active, onClick, title, children }: {
 
 function clampControlValue(value: number, min: number, max?: number): number {
   return Math.max(min, max === undefined ? value : Math.min(max, value));
-}
-
-function ExactNumberField({
-  value,
-  mixed = false,
-  min,
-  max,
-  label,
-  onCommit,
-}: {
-  value?: number;
-  mixed?: boolean;
-  min: number;
-  max?: number;
-  label: string;
-  onCommit: (value: number | undefined) => void;
-}) {
-  const displayedValue = typeof value === "number"
-    ? String(Math.round(value * 10) / 10)
-    : "";
-  const [draftValue, setDraftValue] = useState(displayedValue);
-  const [editing, setEditing] = useState(false);
-  const changedWhileEditingRef = useRef(false);
-  const cancelNextBlurRef = useRef(false);
-
-  return (
-    <Input
-      type="number"
-      inputMode="decimal"
-      aria-label={label}
-      min={min}
-      max={max}
-      step={1}
-      value={editing ? draftValue : displayedValue}
-      placeholder={mixed ? "Mixed" : "Auto"}
-      className="h-7 px-2 text-[10px]"
-      onFocus={() => {
-        changedWhileEditingRef.current = false;
-        cancelNextBlurRef.current = false;
-        setDraftValue(displayedValue);
-        setEditing(true);
-      }}
-      onChange={(event) => {
-        changedWhileEditingRef.current = true;
-        setDraftValue(event.currentTarget.value);
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") event.currentTarget.blur();
-        if (event.key === "Escape") {
-          event.preventDefault();
-          changedWhileEditingRef.current = false;
-          cancelNextBlurRef.current = true;
-          setDraftValue(displayedValue);
-          event.currentTarget.blur();
-        }
-      }}
-      onBlur={(event) => {
-        if (cancelNextBlurRef.current) {
-          cancelNextBlurRef.current = false;
-          setEditing(false);
-          return;
-        }
-        if (!changedWhileEditingRef.current) {
-          setEditing(false);
-          return;
-        }
-
-        const raw = event.currentTarget.value.trim();
-        if (!raw) {
-          if (value !== undefined || mixed) onCommit(undefined);
-          setEditing(false);
-          return;
-        }
-        const parsed = Number.parseFloat(raw);
-        if (!Number.isFinite(parsed)) {
-          setDraftValue(displayedValue);
-          setEditing(false);
-          return;
-        }
-        const next = clampControlValue(parsed, min, max);
-        setDraftValue(String(next));
-        setEditing(false);
-        if (value === undefined || Math.abs(next - value) > 0.05 || mixed) onCommit(next);
-      }}
-    />
-  );
 }
 
 function SliderControl({
@@ -3136,6 +3051,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                         <span>{axis === "x" ? "Horizontal" : "Vertical"} gap (px)</span>
                         <ExactNumberField
                           label={`${axis === "x" ? "Horizontal" : "Vertical"} gap between objects`}
+                          allowClear={false}
                           value={selectionGap(selectedNodes, axis)}
                           mixed={selectionGap(selectedNodes, axis) === undefined}
                           min={0}
