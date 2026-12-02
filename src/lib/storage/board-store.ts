@@ -340,7 +340,10 @@ export async function updateBoard(
     ...(partial.description !== undefined && partial.description !== baseline.description && { description: partial.description }),
   };
   const nodeOrder = nodes.map(node => node.id);
-  if (!changes.length && !Object.keys(fields).length && JSON.stringify(metadata) === JSON.stringify(previousMetadata)
+  // An unacknowledged request may have committed even if edits were undone.
+  // Verify through the same revision-checked RPC before reporting a no-op saved.
+  if (!pendingMutations.has(id) && !changes.length && !Object.keys(fields).length
+    && JSON.stringify(metadata) === JSON.stringify(previousMetadata)
     && JSON.stringify(nodeOrder) === JSON.stringify(previousNodes.map(node => node.id))) return baseline;
   const request = {
     target_board_id: id,
