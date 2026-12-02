@@ -260,9 +260,10 @@ function templateRowAlignment(html: string, template: BoardCardTemplate): string
       ? template.rows.find(row => templateInputFields(row.fields).some(input => input.id === decode(field[1] ?? field[2]))) : undefined);
     if (!row) return paragraph;
     const style = attributes.match(/\sstyle=(?:"([^"]*)"|'([^']*)')/i);
-    const kept = (style?.[1] ?? style?.[2] ?? "").split(";").filter(rule => !/^\s*(text-align|padding-left|text-indent)\s*:/i.test(rule)).join(";");
+    const kept = (style?.[1] ?? style?.[2] ?? "").split(";").filter(rule => !/^\s*(text-align|padding-left|text-indent|font-size|font-family)\s*:/i.test(rule)).join(";");
     const next = attributes.replace(/\sstyle=(?:"[^"]*"|'[^']*')/i, "");
-    return '<p' + next + ' style="' + kept + '; text-align: ' + (row.textAlign || "left") + '; padding-left: ' + row.indent + 'em; text-indent: 0em">' + content + '</p>';
+    const font = `font-size: ${template.style.fontSize}px; font-family: ${escapeHtml((template.style.fontFamily || "inherit").replace(/[;{}<>]/g, ""))}`;
+    return '<p' + next + ' style="' + kept + '; ' + font + '; text-align: ' + (row.textAlign || "left") + '; padding-left: ' + row.indent + 'em; text-indent: 0em">' + content + '</p>';
   });
 }
 
