@@ -41,6 +41,8 @@ interface ColorSwatchPickerProps {
   defaultSectionsOpen?: boolean;
   /** Prevents implying that Clear is selected when a multi-selection has mixed colors. */
   mixed?: boolean;
+  /** An unset override uses automatic colors rather than a cleared border. */
+  automatic?: boolean;
   /** Apply before pointer focus can clear an active rich-text selection. */
   selectionSafe?: boolean;
 }
@@ -207,6 +209,7 @@ export function ColorSwatchPicker({
   size = "md",
   defaultSectionsOpen = true,
   mixed = false,
+  automatic = false,
   selectionSafe = false,
 }: ColorSwatchPickerProps) {
   const savedColors = useUIStore((state) => state.appSettings.customColors);
@@ -227,7 +230,7 @@ export function ColorSwatchPicker({
     ]);
   }, [extra, normalizedValue, usedBoardColors]);
   const compact = size === "sm";
-  const isCleared = !mixed && (!value || value.trim().toLowerCase() === "transparent");
+  const isCleared = !mixed && !automatic && (!value || value.trim().toLowerCase() === "transparent");
 
   const applyCustomColor = (color: string) => {
     onCustomColor?.(color);
@@ -242,7 +245,9 @@ export function ColorSwatchPicker({
 
   return (
     <div data-app-color-picker="true" className="space-y-2" aria-label="Colors">
-      {mixed ? <p className="text-[10px] text-muted-foreground">Mixed colors</p> : normalizedValue && (
+      {mixed ? <p className="text-[10px] text-muted-foreground">Mixed colors</p>
+        : automatic ? <p className="text-[10px] text-muted-foreground">Automatic colors</p>
+        : normalizedValue && (
         <div className="flex items-center gap-2 text-[10px]" aria-label={`Current color ${normalizedValue}`}>
           <span className="h-4 w-4 rounded border border-black/15" style={{ backgroundColor: normalizedValue }} />
           <span>Current color</span>

@@ -37,7 +37,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { renderedBorderColor } from "@/lib/canvas/node-border-color";
-import { colorSwatchMatches } from "@/lib/canvas/custom-colors";
+import { selectionBorderColorState } from "@/lib/canvas/custom-colors";
 import { resizeSelectionOnly } from "@/lib/canvas/selection-sizing";
 import { SelectionGapControls } from "./SelectionGapControls";
 import { ExactNumberField } from "./ExactNumberField";
@@ -2530,6 +2530,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
     );
     const fillColorMixed = !isRadialMultiSelection
       && effectiveFillColors.some((color) => color !== effectiveFillColors[0]);
+    const borderColorState = selectionBorderColorState(selectedNodes, isRadialMultiSelection);
     const commonBorderWidth = typeof commonValue("borderWidth") === "number"
       ? commonValue("borderWidth") as number
       : isRadialMultiSelection ? 1 : 2;
@@ -3485,11 +3486,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
             <div>
               <p className="mb-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Color</p>
               <ColorSwatchPicker
-                value={renderedBorderColor(selectedNodes[0].type, selectedNodes[0].data)}
-                mixed={!selectedNodes.every((node) => colorSwatchMatches(
-                  renderedBorderColor(node.type, node.data),
-                  renderedBorderColor(selectedNodes[0].type, selectedNodes[0].data)
-                ))}
+                {...borderColorState}
                 onChange={(v) => setSelectedField("borderColor", v || undefined)}
                 onClear={() => setSelectedField("borderColor", "transparent")}
               />
