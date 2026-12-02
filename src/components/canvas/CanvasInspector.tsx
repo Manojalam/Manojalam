@@ -139,6 +139,8 @@ import {
   arrangeSelectionInColumns,
   arrangeSelectionInRows,
   compactEqualSpacing,
+  selectionGap,
+  setSelectionGap,
   pushNodesBelowSelectionGrowth,
   pushNodesRightOfSelectionGrowth,
   type SelectionAlignment,
@@ -2658,15 +2660,9 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
     const spaceSelectedNodes = (axis: "x" | "y") => {
       updateSelectedGeometry(compactEqualSpacing(selectedNodes, axis));
     };
-    const canSetPairGap = selectedNodes.length === 2 && selectedNodes.every((node) =>
+    const canSetSelectionGap = selectedNodes.length >= 2 && selectedNodes.every((node) =>
       !node.data.locked && !useCanvasStore.getState().layers.some((layer) => layer.id === node.data.layerId && layer.locked)
     );
-    const pairGap = (axis: "x" | "y") => {
-      const rects = selectedNodes.map(getNodeRect).sort((a, b) =>
-        axis === "x" ? a.centerX - b.centerX : a.centerY - b.centerY
-      );
-      return axis === "x" ? rects[1].left - rects[0].right : rects[1].top - rects[0].bottom;
-    };
     const canMatchSelectionSize = selectedNodes.every(supportsSelectedBoxDimensions);
     const canEqualizeTidySize = selectedNodes.every(supportsFreeformSelectionSize);
     const selectedBoxSizes = selectedNodes.map((node) => getNodeDimensions(node));
@@ -3131,7 +3127,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                   }
                 </Button>
               </div>
-              {canSetPairGap && (
+              {canSetSelectionGap && (
                 <div>
                   <p className="mb-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Gap between objects</p>
                   <div className="grid grid-cols-2 gap-2">
@@ -3140,17 +3136,18 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                         <span>{axis === "x" ? "Horizontal" : "Vertical"} gap (px)</span>
                         <ExactNumberField
                           label={`${axis === "x" ? "Horizontal" : "Vertical"} gap between objects`}
-                          value={pairGap(axis)}
+                          value={selectionGap(selectedNodes, axis)}
+                          mixed={selectionGap(selectedNodes, axis) === undefined}
                           min={0}
                           onCommit={(gap) => {
-                            if (gap !== undefined) updateSelectedGeometry(compactEqualSpacing(selectedNodes, axis, gap));
+                            if (gap !== undefined) updateSelectedGeometry(setSelectionGap(selectedNodes, axis, gap));
                           }}
                         />
                       </label>
                     ))}
                   </div>
                   <p className="mt-1.5 text-[9px] leading-snug text-muted-foreground">
-                    Edge-to-edge spacing in board pixels. Enter or Tab applies; the pair stays centered. Negative values indicate overlap.
+                    Edge-to-edge spacing in board pixels. Horizontal spaces columns; vertical spaces rows. Enter or Tab applies. Sizes and the selection center stay unchanged.
                   </p>
                 </div>
               )}

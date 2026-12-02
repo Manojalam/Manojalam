@@ -8,6 +8,8 @@ import {
   arrangeSelectionInColumns,
   arrangeSelectionInRows,
   compactEqualSpacing,
+  selectionGap,
+  setSelectionGap,
   distributeSelection,
   preserveSnappedDragEndPositions,
   pushNodesBelowSelectionGrowth,
@@ -19,6 +21,39 @@ import {
 function node(id: string, x: number, y: number, width: number, height: number, origin?: [number, number]): Node {
   return { id, position: { x, y }, origin, data: {}, style: { width, height } };
 }
+
+test("multiple selected objects keep their grid while applying both exact gaps", () => {
+  const original = [
+    node("a", 0, 0, 100, 80), node("b", 120, 0, 100, 80), node("c", 280, 0, 100, 80),
+    node("d", 0, 110, 100, 80), node("e", 120, 110, 100, 80), node("f", 280, 110, 100, 80),
+    node("g", 0, 240, 100, 80), node("h", 120, 240, 100, 80),
+  ];
+  assert.equal(selectionGap(original, "x"), undefined);
+  assert.equal(selectionGap(original, "y"), undefined);
+  const horizontal = setSelectionGap(original, "x", 12.5);
+  const columns = original.map((item) => ({ ...item, position: horizontal.get(item.id)! }));
+  assert.equal(selectionGap(columns, "x"), 12.5);
+  assert.deepEqual(columns.map((item) => item.position.y), original.map((item) => item.position.y));
+  const vertical = setSelectionGap(columns, "y", 20);
+  const result = columns.map((item) => ({ ...item, position: vertical.get(item.id)! }));
+  assert.equal(selectionGap(result, "x"), 12.5);
+  assert.equal(selectionGap(result, "y"), 20);
+  assert.equal(result[0].position.x, result[3].position.x);
+  assert.equal(result[0].position.y, result[2].position.y);
+  assert.equal((result[0].position.x + result[2].position.x + 100) / 2, 190);
+  assert.equal((result[0].position.y + result[6].position.y + 80) / 2, 160);
+  assert.deepEqual(result.map((item) => item.style), original.map((item) => item.style));
+});
+
+test("gap controls support rows, columns, centered origins and reject invalid gaps", () => {
+  for (const axis of ["x", "y"] as const) {
+    const items = [0, 1, 2].map((index) => node(String(index), axis === "x" ? index * 200 : 50, axis === "y" ? index * 200 : 50, 100, 80, [0.5, 0.5]));
+    const positions = setSelectionGap(items, axis, 0);
+    assert.equal(selectionGap(items.map((item) => ({ ...item, position: positions.get(item.id)! })), axis), 0);
+    assert.equal(setSelectionGap(items, axis, Number.NaN).size, 0);
+    assert.equal(setSelectionGap(items, axis, -1).size, 0);
+  }
+});
 
 test("two-object gaps accept fractions and zero without changing size or the other axis", () => {
   const nodes = [node("table", 400, 300, 280, 160), node("shape", 40, 20, 120, 80)];
