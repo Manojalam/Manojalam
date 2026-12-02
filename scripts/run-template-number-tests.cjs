@@ -21,6 +21,7 @@ fs.writeFileSync(path.join(dir,'entry.js'), `import React from 'react';import {c
   await page.waitForSelector('input');
   await edit('[aria-label=spacing]','2');await page.keyboard.press('Tab');assert.equal((await state()).v,2);
   await edit('[aria-label=spacing]','1.5');assert.equal((await state()).v,2);await page.keyboard.press('Tab');assert.equal((await state()).v,1.5);
+  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),'optional');
   await edit('[aria-label=spacing]','1.375');await page.keyboard.press('Enter');assert.equal((await state()).v,1.375);
   await edit('[aria-label=spacing]','3');await page.keyboard.press('Escape');assert.equal((await state()).v,1.375);
   await edit('[aria-label=spacing]','');await page.keyboard.press('Backspace');await page.keyboard.press('Tab');assert.equal((await state()).v,1.375);
