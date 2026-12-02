@@ -2,6 +2,7 @@
 
 import { templateInputFields } from "@/lib/canvas/card-templates";
 import { FONT_OPTIONS } from "@/lib/fonts";
+import { TemplateNumberInput } from "./TemplateNumberInput";
 import { ColorPicker } from "./ColorPicker";
 import { TemplateRowPanel } from "./TemplateRowPanel";
 import { useId, useState } from "react";
@@ -68,7 +69,7 @@ export function CardTemplateDesigner({ initial, onClose, onSaved }: { initial: B
           <p className="text-xs text-muted-foreground">Clear color to use the default. Fields without a color inherit the template text color.</p>
           <label className="block text-xs">Default font<select aria-label="Template default font" className="mt-1 h-9 w-full rounded-md border bg-background px-2" value={draft.style.fontFamily ?? ""} onChange={event => setDraft(current => ({ ...current, style: { ...current.style, fontFamily: event.target.value } }))}><option value="">Object default font</option>{FONT_OPTIONS.map(font => <option key={font.value} value={font.value}>{font.label}</option>)}</select></label>
           <div className="grid grid-cols-2 gap-2">
-            {([['fontSize', 'Font size', 8, 100, 1], ['lineSpacing', 'Line spacing', 1, 4, 0.1]] as const).map(([key, label, min, max, step]) => <label key={key} className="text-xs">{label}<Input aria-label={label} type="number" min={min} max={max} step={step === 1 ? 1 : "any"} value={draft.style[key]} onChange={event => { const value = Number(event.target.value); setDraft({ ...draft, style: { ...draft.style, [key]: Math.min(max, Math.max(min, value)) } }); }} /></label>)}
+            {([['fontSize', 'Font size', 8, 100], ['lineSpacing', 'Line spacing', 1, 4]] as const).map(([key, label, min, max]) => <label key={key} className="text-xs">{label}<TemplateNumberInput aria-label={label} min={min} max={max} value={draft.style[key]} onValueChange={value => setDraft(current => ({ ...current, style: { ...current.style, [key]: value! } }))} /></label>)}
           </div>
           <p className="text-xs text-muted-foreground">Field types: text, long text, link, searchable sūtra, or conditional constant. Labels guide filling and are never printed with the text.</p>
           <p className="text-xs text-muted-foreground">Drag a field by its handle to place it before another field or at the end of a row. Use Move field for precise placement with a keyboard or touch.</p>
@@ -78,7 +79,7 @@ export function CardTemplateDesigner({ initial, onClose, onSaved }: { initial: B
               <Button type="button" size="sm" variant="ghost" aria-label={`Move row ${index + 1} up`} disabled={index === 0} onClick={() => setDraft({ ...draft, rows: move(draft.rows, index, -1) })}>↑</Button>
               <Button type="button" size="sm" variant="ghost" aria-label={`Move row ${index + 1} down`} disabled={index === draft.rows.length - 1} onClick={() => setDraft({ ...draft, rows: move(draft.rows, index, 1) })}>↓</Button>
               <Button type="button" size="sm" variant="ghost" disabled={draft.rows.length === 1} onClick={() => setDraft({ ...draft, rows: draft.rows.filter(item => item.id !== row.id) })}>Remove row</Button>
-              <label className="flex items-center gap-1 text-xs">Indent (em)<Input aria-label={`Row ${index + 1} indent`} className="h-8 w-16" type="number" min={0} max={10} step={0.5} value={row.indent} onChange={event => patchRow(row.id, { indent: Math.max(0, Math.min(10, Number(event.target.value))) })} /></label>
+              <label className="flex items-center gap-1 text-xs">Indent (em)<TemplateNumberInput aria-label={`Row ${index + 1} indent`} className="h-8 w-20" min={0} max={10} value={row.indent} onValueChange={indent => patchRow(row.id, { indent: indent! })} /></label>
             </div>
             <div className="flex flex-wrap items-center gap-1" role="group" aria-label={`Row ${index + 1} alignment`}>
               <span className="mr-1 text-xs">Align row</span>
@@ -100,7 +101,7 @@ export function CardTemplateDesigner({ initial, onClose, onSaved }: { initial: B
               <summary className="cursor-pointer text-xs">Row styling</summary>
               <div className="mt-2 grid grid-cols-2 gap-2">
 
-                <label className="text-xs">Line spacing<Input aria-label={`Row ${index + 1} line spacing`} type="number" min={1} max={4} step="any" placeholder="Template default" value={row.lineSpacing ?? ""} onChange={event => patchRow(row.id, { lineSpacing: event.target.value === "" ? undefined : Number(event.target.value) })} /></label>
+                <label className="text-xs">Line spacing<TemplateNumberInput aria-label={`Row ${index + 1} line spacing`} min={1} max={4} optional placeholder="Template default" value={row.lineSpacing} onValueChange={lineSpacing => patchRow(row.id, { lineSpacing })} /></label>
               </div>
               <Button type="button" size="sm" variant="ghost" onClick={() => patchRow(row.id, { textAlign: undefined, lineSpacing: undefined, indent: 0 })}>Reset row styling</Button>
             </details>
@@ -120,7 +121,7 @@ export function CardTemplateDesigner({ initial, onClose, onSaved }: { initial: B
                   <label className="block text-xs">Font<select aria-label={`${field.label || "Field"} font`} className="mt-1 h-9 w-full rounded border bg-background px-2" value={field.fontFamily ?? ""} onChange={event => patchField(row, field.id, { fontFamily: event.target.value || undefined })}>
                     <option value="">Template default</option>{FONT_OPTIONS.map(font => <option key={font.value} value={font.value}>{font.label}</option>)}
                   </select></label>
-                  <label className="block text-xs">Font size<Input aria-label={`${field.label || "Field"} font size`} type="number" min={8} max={100} step="any" placeholder="Template default" value={field.fontSize ?? ""} onChange={event => patchField(row, field.id, { fontSize: event.target.value === "" ? undefined : Number(event.target.value) })} /></label>
+                  <label className="block text-xs">Font size<TemplateNumberInput aria-label={`${field.label || "Field"} font size`} min={8} max={100} optional placeholder="Template default" value={field.fontSize} onValueChange={fontSize => patchField(row, field.id, { fontSize })} /></label>
                   <div className="flex flex-wrap gap-2">{(["bold", "italic", "underline", "strike", "superscript", "subscript"] as const).map(key => <Button key={key} type="button" size="sm" variant={field[key] ? "default" : "outline"} aria-label={`${field.label || "Field"} ${key}`} aria-pressed={!!field[key]} onClick={() => patchField(row, field.id, { [key]: !field[key], ...(key === "superscript" ? { subscript: false } : key === "subscript" ? { superscript: false } : {}) })}>{key[0].toUpperCase() + key.slice(1)}</Button>)}</div>
                   <ColorPicker label={`${field.label || "Field"} highlight`} value={field.highlightColor || undefined} onChange={highlightColor => patchField(row, field.id, { highlightColor })} />
                   <p className="text-xs text-muted-foreground">Alignment and spacing apply to the whole row. Use the row controls above.</p>
@@ -155,7 +156,7 @@ export function CardTemplateDesigner({ initial, onClose, onSaved }: { initial: B
                       <ColorPicker label={`Part ${partIndex + 1} highlight`} value={part.highlightColor || undefined} onChange={highlightColor => patchPart({ highlightColor })} />
                       <ColorPicker label={`Part ${partIndex + 1} text color`} value={part.color || undefined} onChange={color => patchPart({ color })} />
                       <label className="block text-xs">Font<select className="mt-1 h-9 w-full rounded border bg-background px-2" aria-label={`Part ${partIndex + 1} font`} value={part.fontFamily ?? ""} onChange={event => patchPart({ fontFamily: event.target.value || undefined })}><option value="">Field default</option>{FONT_OPTIONS.map(font => <option key={font.value} value={font.value}>{font.label}</option>)}</select></label>
-                      <label className="block text-xs">Font size<Input aria-label={`Part ${partIndex + 1} font size`} type="number" step="any" placeholder="Field default" value={part.fontSize ?? ""} min={8} max={100} onChange={event => patchPart({ fontSize: event.target.value ? Number(event.target.value) : undefined })} /></label>
+                      <label className="block text-xs">Font size<TemplateNumberInput aria-label={`Part ${partIndex + 1} font size`} min={8} max={100} optional placeholder="Field default" value={part.fontSize} onValueChange={fontSize => patchPart({ fontSize })} /></label>
                       <div className="flex flex-wrap gap-1">{(["bold", "italic", "underline", "strike", "superscript", "subscript"] as const).map(key => <Button key={key} type="button" aria-label={`Part ${partIndex + 1} ${key}`} aria-pressed={!!(part[key] ?? field[key])} variant={(part[key] ?? field[key]) ? "default" : "outline"} size="sm" onClick={() => patchPart({ [key]: !(part[key] ?? field[key]), ...(key === "superscript" ? { subscript: false } : key === "subscript" ? { superscript: false } : {}) })}>{key[0].toUpperCase() + key.slice(1)}</Button>)}</div>
                       <Button type="button" size="sm" variant="ghost" onClick={() => patchPart({ fontFamily: undefined, fontSize: undefined, bold: undefined, italic: undefined, underline: undefined, strike: undefined, superscript: undefined, subscript: undefined, highlightColor: undefined, color: "" })}>Reset part styling</Button>
                     </div>
