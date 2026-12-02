@@ -25,6 +25,11 @@ export const TemplateRowCollapse = Extension.create({
   name: "templateRowCollapse",
   addGlobalAttributes() {
     return [{ types: ["paragraph"], attributes: {
+      // Inline field marks do not set the paragraph's em/line-box basis. Keep
+      // that basis through editor parsing so object defaults cannot resize
+      // template indents, line spacing, or the collapse button.
+      templateFontSize: { default: null, parseHTML: element => element.hasAttribute("data-template-row") ? element.style.fontSize || null : null, renderHTML: attrs => attrs.templateRow && attrs.templateFontSize ? { style: `font-size: ${attrs.templateFontSize}` } : {} },
+      templateFontFamily: { default: null, parseHTML: element => element.hasAttribute("data-template-row") ? element.style.fontFamily || null : null, renderHTML: attrs => attrs.templateRow && attrs.templateFontFamily ? { style: `font-family: ${attrs.templateFontFamily}` } : {} },
       templateSectionSeparator: { default: false, parseHTML: element => element.hasAttribute("data-template-section-separator"), renderHTML: attrs => attrs.templateSectionSeparator ? { "data-template-section-separator": "true" } : {} },
       templateRow: { default: null, parseHTML: element => element.getAttribute("data-template-row"), renderHTML: attrs => attrs.templateRow ? { "data-template-row": attrs.templateRow } : {} },
       templateParent: { default: null, parseHTML: element => element.getAttribute("data-template-parent"), renderHTML: attrs => attrs.templateParent ? { "data-template-parent": attrs.templateParent } : {} },

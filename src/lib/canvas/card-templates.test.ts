@@ -5,7 +5,50 @@ import { placeTemplateField } from "./template-field-order";
 import type { CardSection } from "../types";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { getSchema } from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
+import { DOMParser as ProseMirrorParser, DOMSerializer } from "@tiptap/pm/model";
+import { parseHTML } from "linkedom";
+import { TemplateRowCollapse } from "./template-row-collapse";
+import { ParagraphLayout } from "./paragraph-layout";
 import { repeatCardSectionRow, clearTemplateValues, expandedCardRows, insertCardRowRepeat, cardSections, cardTemplateNodeData, detachCardTemplateData, newHomeworkTemplate, normalizeCardTemplates, renderCardSections, renderCardTemplate, savedHomeworkTemplate } from "./card-templates";
+
+test("template paragraph typography survives editor round trips independently of object defaults", () => {
+  const template = newHomeworkTemplate("paragraph-basis");
+  template.style.fontSize = 15;
+  template.style.fontFamily = "Noto Serif Devanagari";
+  template.rows[0].collapsible = true;
+  const generated = renderCardSections(template, [{ id: "first", values: { question: { text: "Heading" }, answer: { text: "Body" } }, extraRows: [] }]);
+  const { document } = parseHTML('<html><body><div id="source"></div><div id="output"></div></body></html>');
+  const source = document.getElementById("source")!;
+  source.innerHTML = generated.richText;
+  const schema = getSchema([StarterKit, ParagraphLayout, TemplateRowCollapse]);
+  const doc = ProseMirrorParser.fromSchema(schema).parse(source as unknown as HTMLElement);
+  assert.equal(doc.child(0).attrs.templateFontSize, "15px");
+  assert.equal(doc.child(1).attrs.templateFontSize, "15px");
+  assert.equal(doc.child(1).attrs.paragraphIndent, 2);
+  const output = document.getElementById("output")!;
+  output.setAttribute("style", "font-size: 60px");
+  output.appendChild(DOMSerializer.fromSchema(schema).serializeFragment(doc.content, { document: document as unknown as Document }) as unknown as Node);
+  for (const paragraph of Array.from(output.querySelectorAll("p"))) {
+    assert.equal(paragraph.style.fontSize, "15px");
+    assert.equal(paragraph.style.fontFamily, "Noto Serif Devanagari");
+  }
+  assert.ok(ProseMirrorParser.fromSchema(schema).parse(output as unknown as HTMLElement).eq(doc));
+  source.innerHTML = '<p style="font-size: 60px">Ordinary text</p>';
+  assert.equal(ProseMirrorParser.fromSchema(schema).parse(source as unknown as HTMLElement).firstChild!.attrs.templateFontSize, null);
+});
+
+test("legacy edited rows recover their template paragraph basis without losing inline edits", () => {
+  const template = newHomeworkTemplate("legacy-basis");
+  template.style.fontSize = 15;
+  const section: CardSection = { id: "first", values: { question: { text: "Heading" } }, extraRows: [] };
+  const generated = renderCardSections(template, [section]);
+  section.editedText = { baseline: generated.richText, html: generated.richText.replace(/font-size: 15px; font-family: inherit;/g, "").replace("Heading", "<em>Edited heading</em>") };
+  const restored = renderCardSections(template, [section]);
+  assert.match(restored.richText, /<p[^>]*font-size: 15px; font-family: inherit/);
+  assert.match(restored.richText, /<em>Edited heading<\/em>/);
+});
 
 test("row and field styles survive persistence and repeated sections without changing answers", () => {
   const template = newHomeworkTemplate("styled");
