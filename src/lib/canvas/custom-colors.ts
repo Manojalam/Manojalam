@@ -1,3 +1,5 @@
+import { renderedBorderColor } from "./node-border-color";
+
 const HEX_COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
 const DEFAULT_COLOR_INPUT_VALUE = "#000000";
 const EMBEDDED_COLOR_PATTERN = /#[0-9a-f]{6}\b|rgba?\([^)]*\)|hsla?\([^)]*\)/gi;
@@ -287,6 +289,11 @@ export function colorsUsedOnBoard(
   const visited = new WeakSet<object>();
   collectColorValues(nodes, colors, visited);
   collectColorValues(edges, colors, visited);
+  for (const node of nodes) {
+    if (!node || typeof node !== "object") continue;
+    const entry = node as { type?: string; data?: Record<string, unknown> };
+    if (entry.data) collectColorValues(renderedBorderColor(entry.type, entry.data), colors, visited);
+  }
   const arranged = arrangeColorPalette(colors);
   const edgeCache = cachedByEdges ?? new WeakMap<readonly unknown[], string[]>();
   edgeCache.set(edges, arranged);

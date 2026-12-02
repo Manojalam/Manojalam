@@ -240,13 +240,11 @@ export function ColorPickerPanel({
     [savedColors]
   );
   const usedColors = useMemo(() => {
-    const saved = new Set(normalizedSavedColors);
     const extras = extraColors
       .map(colorSwatchHex)
       .filter((color): color is string => !!color);
-    return arrangeColorPalette([...boardUsedColors, ...extras, ...(normalizedValue ? [normalizedValue] : [])])
-      .filter((color) => !saved.has(color));
-  }, [boardUsedColors, extraColors, normalizedSavedColors, normalizedValue]);
+    return arrangeColorPalette([...boardUsedColors, ...extras, ...(normalizedValue ? [normalizedValue] : [])]);
+  }, [boardUsedColors, extraColors, normalizedValue]);
   const draftIsSaved = normalizedSavedColors.includes(draftColor);
 
   const setHsvColor = (nextColor: HsvColor) => {

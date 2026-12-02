@@ -36,6 +36,8 @@ import { Separator } from "@/components/ui/separator";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
+import { renderedBorderColor } from "@/lib/canvas/node-border-color";
+import { colorSwatchMatches } from "@/lib/canvas/custom-colors";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
 import { DEFAULT_BOARD_SETTINGS, SANSKRIT_TAG_SUGGESTIONS } from "@/lib/types";
@@ -3621,7 +3623,11 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
             <div>
               <p className="mb-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Color</p>
               <ColorSwatchPicker
-                value={(commonValue("borderColor") as string) ?? ""}
+                value={renderedBorderColor(selectedNodes[0].type, selectedNodes[0].data)}
+                mixed={!selectedNodes.every((node) => colorSwatchMatches(
+                  renderedBorderColor(node.type, node.data),
+                  renderedBorderColor(selectedNodes[0].type, selectedNodes[0].data)
+                ))}
                 onChange={(v) => setSelectedField("borderColor", v || undefined)}
                 onClear={() => setSelectedField("borderColor", "transparent")}
               />
@@ -8127,7 +8133,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                 )}
               </div>
               <ColorSwatchPicker
-                value={resolveBorderColor(d) ?? ""}
+                value={renderedBorderColor(selectedNode.type, d) ?? ""}
                 onChange={(v) => setField("borderColor", v || undefined)}
                 onClear={() => setField("borderColor", "transparent")}
               />
