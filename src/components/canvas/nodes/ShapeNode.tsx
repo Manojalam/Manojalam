@@ -1,4 +1,6 @@
 "use client";
+
+import { renderedBorderColor } from "@/lib/canvas/node-border-color";
 import { SvgSurfacePaint } from "../SvgSurfacePaint";
 import { textEntryPoint } from "@/lib/canvas/text-entry";
 
@@ -8,7 +10,7 @@ import { Layers2, Plus } from "lucide-react";
 import { cn, generateId } from "@/lib/utils";
 import { NodeHandles } from "./NodeHandles";
 import {
-  getFittedTextPresentation, resolveFillColor, resolveBorderColor,
+  getFittedTextPresentation, resolveFillColor,
   resolveBorderWidth, resolveFillOpacity, resolveNodeBorderRadius,
   colorWithOpacity, resolveBorderStyle, textMeasurementKey,
   themeAwareNodeFillColor, resolveLayoutFillGradient, resolveSurfaceEffectData,
@@ -1101,7 +1103,7 @@ function ShapeNodeComponent({ id, data, selected, width, height }: NodeProps) {
   const fillColor    = resolveFillColor(dd);
   const fillGradient = resolveLayoutFillGradient(dd);
   const surfaceEffectData = resolveSurfaceEffectData(dd);
-  const borderColor  = resolveBorderColor(dd) ?? (d.color ?? "#4262ff");
+  const borderColor  = renderedBorderColor("shape", dd)!;
   const matrixRole   = dd.matrixCellRole as string | undefined;
   const resolvedBorderWidth = resolveBorderWidth(dd);
   const bWidth       = resolvedBorderWidth;

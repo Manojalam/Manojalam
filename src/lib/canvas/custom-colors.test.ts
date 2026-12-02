@@ -1,5 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { renderedBorderColor } from "./node-border-color";
+
+test("rendered border colors include defaults, accent inheritance and manual overrides", () => {
+  assert.equal(renderedBorderColor("shape", {}), "#4262ff");
+  assert.equal(renderedBorderColor("shape", { color: "#4f46e5" }), "#4f46e5");
+  assert.equal(renderedBorderColor("shape", { color: "#4f46e5", borderColor: "#4262ff" }), "#4262ff");
+  assert.equal(renderedBorderColor("shape", { borderColor: "transparent" }), "transparent");
+  const layoutVisualStyle = { rootId: "root", fillColor: "#ffffff", borderColor: "#123456", textColor: "#000000" };
+  assert.equal(renderedBorderColor("shape", { layoutVisualStyle, borderColor: "#4262ff" }), "#123456");
+  assert.equal(renderedBorderColor("shape", { layoutVisualStyle, layoutAutoBorder: false, borderColor: "#4262ff" }), "#4262ff");
+  const used = colorsUsedOnBoard([{ type: "shape", data: {} }, { type: "mindmap", data: {} }], []);
+  assert.ok(used.includes("#4262ff"));
+  assert.ok(used.includes("#6366f1"));
+  assert.ok(colorSwatchMatches(renderedBorderColor("shape", {}), used.find((color) => color === "#4262ff")));
+});
 
 import {
   arrangeColorPalette,

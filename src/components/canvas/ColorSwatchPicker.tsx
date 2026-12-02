@@ -220,13 +220,12 @@ export function ColorSwatchPicker({
   );
   const usedBoardColors = colorsUsedOnBoard(nodes, edges);
   const hueSortedUsedColors = useMemo(() => {
-    const saved = new Set(hueSortedSavedColors);
     return arrangeColorPalette([
       ...usedBoardColors,
       ...extra,
       ...(normalizedValue ? [normalizedValue] : []),
-    ]).filter((color) => !saved.has(color));
-  }, [extra, hueSortedSavedColors, normalizedValue, usedBoardColors]);
+    ]);
+  }, [extra, normalizedValue, usedBoardColors]);
   const compact = size === "sm";
   const isCleared = !mixed && (!value || value.trim().toLowerCase() === "transparent");
 

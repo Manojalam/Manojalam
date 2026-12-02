@@ -1,6 +1,8 @@
+import { resolveBorderColor, resolveLayoutVisualStyle } from "./canvas/node-border-color";
+export { resolveBorderColor, resolveLayoutVisualStyle } from "./canvas/node-border-color";
 import { surfaceEffectStyle } from "./canvas/surface-effects";
 import type { CSSProperties } from "react";
-import type { BorderLayer, LayoutVisualStyle } from "./types";
+import type { BorderLayer } from "./types";
 import {
   effectiveCornerRadius,
   fitSingleUnbrokenWord,
@@ -526,13 +528,6 @@ export function resolveSurfaceEffectData(
   };
 }
 
-/** Resolve a node's border color: uses explicit borderColor or accent color. */
-export function resolveBorderColor(d: Record<string, unknown>): string | undefined {
-  const layoutStyle = resolveLayoutVisualStyle(d);
-  if (layoutStyle && d.layoutAutoBorder !== false) return layoutStyle.borderColor;
-  return (d.borderColor as string) ?? (d.color as string) ?? undefined;
-}
-
 /** Resolve effective border width (default 2) */
 export function resolveBorderWidth(d: Record<string, unknown>): number {
   const layoutStyle = resolveLayoutVisualStyle(d);
@@ -545,18 +540,6 @@ export function resolveBorderStyle(d: Record<string, unknown>): "solid" | "dashe
   const layoutStyle = resolveLayoutVisualStyle(d);
   if (layoutStyle && d.layoutAutoBorder !== false) return layoutStyle.borderStyle;
   return d.borderStyle === "dashed" || d.borderStyle === "dotted" ? d.borderStyle : "solid";
-}
-
-export function resolveLayoutVisualStyle(d: Record<string, unknown>): LayoutVisualStyle | undefined {
-  const style = d.layoutVisualStyle as Partial<LayoutVisualStyle> | undefined;
-  if (
-    !style
-    || typeof style.rootId !== "string"
-    || typeof style.fillColor !== "string"
-    || typeof style.borderColor !== "string"
-    || typeof style.textColor !== "string"
-  ) return undefined;
-  return style as LayoutVisualStyle;
 }
 
 export function resolveAccentColor(d: Record<string, unknown>): string | undefined {
