@@ -3,6 +3,55 @@ import { getNodeRect, nodePositionFromTopLeft, type NodeRect, type Point } from 
 
 export const COMPACT_SELECTION_GAP = 28;
 export const COMPACT_COLUMN_GAP = 72;
+
+/** Cluster overlapping projections into existing columns/rows, without linking nodes. */
+function selectionGapBands(nodes: Node[], axis: "x" | "y") {
+  const entries = nodes.map((node) => {
+    const rect = getNodeRect(node);
+    return { node, start: axis === "x" ? rect.left : rect.top, end: axis === "x" ? rect.right : rect.bottom };
+  }).sort((a, b) => a.start - b.start || a.node.id.localeCompare(b.node.id));
+  const bands: { start: number; end: number; anchorEnd: number; entries: typeof entries }[] = [];
+  for (const entry of entries) {
+    const last = bands[bands.length - 1];
+    // Two objects always retain the original pair-spacing behavior. For grids,
+    // compare against the first member so staggered objects cannot chain bands together.
+    const overlap = last ? Math.min(last.anchorEnd, entry.end) - entry.start : 0;
+    if (nodes.length > 2 && last && overlap > Math.min(last.anchorEnd - last.start, entry.end - entry.start) / 2) {
+      last.entries.push(entry);
+      last.end = Math.max(last.end, entry.end);
+    } else {
+      bands.push({ start: entry.start, end: entry.end, anchorEnd: entry.end, entries: [entry] });
+    }
+  }
+  return bands;
+}
+
+export function selectionGap(nodes: Node[], axis: "x" | "y"): number | undefined {
+  const bands = selectionGapBands(nodes, axis);
+  if (bands.length < 2) return undefined;
+  const gap = bands[1].start - bands[0].end;
+  return bands.slice(1).every((band, index) => Math.abs(band.start - bands[index].end - gap) < 0.05)
+    ? gap : undefined;
+}
+
+/** Set gaps between existing rows/columns, preserving sizes and the selection center. */
+export function setSelectionGap(nodes: Node[], axis: "x" | "y", gap: number): Map<string, Point> {
+  const positions = new Map<string, Point>();
+  if (!Number.isFinite(gap) || gap < 0) return positions;
+  if (nodes.length === 2) return compactEqualSpacing(nodes, axis, gap);
+  const bands = selectionGapBands(nodes, axis);
+  if (bands.length < 2) return positions;
+  const length = bands.reduce((sum, band) => sum + band.end - band.start, 0) + gap * (bands.length - 1);
+  let cursor = (bands[0].start + Math.max(...bands.map((band) => band.end)) - length) / 2;
+  for (const band of bands) {
+    const delta = cursor - band.start;
+    for (const { node } of band.entries) {
+      positions.set(node.id, { ...node.position, [axis]: node.position[axis] + delta });
+    }
+    cursor += band.end - band.start + gap;
+  }
+  return positions;
+}
 export type SelectionAlignment = "left" | "centerX" | "right" | "top" | "centerY" | "bottom";
 export type DistributionFailure = "too-few-nodes" | "insufficient-span";
 
