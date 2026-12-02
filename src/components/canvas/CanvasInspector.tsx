@@ -38,6 +38,7 @@ import {
 } from "@/components/ui/select";
 import { renderedBorderColor } from "@/lib/canvas/node-border-color";
 import { colorSwatchMatches } from "@/lib/canvas/custom-colors";
+import { SelectionGapControls } from "./SelectionGapControls";
 import { ExactNumberField } from "./ExactNumberField";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
@@ -3043,29 +3044,12 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                 </Button>
               </div>
               {canSetSelectionGap && (
-                <div>
-                  <p className="mb-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Gap between objects</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(["x", "y"] as const).map((axis) => (
-                      <label key={`${selectedNodes.map((node) => node.id).join(":")}:${axis}`} className="space-y-1 text-[10px] text-muted-foreground">
-                        <span>{axis === "x" ? "Horizontal" : "Vertical"} gap (px)</span>
-                        <ExactNumberField
-                          label={`${axis === "x" ? "Horizontal" : "Vertical"} gap between objects`}
-                          allowClear={false}
-                          value={selectionGap(selectedNodes, axis)}
-                          mixed={selectionGap(selectedNodes, axis) === undefined}
-                          min={0}
-                          onCommit={(gap) => {
-                            if (gap !== undefined) updateSelectedGeometry(setSelectionGap(selectedNodes, axis, gap));
-                          }}
-                        />
-                      </label>
-                    ))}
-                  </div>
-                  <p className="mt-1.5 text-[9px] leading-snug text-muted-foreground">
-                    Edge-to-edge spacing in board pixels. Horizontal spaces columns; vertical spaces rows. Enter or Tab applies. Sizes and the selection center stay unchanged.
-                  </p>
-                </div>
+                <SelectionGapControls
+                  key={selectedNodes.map((node) => node.id).sort().join(":")}
+                  horizontal={selectionGap(selectedNodes, "x")}
+                  vertical={selectionGap(selectedNodes, "y")}
+                  onApply={(axis, gap) => updateSelectedGeometry(setSelectionGap(selectedNodes, axis, gap))}
+                />
               )}
               <div>
                 <p className="mb-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Align bounds</p>
