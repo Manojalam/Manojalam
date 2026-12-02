@@ -37,18 +37,18 @@ export function ObjectClipboardMenu() {
         <button type="button" className={itemClass} disabled={!selectedIds.length} onClick={() => {
           useCanvasStore.getState().copySelected();
           setOpen(false);
-          toast.success("Object copied. Select a destination and open Copy and paste objects.");
+          toast.success("Object copied. Paste onto the board, or explicitly choose a parent.");
         }}>Copy selected object{selectedIds.length > 1 ? "s" : ""}</button>
         <div className="px-3 pb-2 text-xs text-muted-foreground">Keeps content, links and formatting. Choose descendants when pasting.</div>
         <div className="border-t px-3 pt-2 text-xs font-medium">
-          {canPasteInto ? "Paste into selected cell / object" : "Paste onto board"}
+          Paste onto board
         </div>
-        <button type="button" className={itemClass} disabled={!clipboard} onClick={() => paste(false, canPasteInto)}>Object only</button>
-        <button type="button" className={itemClass} disabled={!clipboard} onClick={() => paste(true, canPasteInto)}>With descendants</button>
+        <button type="button" className={itemClass} disabled={!clipboard} onClick={() => paste(false, false)}>Object only</button>
+        <button type="button" className={itemClass} disabled={!clipboard} onClick={() => paste(true, false)}>With descendants</button>
         {canPasteInto && <>
-          <div className="border-t px-3 pt-2 text-xs font-medium">Paste separately onto board</div>
-          <button type="button" className={itemClass} disabled={!clipboard} onClick={() => paste(false, false)}>Object only onto board</button>
-          <button type="button" className={itemClass} disabled={!clipboard} onClick={() => paste(true, false)}>With descendants onto board</button>
+          <div className="border-t px-3 pt-2 text-xs font-medium">Link to selected object as a child</div>
+          <button type="button" className={itemClass} disabled={!clipboard} onClick={() => paste(false, true)}>Paste object as a child</button>
+          <button type="button" className={itemClass} disabled={!clipboard} onClick={() => paste(true, true)}>Paste branch as a child</button>
         </>}
         {!clipboard && <p className="px-3 py-2 text-xs text-muted-foreground">Copy an object first.</p>}
       </PopoverContent>

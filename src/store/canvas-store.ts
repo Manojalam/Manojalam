@@ -3111,13 +3111,11 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   paste: (payload, options) => {
-    const { clipboard, nodes, edges, selectedNodeIds } = get();
+    const { clipboard, nodes, edges } = get();
     const source = payload ?? clipboard;
     if (!source) return;
-    // Omitted destination follows selection; null explicitly means the board.
-    const parentId = options?.parentId === undefined
-      ? objectPasteParent(nodes, selectedNodeIds)?.id
-      : options.parentId;
+    // Only an explicit destination creates a parent relationship.
+    const parentId = options?.parentId ?? null;
     if (parentId && !objectPasteParent(nodes, [parentId])) return;
     const selection = clipboardSelection(source, options?.includeDescendants ?? true);
     if (!selection.nodes.length) return;

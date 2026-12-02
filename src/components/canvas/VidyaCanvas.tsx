@@ -96,7 +96,6 @@ import {
   isStandaloneFrameNode,
   resolveFrameDropCollisions,
 } from "@/lib/canvas/frame-collision";
-import { findReparentDropTarget } from "@/lib/canvas/reparent-drop-target";
 import { reconnectChangesEndpointNodes } from "@/lib/canvas/hierarchy-mutations";
 import {
   isConnectorConnectionAllowed,
@@ -354,7 +353,6 @@ function VidyaCanvasInner({
     if (node && (previous.selectedNodeIds[0] !== id || node.data !== old?.data)) rememberObjectStyle(node);
   }), []);
   const [guides, setGuides] = useState<Guides>({ h: [], v: [] });
-  const [reparentTargetId, setReparentTargetId] = useState<string | null>(null);
   const pinchRef = useRef<{
     distance: number;
     flowCenter: { x: number; y: number };
@@ -463,19 +461,6 @@ function VidyaCanvasInner({
       };
     });
 
-    if (!presentationMode) {
-      resolvedNodes = resolvedNodes.map((node) => node.id === reparentTargetId
-        ? {
-            ...node,
-            style: {
-              ...(node.style ?? {}),
-              outline: "4px solid rgba(16, 185, 129, 0.9)",
-              outlineOffset: 4,
-            },
-          }
-        : node);
-    }
-
     resolvedNodes = resolvedNodes.map((node) => keepsFrameBehindOnSelection(node)
       ? {
           ...node,
@@ -517,7 +502,6 @@ function VidyaCanvasInner({
     layersById,
     presentationMode,
     relationshipSelection,
-    reparentTargetId,
   ]);
 
   const displayEdges = useMemo(() => {
@@ -1213,17 +1197,6 @@ function VidyaCanvasInner({
         edges: refreshConnectorJunctionHandles(nextNodes, current.edges, movingJunctionIds),
       };
     });
-    const currentNodes = useCanvasStore.getState().nodes;
-    const pointer = dragEventClientPoint(event);
-    setReparentTargetId(pointer
-      ? findReparentDropTarget(
-          currentNodes,
-          state.edges,
-          draggedNode.id,
-          movingIds,
-          screenToFlowPosition(pointer)
-        )
-      : null);
     setGuides({ h: snap.horizontalGuides, v: snap.verticalGuides });
   }, [getViewport, screenToFlowPosition]);
 
@@ -1235,7 +1208,6 @@ function VidyaCanvasInner({
     const movedIds = new Set(drag?.positions.keys() ?? []);
     let state = useCanvasStore.getState();
     if (attachDroppedImage(draggedNode.id, movedIds)) {
-      setReparentTargetId(null);
       dragStartRef.current = null;
       useUIStore.getState().setCanvasDragging(false);
       useUIStore.getState().setMoveOnlyNodeId(null);
@@ -1244,20 +1216,6 @@ function VidyaCanvasInner({
     }
     const pointer = dragEventClientPoint(event);
     const dropPoint = pointer ? screenToFlowPosition(pointer) : null;
-    const dropTargetId = dropPoint
-      ? findReparentDropTarget(
-          state.nodes,
-          state.edges,
-          draggedNode.id,
-          movedIds,
-          dropPoint
-        )
-      : reparentTargetId;
-    if (dropTargetId) {
-      state.reparentNode(draggedNode.id, dropTargetId);
-      state = useCanvasStore.getState();
-    }
-    setReparentTargetId(null);
     const draggedStart = drag?.positions.get(draggedNode.id);
     const droppedNode = state.nodes.find((node) => node.id === draggedNode.id);
     if (draggedStart && droppedNode) {
@@ -1308,7 +1266,7 @@ function VidyaCanvasInner({
     if (drag?.matrixRootId && !movedIds.has(drag.matrixRootId)) {
       state.scheduleMatrixReflow(drag.matrixRootId);
     }
-  }, [reparentTargetId, screenToFlowPosition]);
+  }, [screenToFlowPosition]);
 
   const onNodeClick = useCallback((event: React.MouseEvent, node: Node) => {
     if (useUIStore.getState().presentationMode) return;

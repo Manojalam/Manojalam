@@ -64,12 +64,18 @@ export function planNodeDragMovement(
     movingIds = [draggedNode.id];
   } else {
     const hierarchy = buildHierarchy(nodes, edges);
+    // Old drag/drop and paste operations could leave invisible parent metadata
+    // on ordinary objects. That metadata alone must not couple their movement.
+    // Explicit connectors and generated layouts still carry their branches.
+    const structuredBranch = !!matrixRootId || (typeof draggedData.layoutMode === "string" && draggedData.layoutMode !== "freeForm");
     movingIds = [];
     const collectMovableBranch = (nodeId: string) => {
       const node = byId.get(nodeId);
       if (!node || isLocked(node)) return;
       movingIds.push(nodeId);
-      for (const childId of hierarchy.get(nodeId)?.childIds ?? []) collectMovableBranch(childId);
+      for (const childId of hierarchy.get(nodeId)?.childIds ?? []) {
+        if (structuredBranch || edges.some(edge => edge.source === nodeId && edge.target === childId)) collectMovableBranch(childId);
+      }
     };
     collectMovableBranch(draggedNode.id);
     moveAsGroup = movingIds.length > 1;

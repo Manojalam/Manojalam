@@ -24,6 +24,24 @@ function positionedNode(
   return { id, type, position: { x, y }, style: { width, height }, data };
 }
 
+test("old invisible parent chains do not move unrelated cards with a table", () => {
+  const nodes = [
+    { ...node("table"), type: "table" },
+    node("first", { parentId: "table" }),
+    node("second", { parentId: "first" }),
+    node("other-column"),
+  ];
+  assert.deepEqual(planNodeDragMovement(nodes, [], "table", ["table"]).movingIds, ["table"]);
+  assert.deepEqual(planNodeDragMovement(nodes, [], "first", ["first"]).movingIds, ["first"]);
+  assert.deepEqual(new Set(planNodeDragMovement(nodes, [], "table", ["table", "first"]).movingIds), new Set(["table", "first"]));
+  assert.equal(nodes[1].data.parentId, "table");
+});
+
+test("explicit tree layouts retain their metadata-defined branches", () => {
+  const nodes = [node("tree", { layoutMode: "tree" }), node("child", { parentId: "tree" })];
+  assert.deepEqual(planNodeDragMovement(nodes, [], "tree", ["tree"]).movingIds, ["tree", "child"]);
+});
+
 test("a normal parent drag moves its branch and attached notes", () => {
   const nodes = [
     node("parent"),
