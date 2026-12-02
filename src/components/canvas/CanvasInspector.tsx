@@ -38,6 +38,7 @@ import {
 } from "@/components/ui/select";
 import { renderedBorderColor } from "@/lib/canvas/node-border-color";
 import { colorSwatchMatches } from "@/lib/canvas/custom-colors";
+import { resizeSelectionOnly } from "@/lib/canvas/selection-sizing";
 import { SelectionGapControls } from "./SelectionGapControls";
 import { ExactNumberField } from "./ExactNumberField";
 import { useCanvasStore } from "@/store/canvas-store";
@@ -143,8 +144,6 @@ import {
   compactEqualSpacing,
   selectionGap,
   setSelectionGap,
-  pushNodesBelowSelectionGrowth,
-  pushNodesRightOfSelectionGrowth,
   type SelectionAlignment,
 } from "@/lib/canvas/selection-geometry";
 import { ConnectorLabelPresets } from "./edges/ConnectorLabelPresets";
@@ -2595,44 +2594,10 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
       successMessage: string
     ) => {
       if (!targetSizes.size) return;
-      const baselineNodes = useCanvasStore.getState().nodes;
       const selectedIds = new Set(targetSizes.keys());
-      const flowNodes = baselineNodes.filter(supportsSelectedBoxDimensions);
-      const vertical = pushNodesBelowSelectionGrowth(
-        flowNodes,
-        new Map([...targetSizes].map(([id, size]) => [id, size.height]))
-      );
-      const horizontal = pushNodesRightOfSelectionGrowth(
-        flowNodes,
-        new Map([...targetSizes].map(([id, size]) => [id, size.width]))
-      );
-      const immediatePositions = new Map<string, { x: number; y: number }>();
-      for (const node of flowNodes) {
-        const verticalPosition = vertical.get(node.id);
-        const horizontalPosition = horizontal.get(node.id);
-        if (!verticalPosition && !horizontalPosition) continue;
-        immediatePositions.set(node.id, {
-          x: horizontalPosition?.x ?? node.position.x,
-          y: verticalPosition?.y ?? node.position.y,
-        });
-      }
-
       pushHistory();
       useCanvasStore.setState((state) => ({
-        nodes: state.nodes.map((node) => {
-          const position = immediatePositions.get(node.id);
-          const target = targetSizes.get(node.id);
-          if (!target) return position ? { ...node, position } : node;
-          return resetNodeDimensions({
-            ...node,
-            ...(position ? { position } : {}),
-            data: {
-              ...(node.data ?? {}),
-              autoSizeMode: "fixed" as AutoSizeMode,
-              userSize: target,
-            },
-          }, target.width, target.height);
-        }),
+        nodes: resizeSelectionOnly(state.nodes, targetSizes),
         saveStatus: "unsaved",
       }));
 
