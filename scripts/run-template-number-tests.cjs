@@ -1,0 +1,32 @@
+const fs = require('fs');
+const path = require('path');
+const ts = require('typescript');
+const assert = require('node:assert/strict');
+const { webpack } = require('next/dist/compiled/webpack/webpack');
+const puppeteer = require('puppeteer-core');
+const dir = path.resolve('.tmp/template-number-browser');
+fs.mkdirSync(dir, { recursive: true });
+for (const [source, name] of [['src/components/ui/input.tsx','input'],['src/components/canvas/TemplateNumberInput.tsx','number']]) {
+  let code = fs.readFileSync(source,'utf8').replace('"@/components/ui/input"','"./input.js"').replace('import { cn } from "@/lib/utils";', 'const cn = (...values: unknown[]) => values.filter(Boolean).join(" ");');
+  fs.writeFileSync(path.join(dir,name+'.js'), ts.transpileModule(code,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2020}}).outputText);
+}
+fs.writeFileSync(path.join(dir,'entry.js'), `import React from 'react';import {createRoot} from 'react-dom/client';import {TemplateNumberInput} from './number.js';function App(){const [v,set]=React.useState(1.5);const [optional,setOptional]=React.useState(20);return React.createElement('div',null,React.createElement(TemplateNumberInput,{'aria-label':'spacing',value:v,min:1,max:4,onValueChange:set}),React.createElement(TemplateNumberInput,{'aria-label':'optional',value:optional,optional:true,min:8,max:100,onValueChange:setOptional}),React.createElement('output',null,JSON.stringify({v,optional})));}createRoot(document.getElementById('root')).render(React.createElement(App));`);
+(async()=>{
+ await new Promise((resolve,reject)=>webpack({mode:'development',entry:path.join(dir,'entry.js'),output:{path:dir,filename:'bundle.js'},devtool:false},(err,stats)=>err||stats.hasErrors()?reject(err||stats.toString()):resolve()));
+ const browser=await puppeteer.launch({executablePath:process.env.BOARD_TEST_BROWSER || 'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
+ try {
+  const page=await browser.newPage(); await page.setContent('<div id="root"></div>');await page.addScriptTag({path:path.join(dir,'bundle.js')});
+  const edit=async(selector,value)=>{await page.click(selector);await page.keyboard.down('Control');await page.keyboard.press('a');await page.keyboard.up('Control');await page.keyboard.type(value);};
+  const state=()=>page.$eval('output',el=>JSON.parse(el.textContent));
+  await page.waitForSelector('input');
+  await edit('[aria-label=spacing]','2');await page.keyboard.press('Tab');assert.equal((await state()).v,2);
+  await edit('[aria-label=spacing]','1.5');assert.equal((await state()).v,2);await page.keyboard.press('Tab');assert.equal((await state()).v,1.5);
+  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),'optional');
+  await edit('[aria-label=spacing]','1.375');await page.keyboard.press('Enter');assert.equal((await state()).v,1.375);
+  await edit('[aria-label=spacing]','3');await page.keyboard.press('Escape');assert.equal((await state()).v,1.375);
+  await edit('[aria-label=spacing]','');await page.keyboard.press('Backspace');await page.keyboard.press('Tab');assert.equal((await state()).v,1.375);
+  await edit('[aria-label=optional]','');await page.keyboard.press('Backspace');await page.keyboard.press('Tab');assert.equal((await state()).optional,undefined);
+  await edit('[aria-label=optional]','25.5');await page.keyboard.press('Enter');assert.equal((await state()).optional,25.5);
+  console.log('PASS: decimal re-entry, Tab/Enter commit, Escape restore, required blank restore, optional inheritance, fractional font size.');
+ } finally {await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});
