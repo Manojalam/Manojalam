@@ -310,6 +310,27 @@ export function colorSwatchMatches(value: unknown, swatch: unknown, mixed = fals
   return value.trim().toLowerCase() === swatch.trim().toLowerCase();
 }
 
+/** Border picker state for the fields that a selection actually edits. */
+export function selectionBorderColorState(
+  nodes: readonly { type?: string; data: Record<string, unknown> }[],
+  isRadialMultiSelection: boolean
+): { value: string | undefined; mixed: boolean; automatic: boolean } {
+  const colors = nodes.map((node) => {
+    if (!isRadialMultiSelection) return renderedBorderColor(node.type, node.data);
+    const color = node.data.radialBorderColor;
+    return typeof color === "string" ? color : undefined;
+  });
+  const value = colors[0];
+  const mixed = colors.some((color) =>
+    color !== value && !colorSwatchMatches(color, value)
+  );
+  return {
+    value,
+    mixed,
+    automatic: isRadialMultiSelection && colors.length > 0 && !mixed && value === undefined,
+  };
+}
+
 /** Return a valid value for an HTML color input without letting the browser reset it to black. */
 export function colorInputValue(value: unknown, fallback = DEFAULT_COLOR_INPUT_VALUE): string {
   return colorSwatchHex(value)

@@ -37,7 +37,98 @@ import {
   normalizeCustomColors,
   rememberCustomColor,
   rgbToHex,
+  selectionBorderColorState,
 } from "./custom-colors";
+
+const radialSector = (radialBorderColor?: string | null, borderColor = "#4262ff") => ({
+  type: "shape",
+  data: { sunburstHiddenFor: "chart", radialBorderColor, borderColor },
+});
+
+const radialBorderState = (...nodes: ReturnType<typeof radialSector>[]) =>
+  selectionBorderColorState(nodes, true);
+
+test("radial selection reads its override, not a freeform border", () => {
+  const state = radialBorderState(radialSector("#2563eb"), radialSector("#2563eb", "#dc2626"));
+  assert.deepEqual(state, { value: "#2563eb", mixed: false, automatic: false });
+  assert.ok(colorSwatchMatches(state.value, "#2563eb", state.mixed));
+});
+
+test("radial selection compares normalized swatches", () => {
+  const state = radialBorderState(radialSector("#FF0000"), radialSector("rgb(255, 0, 0)"));
+  assert.deepEqual(state, { value: "#FF0000", mixed: false, automatic: false });
+});
+
+test("different radial overrides are mixed even when freeform borders match", () => {
+  const state = radialBorderState(radialSector("#2563eb"), radialSector("#dc2626"));
+  assert.equal(state.mixed, true);
+  assert.equal(state.automatic, false);
+  assert.equal(colorSwatchMatches(state.value, "#2563eb", state.mixed), false);
+});
+
+test("unset radial overrides are automatic, not mixed or transparent", () => {
+  const state = radialBorderState(radialSector(), radialSector(null, "#dc2626"));
+  assert.deepEqual(state, { value: undefined, mixed: false, automatic: true });
+});
+
+test("manual and automatic radial overrides are mixed in either order", () => {
+  for (const manual of ["#2563eb", "transparent"]) {
+    const nodes = [radialSector(manual), radialSector()];
+    for (const selection of [nodes, [...nodes].reverse()]) {
+      const state = selectionBorderColorState(selection, true);
+      assert.equal(state.mixed, true);
+      assert.equal(state.automatic, false);
+    }
+  }
+});
+
+test("radial color edits, Clear and automatic reset are reflected in the picker", () => {
+  const original = [radialSector("#2563eb"), radialSector("#dc2626")];
+  // Model the existing inspector's radialBorderColor writes, leaving ordinary fields intact.
+  const update = (nodes: typeof original, value: string | undefined) => nodes.map((node) => ({
+    ...node, data: { ...node.data, radialBorderColor: value },
+  }));
+  const painted = update(original, "#16a34a");
+  assert.deepEqual(selectionBorderColorState(painted, true), {
+    value: "#16a34a", mixed: false, automatic: false,
+  });
+  const cleared = update(painted, "transparent");
+  assert.deepEqual(selectionBorderColorState(cleared, true), {
+    value: "transparent", mixed: false, automatic: false,
+  });
+  const reset = update(cleared, undefined);
+  assert.deepEqual(selectionBorderColorState(reset, true), {
+    value: undefined, mixed: false, automatic: true,
+  });
+  assert.deepEqual(reset.map((node) => node.data.borderColor), original.map((node) => node.data.borderColor));
+});
+
+test("transparent and colored radial overrides are mixed", () => {
+  assert.equal(radialBorderState(radialSector("transparent"), radialSector("#2563eb")).mixed, true);
+});
+
+test("ordinary selection continues to resolve effective border colors", () => {
+  const layoutVisualStyle = { rootId: "root", fillColor: "#ffffff", borderColor: "#4262ff", textColor: "#000000" };
+  const nodes = [
+    { type: "shape", data: { radialBorderColor: "#dc2626" } },
+    { type: "shape", data: { layoutVisualStyle, borderColor: "#123456", radialBorderColor: "#16a34a" } },
+  ];
+  assert.deepEqual(selectionBorderColorState(nodes, false), {
+    value: "#4262ff", mixed: false, automatic: false,
+  });
+  const manual = { type: "shape", data: { ...nodes[1].data, layoutAutoBorder: false } };
+  assert.equal(selectionBorderColorState([nodes[0], manual], false).mixed, true);
+  assert.deepEqual(selectionBorderColorState([
+    { type: "text", data: {} }, { type: "shape", data: { borderColor: "transparent" } },
+  ], false), { value: "transparent", mixed: false, automatic: false });
+});
+
+test("empty or unsupported ordinary selections do not report mixed colors", () => {
+  assert.deepEqual(selectionBorderColorState([], true), { value: undefined, mixed: false, automatic: false });
+  assert.deepEqual(selectionBorderColorState([{ type: "unknown", data: {} }, { type: "unknown", data: {} }], false), {
+    value: undefined, mixed: false, automatic: false,
+  });
+});
 
 test("keeps native color inputs synchronized with the selected color", () => {
   assert.equal(colorInputValue("#AABBCC", "#111827"), "#aabbcc");
