@@ -20,6 +20,22 @@ function node(id: string, x: number, y: number, width: number, height: number, o
   return { id, position: { x, y }, origin, data: {}, style: { width, height } };
 }
 
+test("two-object gaps accept fractions and zero without changing size or the other axis", () => {
+  const nodes = [node("table", 400, 300, 280, 160), node("shape", 40, 20, 120, 80)];
+  for (const axis of ["x", "y"] as const) {
+    for (const gap of [0, 12.5, 100]) {
+      const positions = compactEqualSpacing(nodes, axis, gap);
+      const after = nodes.map((item) => getNodeRect({ ...item, position: positions.get(item.id)! }));
+      assert.equal(axis === "x" ? after[0].left - after[1].right : after[0].top - after[1].bottom, gap);
+      nodes.forEach((item, index) => {
+        assert.equal(positions.get(item.id)![axis === "x" ? "y" : "x"], item.position[axis === "x" ? "y" : "x"]);
+        assert.equal(after[index].width, getNodeRect(item).width);
+        assert.equal(after[index].height, getNodeRect(item).height);
+      });
+    }
+  }
+});
+
 test("horizontal compact spacing uses equal edge gaps and preserves the group center", () => {
   const nodes = [
     node("a", 0, 20, 80, 40),
