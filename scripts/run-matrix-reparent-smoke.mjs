@@ -34,5 +34,22 @@ try{
  await new Promise(r=>setTimeout(r,1600));board=await read();
  assert.ok(!board.nodes.find(n=>n.id==='plain1').data.parentId);
  assert.ok(!board.edges.some(e=>e.target==='plain1'));
- console.log('PASS: real Matrix child drag reparents, branch remains intact, undo restores parent, plain overlap does not link');
+ await page.click('[data-id="root"]');
+ const controls='[aria-label="Matrix creation"]';
+ await page.waitForSelector(controls);
+ assert.equal(await page.$eval(controls+' [aria-label="Add sibling"]',el=>el.disabled),true);
+ await page.click('[data-id="child"]');
+ await page.click('[role="tab"]::-p-text(Style)');
+ assert.ok(await page.$eval(controls,el=>el.getBoundingClientRect().height>0),'creation stays visible on Style tab');
+ const beforeIds=new Set((await read()).nodes.map(n=>n.id));
+ await page.click(controls+' [aria-label="Add sibling"]');
+ board=await until(b=>b.nodes.some(n=>!beforeIds.has(n.id)&&n.data.parentId==='a'));
+ const sibling=board.nodes.find(n=>!beforeIds.has(n.id)&&n.data.parentId==='a');
+ assert.ok(board.edges.some(e=>e.source==='a'&&e.target===sibling.id));
+ await page.click('[data-id="child"]');
+ const siblingIds=new Set(board.nodes.map(n=>n.id));
+ await page.click(controls+' [aria-label="Add child"]');
+ board=await until(b=>b.nodes.some(n=>!siblingIds.has(n.id)&&n.data.parentId==='child'));
+ assert.ok(board.edges.some(e=>e.source==='child'&&!siblingIds.has(e.target)));
+ console.log('PASS: Matrix child drag and undo; independent plain objects; visible Add child and Add sibling buttons create correct saved hierarchy');
 }catch(error){console.log(await page.url(),await page.evaluate(()=>document.body.innerText.slice(0,2500)));throw error;}finally{await browser.close()}
