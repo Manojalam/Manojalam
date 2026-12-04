@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Edge, Node } from "@xyflow/react";
-import { findReparentDropTarget, findMatrixReparentDropTarget } from "./reparent-drop-target";
+import { findReparentDropTarget, findMatrixReparentDropTarget, matrixReparentBranchIds } from "./reparent-drop-target";
 
 function node(
   id: string,
@@ -43,7 +43,7 @@ test("a branch cannot be dropped on its own descendant", () => {
   );
 });
 
-test("Matrix reparenting is limited to a single unlocked branch within its Matrix", () => {
+test("existing Matrix reparenting stays scoped to unlocked Matrix cells", () => {
   const nodes = [
     node("root", {x:0,y:0}, {width:100,height:80}, {layoutMode:"matrix"}),
     node("child", {x:200,y:0}, {width:100,height:80}, {matrixRootId:"root",parentId:"root"}),
@@ -65,4 +65,22 @@ test("Matrix reparenting is limited to a single unlocked branch within its Matri
   assert.equal(find("child",450,["child"],false,"child"), null);
   nodes.find(n=>n.id==="parent")!.data.parentId="child";
   assert.equal(find(), null, "cannot reparent to own descendant");
+});
+
+test("detached copied Matrix cells can join a Matrix together without flattening copied branches", () => {
+ const nodes = [
+  node("root",{x:0,y:0},{width:100,height:80},{layoutMode:"matrix"}),
+  node("target",{x:200,y:0},{width:100,height:80},{matrixRootId:"root",parentId:"root"}),
+  ...["one","two","three"].map((id,i)=>node(id,{x:400,y:i*100},{width:100,height:80},{matrixCell:true})),
+  node("leaf",{x:500,y:0},{width:100,height:80},{matrixCell:true,parentId:"one"}),
+ ];
+ const selected=["one","two","three","leaf"];
+ assert.deepEqual(matrixReparentBranchIds(nodes,[],selected),["one","two","three"]);
+ const find=(x=250, locked="")=>findMatrixReparentDropTarget(nodes,[],"one",new Set(selected),{x,y:40},selected,false,n=>n.id===locked);
+ assert.equal(find(),"target");
+ assert.equal(find(250,"two"),null,"locked selection rejects the whole drop");
+ assert.equal(find(250,"target"),null);
+ assert.equal(find(550),null,"cannot drop any selected branch on its descendant");
+ nodes.find(n=>n.id==="three")!.data={};
+ assert.equal(find(),null,"mixing ordinary shapes must not create accidental links");
 });
