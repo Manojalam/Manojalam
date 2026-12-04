@@ -155,7 +155,10 @@ function renderedMatrixNodes(
 }
 
 function assertMatrixBodyTiled(result: MatrixLayoutResult): void {
-  const cells = result.cells;
+  const cells = [
+    ...result.cells,
+    ...result.emptyCells.map((cell) => ({ ...cell, nodeId: "empty slot" })),
+  ];
   assert.ok(cells.length > 0);
   const cellGap = MATRIX_DENSITY_SETTINGS[result.density].cellGap;
   const tolerance = 0.5;
@@ -689,6 +692,43 @@ test("mixed-width folded groups do not combine unrelated column maxima", () => {
   assertClean(result);
 });
 
+test("Empty slots keeps a childless category in its column, including after reflow and mode changes", () => {
+  const fixture = buildTree([
+    { id: "root", parentId: null, childFlow: "column", compositionMode: "oriented" },
+    { id: "category", parentId: "root", childFlow: "column" },
+    { id: "populated", parentId: "category", childFlow: "column" },
+    { id: "heading", parentId: "populated", childFlow: "column" },
+    { id: "sutra-1", parentId: "heading" },
+    { id: "sutra-2", parentId: "heading" },
+    { id: "childless", parentId: "category", text: "आत्मनेपदानाम्" },
+  ]);
+  let nodes = fixture.nodes;
+  for (const mode of ["empty", "empty", "stretch", "empty"] as const) {
+    nodes = nodes.map((node) => node.id === "root"
+      ? { ...node, data: { ...node.data, matrixIncompleteRowMode: mode } }
+      : node);
+    const result = computeMatrixLayout("root", buildHierarchy(nodes, fixture.edges), new Map(nodes.map((node) => [node.id, node])));
+    const childless = result.cells.find((cell) => cell.nodeId === "childless")!;
+    const populated = result.cells.find((cell) => cell.nodeId === "populated")!;
+    const slots = result.emptyCells.filter((cell) => Math.abs(cell.y - childless.y) < 0.5);
+    if (mode === "empty") {
+      assert.equal(childless.width, populated.width);
+      assert.equal(slots.length, 2);
+      assert.ok(slots.every((slot) => slot.x > childless.x + childless.width));
+    } else {
+      assert.ok(Math.abs(childless.x + childless.width - result.bounds.right) < 0.5);
+      assert.equal(slots.length, 0);
+    }
+    assert.ok(populated.height > childless.height, "parent still spans its children");
+    assertMatrixBodyTiled(result);
+    assertClean(result);
+    nodes = nodes.map((node) => {
+      const placement = result.placements[node.id];
+      return placement ? { ...node, position: { x: placement.x, y: placement.y }, measured: { width: placement.width, height: placement.height } } : node;
+    });
+  }
+});
+
 test("empty-slot mode derives tracks from the longest logical sibling row", () => {
   const { nodes, edges } = buildTree([
     {
@@ -709,9 +749,9 @@ test("empty-slot mode derives tracks from the longest logical sibling row", () =
   const hierarchy = buildHierarchy(nodes, edges);
   const result = computeMatrixLayout("root", hierarchy, new Map(nodes.map((node) => [node.id, node])));
   const cells = new Map(result.cells.map((cell) => [cell.nodeId, cell]));
-  const empty = result.emptyCells[0];
+  const empty = result.emptyCells.find((cell) => Math.abs(cell.y - cells.get("two-0")!.y) < 0.5);
 
-  assert.equal(result.emptyCells.length, 1);
+  assert.equal(result.emptyCells.length, 4);
   assert.ok(empty);
   assert.ok(Math.abs(cells.get("two-0")!.width - cells.get("three-0")!.width) < 0.5);
   assert.ok(Math.abs(cells.get("two-1")!.width - cells.get("three-1")!.width) < 0.5);
@@ -720,14 +760,13 @@ test("empty-slot mode derives tracks from the longest logical sibling row", () =
   assert.ok(Math.abs(empty.width - cells.get("three-2")!.width) < 0.5);
   assert.ok(
     Math.abs(
-      cells.get("heading")!.x + cells.get("heading")!.width
-      - (cells.get("three-2")!.x + cells.get("three-2")!.width)
+      cells.get("heading")!.width - cells.get("row-three")!.width
     ) < 0.5
   );
   assertClean(result);
 });
 
-test("a terminal grandchild merges across deeper sibling tracks in empty-slot mode", () => {
+test("a terminal grandchild preserves deeper empty tracks without divisions through its text", () => {
   const { nodes, edges } = buildTree([
     {
       id: "root",
@@ -789,12 +828,11 @@ test("a terminal grandchild merges across deeper sibling tracks in empty-slot mo
   ));
 
   assert.ok(Math.abs(
-    terminal.x + terminal.width
-    - (lastGreatGrandchild.x + lastGreatGrandchild.width)
+    terminal.width - cells.get("single-parent")!.width
   ) < 0.5);
   assert.equal(
     result.emptyCells.filter((cell) => Math.abs(cell.y - terminal.y) < 0.5).length,
-    0
+    3
   );
   assert.equal(singleRowEmptyCells.length, 2);
   assert.ok(Math.abs(singleRowEmptyCells[0].x - cells.get("great-grandchild-1")!.x) < 0.5);
@@ -803,7 +841,7 @@ test("a terminal grandchild merges across deeper sibling tracks in empty-slot mo
   assertClean(result);
 });
 
-test("terminal cells fill every unused deeper level in a four-level Matrix", () => {
+test("terminal cells preserve every unused deeper level in a four-level Matrix", () => {
   const sharedWidth = 194;
   const { nodes, edges } = buildTree([
     {
@@ -828,23 +866,23 @@ test("terminal cells fill every unused deeper level in a four-level Matrix", () 
   const cells = new Map(result.cells.map((cell) => [cell.nodeId, cell]));
   const bodyRight = result.bounds.right;
 
-  assert.ok(Math.abs(cells.get("shallow-terminal")!.x + cells.get("shallow-terminal")!.width - bodyRight) < 0.5);
-  assert.ok(Math.abs(cells.get("mid-terminal")!.x + cells.get("mid-terminal")!.width - bodyRight) < 0.5);
+  assert.ok(cells.get("shallow-terminal")!.x + cells.get("shallow-terminal")!.width < bodyRight);
+  assert.ok(cells.get("mid-terminal")!.x + cells.get("mid-terminal")!.width < bodyRight);
   assert.equal(
     result.emptyCells.filter((cell) => Math.abs(cell.y - cells.get("shallow-terminal")!.y) < 0.5).length,
-    0
+    2
   );
   assert.equal(
     result.emptyCells.filter((cell) => Math.abs(cell.y - cells.get("mid-terminal")!.y) < 0.5).length,
-    0
+    1
   );
   assertMatrixBodyTiled(result);
   assertClean(result);
 });
 
-test("a terminal in a peer branch absorbs Fold-only trailing allocation", () => {
+test("Stretch cells lets a terminal in a peer branch absorb Fold-only trailing allocation", () => {
   const fixture = buildTree([
-    { id: "root", parentId: null, incompleteRowMode: "empty", childFlow: "column" },
+    { id: "root", parentId: null, incompleteRowMode: "stretch", childFlow: "column" },
     { id: "shallow-category", parentId: "root", childFlow: "column" },
     { id: "single-row-parent", parentId: "shallow-category", childFlow: "row", matrixWidth: 220, siblingGap: 3 },
     { id: "single-row-child", parentId: "single-row-parent", childFlow: "column", siblingGap: 15 },
