@@ -53,8 +53,7 @@ import {
 } from "@/lib/layout";
 import { buildHierarchy, getSubtree } from "@/lib/layout/hierarchy";
 import { MatrixLevelLayoutControls } from "./MatrixLevelLayoutControls";
-import { withMatrixLevelDefaults } from "@/lib/layout/matrix-level-layout";
-import { buildMatrixLeafRows } from "@/lib/layout/matrix-layout";
+import { buildMatrixLeafRows, matrixEffectiveLayoutChoices } from "@/lib/layout/matrix-layout";
 import {
   layoutBorderWidthFor,
   layoutPaletteTarget,
@@ -1696,34 +1695,13 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
   const matrixTableHeight = hasPositiveDimensionOverride(matrixRootData.matrixTableHeightOverride)
     ? Number(matrixRootData.matrixTableHeightOverride)
     : matrixRenderedHeight;
-  const resolvedMatrixNodes = matrixRootNode
-    ? withMatrixLevelDefaults(matrixRootNode.id, hierarchy, new Map(nodes.map((node) => [node.id, node])))
-    : new Map();
-  const explicitMatrixOrientation = d.matrixOrientation === "horizontal" || d.matrixOrientation === "vertical"
-    ? d.matrixOrientation
-    : null;
-  let effectiveMatrixOrientation: "horizontal" | "vertical" = "horizontal";
-  if (selectedNode && matrixRootNode) {
-    const lineage: string[] = [];
-    let cursor: string | null = selectedNode.id;
-    const seen = new Set<string>();
-    while (cursor && !seen.has(cursor)) {
-      seen.add(cursor);
-      lineage.unshift(cursor);
-      if (cursor === matrixRootNode.id) break;
-      cursor = hierarchy.get(cursor)?.parentId ?? null;
-    }
-    for (const nodeId of lineage) {
-      const orientation = resolvedMatrixNodes.get(nodeId)?.data.matrixOrientation;
-      if (orientation === "horizontal" || orientation === "vertical") effectiveMatrixOrientation = orientation;
-    }
-  }
-  const explicitMatrixChildFlow = d.matrixChildFlow === "row" || d.matrixChildFlow === "column"
-    ? d.matrixChildFlow
-    : null;
-  const effectiveMatrixChildFlow = explicitMatrixChildFlow
-    ?? (selectedNode ? resolvedMatrixNodes.get(selectedNode.id)?.data.matrixChildFlow : undefined)
-    ?? (effectiveMatrixOrientation === "horizontal" ? "column" : "row");
+  const matrixChoices = matrixRootNode && selectedNode
+    ? matrixEffectiveLayoutChoices(matrixRootNode.id, hierarchy, new Map(nodes.map((node) => [node.id, node]))).get(selectedNode.id)
+    : undefined;
+  const explicitMatrixOrientation = d.matrixOrientation === "horizontal" || d.matrixOrientation === "vertical" ? d.matrixOrientation : null;
+  const explicitMatrixChildFlow = d.matrixChildFlow === "row" || d.matrixChildFlow === "column" ? d.matrixChildFlow : null;
+  const effectiveMatrixOrientation = matrixChoices?.orientation ?? "horizontal";
+  const effectiveMatrixChildFlow = matrixChoices?.childFlow ?? "column";
   const resetSelectedMatrixBranchSize = (axis: "height" | "width") => {
     if (!matrixRootNode || !selectedMatrixBranchNodes.length) return;
     const field = axis === "height" ? "matrixHeightOverride" : "matrixWidthOverride";
@@ -6197,7 +6175,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                   }}
                   className={cn(
                     "flex items-center justify-center gap-1 rounded-md border px-1 py-1.5 text-[9px]",
-                    effectiveMatrixOrientation === "horizontal" && explicitMatrixOrientation === "horizontal"
+                    effectiveMatrixOrientation === "horizontal"
                       ? "border-primary bg-primary/10 text-primary"
                       : "border-border hover:bg-muted"
                   )}
@@ -6215,12 +6193,12 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                   }}
                   className={cn(
                     "flex items-center justify-center gap-1 rounded-md border px-1 py-1.5 text-[9px]",
-                    effectiveMatrixOrientation === "vertical" && explicitMatrixOrientation === "vertical"
+                    effectiveMatrixOrientation === "vertical"
                       ? "border-primary bg-primary/10 text-primary"
                       : "border-border hover:bg-muted"
                   )}
                 >
-                  <ArrowDown className="h-3 w-3" /> Below
+                  <ArrowDown className="h-3 w-3" /> Down
                 </button>
                 <button
                   type="button"
@@ -6231,14 +6209,10 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                       detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
                     })));
                   }}
-                  className={cn(
-                    "rounded-md border px-1 py-1.5 text-[9px]",
-                    explicitMatrixOrientation === null
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "border-border hover:bg-muted"
-                  )}
+                  disabled={explicitMatrixOrientation === null}
+                  className="rounded-md border border-border px-1 py-1.5 text-[9px] disabled:opacity-50"
                 >
-                  Default
+                  Follow level
                 </button>
               </div>
             </div>
@@ -6264,7 +6238,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                     }}
                     className={cn(
                       "flex items-center justify-center gap-1 rounded-md border px-1 py-1.5 text-[9px]",
-                      effectiveMatrixChildFlow === "row" && explicitMatrixChildFlow === "row"
+                      effectiveMatrixChildFlow === "row"
                         ? "border-primary bg-primary/10 text-primary"
                         : "border-border hover:bg-muted"
                     )}
@@ -6283,7 +6257,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                     }}
                     className={cn(
                       "flex items-center justify-center gap-1 rounded-md border px-1 py-1.5 text-[9px]",
-                      effectiveMatrixChildFlow === "column" && explicitMatrixChildFlow === "column"
+                      effectiveMatrixChildFlow === "column"
                         ? "border-primary bg-primary/10 text-primary"
                         : "border-border hover:bg-muted"
                     )}
@@ -6300,14 +6274,10 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                         detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
                       })));
                     }}
-                    className={cn(
-                      "rounded-md border px-1 py-1.5 text-[9px]",
-                      explicitMatrixChildFlow === null
-                        ? "border-primary bg-primary/10 text-primary"
-                        : "border-border hover:bg-muted"
-                    )}
+                    disabled={explicitMatrixChildFlow === null}
+                    className="rounded-md border border-border px-1 py-1.5 text-[9px] disabled:opacity-50"
                   >
-                    Auto
+                    Follow level
                   </button>
                 </div>
                 <label className="mt-1.5 block space-y-1 text-[9px] font-medium text-muted-foreground">

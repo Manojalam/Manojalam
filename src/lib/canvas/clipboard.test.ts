@@ -27,6 +27,12 @@ test("canvas clipboard routing yields to active text editors", () => {
   assert.equal(shouldHandleCanvasClipboard(target(false), target(false)), true);
 });
 
+test("canvas shortcuts yield to a focused native dropdown", () => {
+  const dropdown = { closest: (selector: string) => selector.split(", ").includes("select") ? {} : null } as unknown as EventTarget;
+  assert.equal(shouldHandleCanvasClipboard(dropdown, dropdown), false);
+  assert.equal(shouldHandleCanvasClipboard(target(false), dropdown), false);
+});
+
 test("board select-all includes visible nodes and connectors only", () => {
   const nodes: Node[] = [
     { id: "visible", position: { x: 0, y: 0 }, data: {} },

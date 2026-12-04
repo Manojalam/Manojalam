@@ -65,6 +65,7 @@ export interface TrimNodeContentsResult {
 const TEXT_EDITING_SELECTOR = [
   "input",
   "textarea",
+  "select",
   "[contenteditable='true']",
   "[contenteditable='']",
   "[data-rich-text-editor='true']",

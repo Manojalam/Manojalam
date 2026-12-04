@@ -863,6 +863,21 @@ function matrixChildFlowForNode(
     ?? (orientation === "horizontal" ? "column" : "row");
 }
 
+/** The same resolved choices used by layout, for displaying concrete controls. */
+export function matrixEffectiveLayoutChoices(rootId: string, hierarchy: Hierarchy, nodes: Map<string, Node>) {
+  const byId = withMatrixLevelDefaults(rootId, hierarchy, nodes);
+  const choices = new Map<string, { orientation: MatrixOrientation; childFlow: MatrixChildFlow }>();
+  const pack = byId.get(rootId)?.data.matrixPackCompactGroups === true;
+  const visit = (id: string, inherited: MatrixOrientation) => {
+    if (choices.has(id) || !byId.has(id)) return;
+    const orientation = matrixOrientationForNode(id, inherited, byId);
+    choices.set(id, { orientation, childFlow: matrixChildFlowForNode(id, orientation, hierarchy, byId, pack) });
+    for (const child of hierarchy.get(id)?.childIds ?? []) visit(child, orientation);
+  };
+  visit(rootId, "horizontal");
+  return choices;
+}
+
 function hasVerticalMatrixBranch(
   rootId: string,
   hierarchy: Hierarchy,

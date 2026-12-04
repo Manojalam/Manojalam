@@ -17,7 +17,7 @@ import {
   matrixCellBorderRadius,
   matrixGridStrokeWidth,
 } from "./matrix-presentation";
-import { withMatrixLevelDefaults, matrixLevelDepths } from "./matrix-level-layout";
+import { applyMatrixLevelChoice, withMatrixLevelDefaults, matrixLevelDepths } from "./matrix-level-layout";
 import { buildMatrixFrameNodes } from "./matrix-frames";
 import {
   MATRIX_DENSITY_SETTINGS,
@@ -27,6 +27,7 @@ import {
   MATRIX_MIN_COMPRESSED_CELL_HEIGHT,
   buildMatrixLeafRows,
   computeMatrixLayout,
+  matrixEffectiveLayoutChoices,
   resolveMatrixCellResize,
   getMatrixBaseSize,
   isMatrixHierarchyEdge,
@@ -690,6 +691,46 @@ test("mixed-width folded groups do not combine unrelated column maxima", () => {
     `mixed Fold tracks inflated the Matrix to ${result.bounds.width}px`
   );
   assertClean(result);
+});
+
+test("explicit Matrix choices replace level and cell exceptions without touching structure, size, or folds", () => {
+  const { nodes, edges } = buildTree([
+    { id: "root", parentId: null },
+    { id: "a", parentId: "root", orientation: "vertical", childFlow: "row", matrixWidth: 220 },
+    { id: "b", parentId: "root", childFlow: "column" },
+    { id: "leaf", parentId: "a" },
+    { id: "unrelated", parentId: null, orientation: "vertical" },
+  ]);
+  nodes[0].data.matrixLevelLayouts = { "1": { childFlow: "row" } };
+  nodes[1].data.layoutFoldCount = 2;
+  const before = JSON.stringify(nodes);
+  const hierarchy = buildHierarchy(nodes, edges);
+  const choices = matrixEffectiveLayoutChoices("root", hierarchy, new Map(nodes.map((node) => [node.id, node])));
+  assert.equal(choices.get("a")?.orientation, "vertical");
+  assert.equal(choices.get("leaf")?.orientation, "vertical");
+  const all = applyMatrixLevelChoice(nodes, hierarchy, "root", "all", { orientation: "horizontal", childFlow: "column" });
+  const resolved = matrixEffectiveLayoutChoices("root", hierarchy, new Map(all.map((node) => [node.id, node])));
+  for (const choice of resolved.values()) assert.deepEqual(choice, { orientation: "horizontal", childFlow: "column" });
+  assert.equal(all[1].data.layoutFoldCount, 2);
+  assert.equal(all[1].data.matrixWidthOverride, 220);
+  assert.equal(all[4], nodes[4]);
+  assert.deepEqual(all.map((node) => node.data.parentId), nodes.map((node) => node.data.parentId));
+  assert.equal(JSON.stringify(nodes), before, "undo snapshot is not mutated");
+  const level = applyMatrixLevelChoice(nodes, hierarchy, "root", "1", { childFlow: "column" });
+  const levelChoices = matrixEffectiveLayoutChoices("root", hierarchy, new Map(level.map((node) => [node.id, node])));
+  assert.deepEqual(levelChoices.get("a"), { orientation: "vertical", childFlow: "column" });
+  assert.equal(level[3], nodes[3], "other levels untouched");
+  const newChild: Node = { id: "new", position: { x: 0, y: 0 }, data: { parentId: "a" } };
+  const extended = [...all, newChild];
+  assert.deepEqual(matrixEffectiveLayoutChoices("root", buildHierarchy(extended, edges), new Map(extended.map((node) => [node.id, node]))).get("new"), { orientation: "horizontal", childFlow: "column" });
+});
+
+test("displayed Matrix arrangement includes automatic compact groups", () => {
+  const { nodes, edges } = buildTree([
+    { id: "root", parentId: null, packCompactGroups: true },
+    ...Array.from({ length: 4 }, (_, index) => ({ id: `leaf-${index}`, parentId: "root", text: "अ" })),
+  ]);
+  assert.equal(matrixEffectiveLayoutChoices("root", buildHierarchy(nodes, edges), new Map(nodes.map((node) => [node.id, node]))).get("root")?.childFlow, "row");
 });
 
 test("Empty slots keeps a childless category in its column, including after reflow and mode changes", () => {
