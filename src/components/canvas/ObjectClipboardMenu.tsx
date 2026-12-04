@@ -16,10 +16,11 @@ export function ObjectClipboardMenu() {
   const parent = objectPasteParent(nodes, selectedIds);
   const canPasteInto = Boolean(parent);
   const paste = (includeDescendants: boolean, into: boolean) => {
-    useCanvasStore.getState().paste(undefined, {
+    const pasted = useCanvasStore.getState().paste(undefined, {
       includeDescendants, parentId: into ? parent?.id : null,
     });
     setOpen(false);
+    if (!pasted) { toast.error("Cannot paste into this destination. Select an unlocked parent and try again."); return; }
     toast.success(into ? "Pasted as a child of the selected object." : "Pasted onto the board.", {
       action: { label: "Undo", onClick: () => useCanvasStore.getState().undo() },
     });
