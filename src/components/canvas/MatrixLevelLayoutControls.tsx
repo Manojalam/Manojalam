@@ -1,74 +1,93 @@
 "use client";
 
+import { useState } from "react";
 import { useCanvasStore } from "@/store/canvas-store";
 import { buildHierarchy } from "@/lib/layout/hierarchy";
-import { matrixLevelDepths, matrixLevelLayouts } from "@/lib/layout/matrix-level-layout";
+import { applyMatrixLevelChoice, matrixLevelDepths, matrixLevelLayouts } from "@/lib/layout/matrix-level-layout";
+import { matrixEffectiveLayoutChoices } from "@/lib/layout/matrix-layout";
 import type { MatrixLevelLayout } from "@/lib/types";
 
 export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
   const nodes = useCanvasStore((state) => state.nodes);
   const edges = useCanvasStore((state) => state.edges);
+  const [direction, setDirection] = useState<"horizontal" | "vertical">("horizontal");
+  const [flow, setFlow] = useState<"row" | "column">("column");
+  const hierarchy = buildHierarchy(nodes, edges);
   const root = nodes.find((node) => node.id === rootId);
   const rules = matrixLevelLayouts(root?.data.matrixLevelLayouts);
-  const depths = matrixLevelDepths(rootId, buildHierarchy(nodes, edges));
+  const depths = matrixLevelDepths(rootId, hierarchy);
+  const resolved = matrixEffectiveLayoutChoices(rootId, hierarchy, new Map(nodes.map((node) => [node.id, node])));
   const lastDepth = Math.max(2, ...depths.values());
-  const levels = ["all", ...new Set([
+  const levels = [...new Set([
     ...Array.from({ length: lastDepth + 1 }, (_, index) => String(index)),
     ...Object.keys(rules).filter((key) => key !== "all"),
-  ].sort((a, b) => Number(a) - Number(b)))];
-  const label = (key: string) => key === "all" ? "All levels"
-    : ["Root", "Children", "Grandchildren", "Great-grandchildren"][Number(key)] ?? `Level ${Number(key) + 1}`;
-  const update = (key: string, field: keyof MatrixLevelLayout, value: string) => {
-    const state = useCanvasStore.getState();
-    const current = matrixLevelLayouts(state.nodes.find((node) => node.id === rootId)?.data.matrixLevelLayouts);
-    state.pushHistory();
-    state.updateNodeData(rootId, { matrixLevelLayouts: {
-      ...current, [key]: { ...current[key], [field]: value === "auto" ? undefined : value },
-    } });
+  ])].sort((a, b) => Number(a) - Number(b));
+  const label = (key: string) => ["Root", "Children", "Grandchildren", "Great-grandchildren"][Number(key)] ?? `Level ${Number(key) + 1}`;
+  const value = (key: string, field: keyof MatrixLevelLayout) => {
+    const values = new Set([...depths].filter(([, depth]) => String(depth) === key)
+      .map(([id]) => resolved.get(id)?.[field]).filter(Boolean));
+    if (values.size > 1) return "mixed";
+    return [...values][0] ?? rules[key]?.[field] ?? rules.all?.[field]
+      ?? (field === "orientation" ? "horizontal" : "column");
   };
-  const hasOverrides = nodes.some((node) => depths.has(node.id)
-    && (node.data.matrixOrientation != null || node.data.matrixChildFlow != null));
+  const apply = (level: string, choice: MatrixLevelLayout) => {
+    const state = useCanvasStore.getState();
+    state.pushHistory();
+    useCanvasStore.setState({ nodes: applyMatrixLevelChoice(state.nodes, buildHierarchy(state.nodes, state.edges), rootId, level, choice), saveStatus: "unsaved" });
+    state.scheduleMatrixReflow(rootId);
+  };
+  const selectClass = "min-w-0 rounded border border-border bg-background p-1";
   return (
     <div className="mb-2 space-y-2 rounded-md border border-border/70 bg-muted/35 p-2">
-      <p className="text-[10px] font-medium">Layout by level</p>
+      <p className="text-[10px] font-medium">Children layout</p>
       <p className="text-[9px] leading-snug text-muted-foreground">
-        Each level controls where its children sit and whether they form a row or column.
-        All levels sets the default; per-level and individual cell settings override it. New cells follow these rules.
+        Right / Down places children relative to their parent. Row puts children side by side; Column stacks them vertically.
+        For children stacked beside a parent, choose Right + Column.
       </p>
+      <div className="space-y-1 rounded border border-border p-2 text-[9px]">
+        <p className="font-medium">Set every level</p>
+        <div className="grid grid-cols-2 gap-1">
+          <label>Children sit
+            <select aria-label="Every cell child direction" className={`${selectClass} w-full`} value={direction}
+              onChange={(event) => setDirection(event.target.value as typeof direction)}>
+              <option value="horizontal">Right</option><option value="vertical">Down</option>
+            </select>
+          </label>
+          <label>Arrange children
+            <select aria-label="Every cell child arrangement" className={`${selectClass} w-full`} value={flow}
+              onChange={(event) => setFlow(event.target.value as typeof flow)}>
+              <option value="row">Row</option><option value="column">Column</option>
+            </select>
+          </label>
+        </div>
+        <button type="button" className="w-full rounded border border-border bg-background p-1"
+          onClick={() => apply("all", { orientation: direction, childFlow: flow })}>
+          Apply to every cell
+        </button>
+        <p className="text-muted-foreground">Applies these choices to existing and new cells at every level.</p>
+      </div>
+      <p className="text-[10px] font-medium">Current layout by parent level</p>
       <div className="grid grid-cols-[1fr_1fr_1fr] items-center gap-1 text-[9px]">
         <span>Parent level</span><span>Children sit</span><span>Arrange children</span>
         {levels.map((key) => (
           <div key={key} className="contents">
             <span className="font-medium">{label(key)}</span>
-            <select aria-label={`${label(key)} child direction`}
-              className="min-w-0 rounded border border-border bg-background p-1"
-              value={rules[key]?.orientation ?? "auto"}
-              onChange={(event) => update(key, "orientation", event.target.value)}>
-              <option value="auto">{key === "all" ? "Auto" : "Default"}</option>
-              <option value="horizontal">Right</option><option value="vertical">Below</option>
+            <select aria-label={`${label(key)} child direction`} className={selectClass}
+              value={value(key, "orientation")}
+              onChange={(event) => apply(key, { orientation: event.target.value as "horizontal" | "vertical" })}>
+              <option value="mixed" disabled>Mixed</option>
+              <option value="horizontal">Right</option><option value="vertical">Down</option>
             </select>
-            <select aria-label={`${label(key)} child arrangement`}
-              className="min-w-0 rounded border border-border bg-background p-1"
-              value={rules[key]?.childFlow ?? "auto"}
-              onChange={(event) => update(key, "childFlow", event.target.value)}>
-              <option value="auto">{key === "all" ? "Auto" : "Default"}</option>
+            <select aria-label={`${label(key)} child arrangement`} className={selectClass}
+              value={value(key, "childFlow")}
+              onChange={(event) => apply(key, { childFlow: event.target.value as "row" | "column" })}>
+              <option value="mixed" disabled>Mixed</option>
               <option value="row">Row</option><option value="column">Column</option>
             </select>
           </div>
         ))}
       </div>
-      <button type="button" disabled={!hasOverrides}
-        className="w-full rounded border border-border bg-background p-1 text-[9px] disabled:opacity-50"
-        onClick={() => {
-          const state = useCanvasStore.getState();
-          state.pushHistory();
-          useCanvasStore.setState({ nodes: state.nodes.map((node) => depths.has(node.id)
-            ? { ...node, data: { ...node.data, matrixOrientation: undefined, matrixChildFlow: undefined } }
-            : node), saveStatus: "unsaved" });
-          state.scheduleMatrixReflow(rootId);
-        }}>
-        Use defaults for every cell
-      </button>
+      <p className="text-[9px] text-muted-foreground">Changing a level applies that choice to every parent on that level. Mixed means those parents currently use different choices.</p>
     </div>
   );
 }

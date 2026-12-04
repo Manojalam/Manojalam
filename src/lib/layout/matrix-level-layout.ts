@@ -28,6 +28,31 @@ export function matrixLevelDepths(rootId: string, hierarchy: Hierarchy): Map<str
   return levels;
 }
 
+/** An explicit level choice replaces exceptions on that level, on that axis only. */
+export function applyMatrixLevelChoice(
+  nodes: Node[], hierarchy: Hierarchy, rootId: string, level: string,
+  choice: MatrixLevelLayout,
+): Node[] {
+  const depths = matrixLevelDepths(rootId, hierarchy);
+  const rules = matrixLevelLayouts(nodes.find((node) => node.id === rootId)?.data.matrixLevelLayouts);
+  for (const field of ["orientation", "childFlow"] as const) {
+    if (!choice[field]) continue;
+    if (level === "all") {
+      for (const rule of Object.values(rules)) delete rule[field];
+    }
+    rules[level] = { ...rules[level], [field]: choice[field] };
+  }
+  return nodes.map((node) => {
+    const affected = depths.has(node.id) && (level === "all" || String(depths.get(node.id)) === level);
+    if (!affected && node.id !== rootId) return node;
+    return { ...node, data: { ...node.data,
+      ...(affected && choice.orientation ? { matrixOrientation: undefined } : {}),
+      ...(affected && choice.childFlow ? { matrixChildFlow: undefined } : {}),
+      ...(node.id === rootId ? { matrixLevelLayouts: rules } : {}),
+    } };
+  });
+}
+
 /** Defaults are resolved for layout only, never stored as per-cell overrides. */
 export function withMatrixLevelDefaults(rootId: string, hierarchy: Hierarchy, byId: Map<string, Node>): Map<string, Node> {
   const rules = matrixLevelLayouts(byId.get(rootId)?.data.matrixLevelLayouts);

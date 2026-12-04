@@ -5,6 +5,7 @@ const base = process.env.BOARD_TEST_URL ?? 'http://localhost:3096';
 const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
 try {
   const page = await browser.newPage();
+  page.on('dialog', (dialog) => dialog.accept());
   await page.setViewport({ width: 1600, height: 1000 });
   await page.goto(base);
   await page.evaluate(async () => {
@@ -40,7 +41,35 @@ try {
     assert.ok(measured.childless > 0 && measured.populated > 0);
     console.log(mode, measured);
   }
+  await page.select('[aria-label="Children child arrangement"]', 'row');
+  await page.locator('button::-p-text(Apply to every cell)').click();
+  await page.waitForFunction(() => [...document.querySelectorAll('select[aria-label$="child arrangement"]')].every((el) => el.value === 'column'));
+  assert.equal(await page.$eval('[aria-label="Children child direction"]', (el) => el.value), 'horizontal');
+  // Native selects remain operable without a mouse.
+  await page.focus('[aria-label="Every cell child direction"]');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await page.$eval('[aria-label="Every cell child direction"]', (el) => el.value), 'vertical');
+  await page.locator('button::-p-text(Apply to every cell)').click();
+  await page.waitForFunction(() => [...document.querySelectorAll('select[aria-label$="child direction"]')].every((el) => el.value === 'vertical'));
+  await page.select('[aria-label="Every cell child direction"]', 'horizontal');
+  await page.locator('button::-p-text(Apply to every cell)').click();
+  await page.waitForFunction(() => [...document.querySelectorAll('select[aria-label$="child direction"]')].every((el) => el.value === 'horizontal'));
   await page.screenshot({ path: '.tmp/matrix-empty-depth-smoke.png' });
+  await page.waitForFunction(async () => {
+    const request = indexedDB.open('manojalam-guest-boards', 1);
+    const db = await new Promise((resolve) => { request.onsuccess = () => resolve(request.result); });
+    const read = db.transaction('boards').objectStore('boards').get('guest-empty-depth');
+    const saved = await new Promise((resolve) => { read.onsuccess = () => resolve(read.result); });
+    db.close();
+    const rules = saved?.content.nodes.find((node) => node.id === 'root')?.data.matrixLevelLayouts;
+    return rules?.all?.orientation === 'horizontal' && rules?.all?.childFlow === 'column';
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('[data-id="root"]');
+  await page.click('[data-id="root"]');
+  await page.click('[role="tab"]::-p-text(Matrix)');
+  assert.equal(await page.$eval('[aria-label="Children child arrangement"]', (el) => el.value), 'column');
+  console.log('PASS: explicit level choices, apply to every cell, and keyboard entry.');
   console.log('PASS: childless category preserves its column and mode switching works.');
 } finally {
   await browser.close();
