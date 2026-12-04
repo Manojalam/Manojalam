@@ -799,6 +799,8 @@ export interface BaseNodeData extends Record<string, unknown> {
   listDensity?: "compact" | "comfortable";
   matrixDensity?: MatrixDensity;
   matrixDensityUserSet?: boolean;
+  /** Editor-only branch outlines and selected-cell ancestry. Enabled by default. */
+  matrixHierarchyGuides?: boolean;
   /**
    * Keeps mixed Matrix composition stable after the Fold, branch-direction,
    * or sizing edit that first required it is later returned to Auto.

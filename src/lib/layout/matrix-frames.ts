@@ -38,7 +38,7 @@ type AxisSegment = {
 };
 const GRID_ALIGNMENT_TOLERANCE = 0.5;
 
-function matrixPresentationRect(node: Node): NodeRect {
+export function matrixPresentationRect(node: Node): NodeRect {
   const data = (node.data ?? {}) as Record<string, unknown>;
   const override = data.layoutSizeOverride as Partial<{
     mode: string;
