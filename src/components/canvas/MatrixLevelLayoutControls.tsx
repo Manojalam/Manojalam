@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useCanvasStore } from "@/store/canvas-store";
 import { buildHierarchy } from "@/lib/layout/hierarchy";
+import { setMatrixHierarchyBorders } from "@/lib/layout/matrix-frames";
 import { applyMatrixLevelChoice, arrangeMatrixHeadingsAndItems, matrixLevelDepths, matrixLevelLayouts } from "@/lib/layout/matrix-level-layout";
 import { matrixEffectiveLayoutChoices } from "@/lib/layout/matrix-layout";
 import type { MatrixLevelLayout } from "@/lib/types";
@@ -41,10 +42,11 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
     <div className="mb-2 space-y-2 rounded-md border border-border/70 bg-muted/35 p-2">
       <p className="text-[10px] font-medium">Children layout</p>
       <label className="flex items-center gap-2 text-[10px]">
-        <input type="checkbox" checked={root?.data.matrixHierarchyGuides !== false}
-          onChange={(event) => { const state = useCanvasStore.getState(); state.pushHistory(); state.updateNodeData(rootId, { matrixHierarchyGuides: event.target.checked }); }} />
-        Show branch outlines and selection path
+        <input type="checkbox" checked={root?.data.matrixHierarchyBorders !== false}
+          onChange={(event) => { const state = useCanvasStore.getState(); state.pushHistory(); useCanvasStore.setState({ nodes: setMatrixHierarchyBorders(state.nodes, rootId, event.target.checked), saveStatus: "unsaved" }); }} />
+        Hierarchy borders (included in exports)
       </label>
+      <p className="text-[10px] text-muted-foreground">Strong boundaries enclose major branches; finer boundaries separate their subgroups and cells.</p>
       <button type="button" className="w-full rounded border border-primary bg-primary/10 p-2 text-[10px] text-primary"
         onClick={() => {
           const state = useCanvasStore.getState();
