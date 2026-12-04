@@ -1614,7 +1614,12 @@ export function RichTextEditor({
       const chain = editor.chain();
       const selection = savedSelectionRef.current;
       if (selection) chain.setTextSelection(selection);
-      if (detail.type === "insert") {
+      if (detail.type === "insert-sutra") {
+        pendingReportReasonRef.current = "input";
+        const marks = (editor.state.storedMarks ?? editor.state.doc.resolve(selection?.from ?? editor.state.selection.from).marks())
+          .filter(mark => mark.type.name !== "link").map(mark => mark.toJSON());
+        chain.insertContent({ type: "text", text: detail.value, marks: [...marks, { type: "link", attrs: { href: detail.href, target: "_blank", rel: "noopener noreferrer" } }] });
+      } else if (detail.type === "insert") {
         pendingReportReasonRef.current = "input";
         const appearance = normalizeSymbolAppearance(detail.appearance);
         if (hasVisibleSymbolStyle(appearance, detail.semanticId)) {
@@ -2117,11 +2122,12 @@ export function RichTextEditor({
     setInlineFormatPainter,
   ]);
 
-  const openSymbolTools = useCallback(() => {
+  const openSymbolTools = useCallback((tab?: "sutras") => {
     const target = editor?.view.dom as HTMLElement | undefined;
     if (!target) return;
     target.dispatchEvent(new CustomEvent(OPEN_TEXT_TOOL_EVENT, {
       bubbles: true,
+      detail: { tab },
     }));
   }, [editor]);
 
@@ -2752,12 +2758,13 @@ export function RichTextEditor({
             <Paintbrush className="h-4 w-4" />
           </FormatButton>
           <FormatButton
-            onAction={openSymbolTools}
+            onAction={() => openSymbolTools()}
             title="Insert symbols and scripts"
             textToolTrigger
           >
             <span className="text-sm font-semibold leading-none" aria-hidden="true">Ω</span>
           </FormatButton>
+          <FormatButton onAction={() => openSymbolTools("sutras")} title="Look up sūtra" textToolTrigger>Sūtra</FormatButton>
           <FormatButton onAction={clearFormatting} title="Clear formatting"><Eraser className="h-4 w-4" /></FormatButton>
           </TextToolGroup>
         </div>,

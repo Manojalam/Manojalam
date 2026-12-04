@@ -61,6 +61,16 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
   const [editingCell, setEditingCell] = useState<string | null>(null);
   const [editFocusPoint, setEditFocusPoint] = useState<{ clientX: number; clientY: number } | null>(null);
   const range = selection ? tableRange(table, selection.start, selection.end) : undefined;
+  const selectedAddresses = selected && range ? range.rowIds.flatMap(rowId => range.columnIds.map(columnId => {
+    const merge = tableMergeAt(table, { rowId, columnId });
+    return { nodeId: id, rowId: merge?.rowIds[0] ?? rowId, columnId: merge?.columnIds[0] ?? columnId };
+  })).filter(cell => cell.rowId !== TABLE_HEADER && cell.columnId !== TABLE_LABEL) : [];
+  const selectionKey = JSON.stringify([...new Map(selectedAddresses.map(cell => [`${cell.rowId}:${cell.columnId}`, cell])).values()]);
+  useEffect(() => {
+    const cells = JSON.parse(selectionKey) as { nodeId: string; rowId: string; columnId: string }[];
+    if (cells.length || useUIStore.getState().selectedTableCells[0]?.nodeId === id) useUIStore.setState({ selectedTableCells: cells });
+    return () => { if (useUIStore.getState().selectedTableCells[0]?.nodeId === id) useUIStore.setState({ selectedTableCells: [] }); };
+  }, [id, selectionKey]);
   const activeRow = table.rows.find(row => row.id === selection?.start.rowId);
   const settings = useCanvasStore(state => state.settings);
   const viewer = useCanvasStore(state => state.board?.accessRole === "viewer");

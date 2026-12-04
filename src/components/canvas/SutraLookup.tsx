@@ -13,7 +13,7 @@ function loadCatalog() {
   return catalog;
 }
 
-export function SutraLookup({ label, onChoose, nextInputId }: { label: string; nextInputId?: string; onChoose: (value: { text: string; href: string }) => void }) {
+export function SutraLookup({ label, onChoose, nextInputId, insertion = false }: { label: string; insertion?: boolean; nextInputId?: string; onChoose: (value: { text: string; href: string }) => void }) {
   const [query, setQuery] = useState("");
   const [entries, setEntries] = useState<SutraEntry[]>([]);
   const [error, setError] = useState(false);
@@ -99,6 +99,6 @@ export function SutraLookup({ label, onChoose, nextInputId }: { label: string; n
           {entry.text}{" "}<span className="ml-2 text-muted-foreground">{entry.number}</span>
         </button>) : <p role="status" className="p-2 text-xs text-muted-foreground">No matching sūtra. Try its number or a shorter phrase.</p>}
       </div>}
-    <p className="text-[10px] text-muted-foreground">Choose results to append them, separated by commas. Edit or remove entries in the text below. Source: <a href="https://ashtadhyayi.com" target="_blank" rel="noopener noreferrer" className="underline">Ashtadhyayi.com</a></p>
+    <p className="text-[10px] text-muted-foreground">{insertion ? "Choose a result to insert at your text cursor." : "Choose results to append them, separated by commas. Edit or remove entries in the text below."} Source: <a href="https://ashtadhyayi.com" target="_blank" rel="noopener noreferrer" className="underline">Ashtadhyayi.com</a></p>
   </div>;
 }
