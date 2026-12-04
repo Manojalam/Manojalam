@@ -33,6 +33,11 @@ test("canvas shortcuts yield to a focused native dropdown", () => {
   assert.equal(shouldHandleCanvasClipboard(target(false), dropdown), false);
 });
 
+test("canvas shortcuts yield to paste-dialog buttons", () => {
+  const button = { closest: (selector: string) => selector.includes("[role='dialog']") ? {} : null } as unknown as EventTarget;
+  assert.equal(shouldHandleCanvasClipboard(button, button), false);
+});
+
 test("board select-all includes visible nodes and connectors only", () => {
   const nodes: Node[] = [
     { id: "visible", position: { x: 0, y: 0 }, data: {} },
