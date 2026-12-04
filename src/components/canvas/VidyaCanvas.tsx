@@ -92,7 +92,7 @@ import {
   preserveAttachedExternalNoteOffsets,
 } from "@/lib/canvas/node-note";
 import { planNodeDragMovement } from "@/lib/canvas/drag-movement";
-import { findMatrixReparentDropTarget } from "@/lib/canvas/reparent-drop-target";
+import { findMatrixReparentDropTarget, matrixReparentBranchIds } from "@/lib/canvas/reparent-drop-target";
 import {
   isStandaloneFrameNode,
   resolveFrameDropCollisions,
@@ -1229,7 +1229,11 @@ function VidyaCanvasInner({
         state.nodes, state.edges, draggedNode.id, movedIds, dropPoint,
         drag.selectedNodeIds, drag.moveOnly, node => isNodeLocked(node, layersById)
       );
-      if (newParentId && state.reparentNode(draggedNode.id, newParentId)) {
+      if (newParentId) {
+        const sources = drag.selectedNodeIds.includes(draggedNode.id) ? drag.selectedNodeIds : [draggedNode.id];
+        for (const id of matrixReparentBranchIds(state.nodes, state.edges, sources)) {
+          state.reparentNode(id, newParentId);
+        }
         state = useCanvasStore.getState();
       }
     }

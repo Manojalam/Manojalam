@@ -7,7 +7,7 @@ const id='guest-matrix-reparent';
 try{
  await page.setViewport({width:1600,height:1000});await page.goto(base);
  await page.evaluate(async id=>{
- const nodes=[['root',null],['a','root'],['b','root'],['child','a'],['leaf','child']].map(([id,parentId],i)=>({id,type:'shape',position:{x:80+i*210,y:200},style:{width:180,height:100},data:{text:id,shapeType:'rectangle',...(parentId?{parentId,matrixRootId:'root'}:{layoutMode:'matrix'})}}));
+ const nodes=[['root',null],['a','root'],['b','root'],['child','a'],['leaf','child'],['second','a'],['third','a']].map(([id,parentId],i)=>({id,type:'shape',position:{x:80+i*210,y:200},style:{width:180,height:100},data:{text:id,shapeType:'rectangle',...(parentId?{parentId,matrixRootId:'root'}:{layoutMode:'matrix'})}}));
  nodes.push(...['plain1','plain2'].map((id,i)=>({id,type:'shape',position:{x:100+i*250,y:700},style:{width:180,height:100},data:{text:id,shapeType:'rectangle'}})));
  const edges=nodes.filter(n=>n.data.parentId).map(n=>({id:'e-'+n.id,source:n.data.parentId,target:n.id,data:{hiddenInMatrix:true}}));
  const db=await new Promise(resolve=>{const r=indexedDB.open('manojalam-guest-boards',1);r.onupgradeneeded=()=>r.result.createObjectStore('boards',{keyPath:'id'});r.onsuccess=()=>resolve(r.result)});
@@ -34,6 +34,37 @@ try{
  await new Promise(r=>setTimeout(r,1600));board=await read();
  assert.ok(!board.nodes.find(n=>n.id==='plain1').data.parentId);
  assert.ok(!board.edges.some(e=>e.target==='plain1'));
+ // Copy three sibling branches, paste them detached, then drag all copies into b.
+ await page.click('[data-id="child"]');
+ await page.keyboard.down('Shift');
+ await page.click('[data-id="second"]');await page.click('[data-id="third"]');
+ await page.keyboard.up('Shift');
+ await page.click('[aria-label="Copy and paste objects"]');
+ await page.locator('button::-p-text(Copy selected objects)').click();
+ const originals=new Set((await read()).nodes.map(n=>n.id));
+ await page.click('[aria-label="Copy and paste objects"]');
+ await page.locator('button::-p-text(With descendants)').click();
+ board=await until(b=>b.nodes.filter(n=>!originals.has(n.id)).length===4);
+ const copies=board.nodes.filter(n=>!originals.has(n.id));
+ const copiedChild=copies.find(n=>n.data.text==='child');
+ const copiedLeaf=copies.find(n=>n.data.text==='leaf');
+ const copiedRoots=copies.filter(n=>n.id!==copiedLeaf.id).map(n=>n.id);
+ assert.equal(copiedLeaf.data.parentId,copiedChild.id);
+ for(const n of copies.filter(n=>copiedRoots.includes(n.id)))assert.ok(!n.data.parentId);
+ await page.evaluate(ids=>window.dispatchEvent(new CustomEvent('vidya:fitview',{detail:{nodeIds:ids,forceFit:true}})),board.nodes.map(n=>n.id));
+ await page.waitForSelector('[data-id="b"]');
+ await new Promise(r=>setTimeout(r,700));
+ const groupHandle=`[data-id="${copiedChild.id}"] [data-object-move-handle]`;
+ await page.waitForSelector(groupHandle);
+ const start=await page.$eval(groupHandle,e=>{const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}});
+ const end=await page.$eval('[data-id="b"]',e=>{const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}});
+ await page.mouse.move(start.x,start.y);await page.mouse.down();await page.mouse.move(end.x,end.y,{steps:20});await page.mouse.up();
+ board=await until(b=>copiedRoots.every(id=>b.nodes.find(n=>n.id===id).data.parentId==='b'));
+ assert.equal(board.nodes.find(n=>n.id===copiedLeaf.id).data.parentId,copiedChild.id);
+ for(const id of copiedRoots)assert.ok(board.edges.some(e=>e.source==='b'&&e.target===id));
+ for(const id of ['child','second','third'])assert.equal(board.nodes.find(n=>n.id===id).data.parentId,'a');
+ await page.mouse.click(1200,850);await page.keyboard.down('Control');await page.keyboard.press('z');await page.keyboard.up('Control');
+ await until(b=>copiedRoots.every(id=>!b.nodes.find(n=>n.id===id).data.parentId));
  await page.click('[data-id="root"]');
  const controls='[aria-label="Matrix creation"]';
  await page.waitForSelector(controls);
@@ -51,5 +82,5 @@ try{
  await page.click(controls+' [aria-label="Add child"]');
  board=await until(b=>b.nodes.some(n=>!siblingIds.has(n.id)&&n.data.parentId==='child'));
  assert.ok(board.edges.some(e=>e.source==='child'&&!siblingIds.has(e.target)));
- console.log('PASS: Matrix child drag and undo; independent plain objects; visible Add child and Add sibling buttons create correct saved hierarchy');
+ console.log('PASS: Matrix child and copied multi-cell drag, branch preservation and undo; independent plain objects; visible child/sibling creation');
 }catch(error){console.log(await page.url(),await page.evaluate(()=>document.body.innerText.slice(0,2500)));throw error;}finally{await browser.close()}

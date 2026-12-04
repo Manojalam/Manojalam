@@ -44,7 +44,23 @@ export function findReparentDropTarget(
     })[0]?.id ?? null;
 }
 
-/** Only a single Matrix branch gesture may change hierarchy on drop. */
+/** Selected descendants stay with their selected ancestor, not alongside it. */
+export function matrixReparentBranchIds(nodes: Node[], edges: Edge[], selectedIds: readonly string[]): string[] {
+  const hierarchy = buildHierarchy(nodes, edges);
+  const selected = new Set(selectedIds);
+  return selectedIds.filter(id => {
+    const seen = new Set([id]);
+    let parent = hierarchy.get(id)?.parentId;
+    while (parent && !seen.has(parent)) {
+      if (selected.has(parent)) return false;
+      seen.add(parent);
+      parent = hierarchy.get(parent)?.parentId;
+    }
+    return true;
+  });
+}
+
+/** Matrix cells may join a Matrix; ordinary overlapping shapes must not link. */
 export function findMatrixReparentDropTarget(
   nodes: Node[],
   edges: Edge[],
@@ -55,11 +71,26 @@ export function findMatrixReparentDropTarget(
   moveOnly: boolean,
   isLocked: (node: Node) => boolean
 ): string | null {
-  const dragged = nodes.find(node => node.id === draggedNodeId);
-  const rootId = dragged?.data.matrixRootId;
-  if (!dragged || isLocked(dragged) || moveOnly || selectedNodeIds.length > 1
-    || typeof rootId !== "string" || rootId === draggedNodeId || movingIds.has(rootId)) return null;
-  return findReparentDropTarget(nodes, edges, draggedNodeId, movingIds, pointer,
-    candidate => !isLocked(candidate)
-      && (candidate.id === rootId || candidate.data.matrixRootId === rootId));
+  if (moveOnly) return null;
+  const sources = selectedNodeIds.includes(draggedNodeId) ? selectedNodeIds : [draggedNodeId];
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const hierarchy = buildHierarchy(nodes, edges);
+  const excluded = new Set(movingIds);
+  for (const id of sources) {
+    const node = byId.get(id);
+    if (!node || node.hidden || isLocked(node) || isExternalNote(node)
+      || node.data.layoutMode === "matrix" || node.data.matrixRootId === id
+      || (node.data.matrixCell !== true && typeof node.data.matrixRootId !== "string")) return null;
+    for (const descendant of getSubtree(id, hierarchy)) {
+      if (byId.get(descendant) && isLocked(byId.get(descendant)!)) return null;
+      excluded.add(descendant);
+    }
+  }
+  return findReparentDropTarget(nodes, edges, draggedNodeId, excluded, pointer, candidate => {
+    if (isLocked(candidate)) return false;
+    const rootId = candidate.data.layoutMode === "matrix" ? candidate.id : candidate.data.matrixRootId;
+    if (typeof rootId !== "string" || excluded.has(rootId) || !byId.has(rootId)) return false;
+    // Detached copies can join any Matrix; existing cells stay within their Matrix.
+    return sources.every(id => !byId.get(id)?.data.matrixRootId || byId.get(id)?.data.matrixRootId === rootId);
+  });
 }
