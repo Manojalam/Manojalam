@@ -69,6 +69,16 @@ try {
   await page.click('[data-id="root"]');
   await page.click('[role="tab"]::-p-text(Matrix)');
   assert.equal(await page.$eval('[aria-label="Children child arrangement"]', (el) => el.value), 'column');
+  await page.locator('button::-p-text(Stack headings, row of final items)').click();
+  await page.waitForFunction(() => {
+    const rect = (id) => document.querySelector(`[data-id="${id}"]`).getBoundingClientRect();
+    const first = rect('sutra-1'), second = rect('sutra-2');
+    const populated = rect('populated'), childless = rect('childless');
+    return Math.abs(first.y - second.y) < 1 && second.x > first.x
+      && Math.abs(populated.x - childless.x) < 1 && childless.y > populated.y;
+  });
+  await page.screenshot({ path: '.tmp/matrix-hierarchy-arrangement.png' });
+  console.log('PASS: headings stack and final items form a horizontal row.');
   console.log('PASS: explicit level choices, apply to every cell, and keyboard entry.');
   console.log('PASS: childless category preserves its column and mode switching works.');
 } finally {
