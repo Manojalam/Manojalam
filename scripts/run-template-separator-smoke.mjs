@@ -17,13 +17,16 @@ try {
   const text=html=>new DOMParser().parseFromString(html,'text/html').body.textContent;
   const late=run(old,old,full);
   const repaired=run(`<p><em>Note: </em>${d}${p}</p>`,full,full);
+  const spaced=run(`<p>${d}${field('plus',' +  ')}${p}</p>`,full,full);
+  const authored=run(`<p>${d}<span> + सीय् </span>${p}</p>`,full,`<p>${d}${plus}${field('pratyaya','त्')}</p>`);
   const cleared=run(repaired,full,old);
   const again=run(repaired,full,full);
   const order=run(`<p>${d}</p>`,old,`<p>${d}${plus}${p}${field('sutra',' [rule]')}</p>`);
-  return {late:text(late),repaired:text(repaired),keptNote:repaired.includes('<em>Note: </em>'),cleared:text(cleared),again:text(again),order:text(order)};
+  return {late:text(late),repaired:text(repaired),spaced:text(spaced),authored:text(authored),keptNote:repaired.includes('<em>Note: </em>'),cleared:text(cleared),again:text(again),order:text(order)};
  },source);
- assert.equal(results.late,'पठ् + याद्');assert.equal(results.repaired,'Note: पठ् + याद्');assert.equal(results.keptNote,true);
+ assert.equal(results.late,'पठ् + याद्');assert.equal(results.repaired,'Note: पठ्याद्');assert.equal(results.keptNote,true);
+ assert.equal(results.spaced,'पठ् +  याद्');assert.equal(results.authored,'पठ् + सीय् त्');
  assert.equal(results.cleared,'Note: पठ्');assert.equal(results.again,results.repaired);assert.equal(results.order,'पठ् + याद् [rule]');
- console.log('PASS: late pratyaya restores +; stale edited snapshots repair; clear removes conditional constant; notes survive; refresh does not duplicate separator');
+ console.log('PASS: late pratyaya adds +; authored spaces/deletions survive; panel changes do not duplicate +; clearing removes conditional constant; notes survive');
 }finally{await browser.close();}
 

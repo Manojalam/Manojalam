@@ -64,8 +64,10 @@ window.setup = () => {
   assert.equal(await page.evaluate(()=>window.editor.getText().includes(' [ Rule')),true);
   await page.evaluate(()=>window.editor.commands.redo());
   assert.equal(await page.evaluate(()=>window.values().values.answer.text),'');
-  // Touch keyboards dispatch beforeinput without a keydown event.
-  await page.evaluate(()=>{window.editor.commands.insertContent('Q');const event=new InputEvent('beforeinput',{inputType:'deleteContentBackward',bubbles:true,cancelable:true});window.editor.view.dom.dispatchEvent(event);if(!event.defaultPrevented)throw Error('Native deletion was not prevented');});
+  // Input methods keep control of their own replacement/deletion ranges.
+  await page.evaluate(()=>{window.editor.commands.insertContent('Q');const event=new InputEvent('beforeinput',{inputType:'deleteContentBackward',bubbles:true,cancelable:true});window.editor.view.dom.dispatchEvent(event);if(event.defaultPrevented)throw Error('Native input was intercepted');});
+  assert.equal(await page.evaluate(()=>window.values().values.answer.text),'Q');
+  await page.keyboard.press('Backspace');
   assert.equal(await page.evaluate(()=>window.values().values.answer.text),'');
   assert.equal(await page.evaluate(()=>window.store.getState().nodes[1].data.cardSections[0].values.answer.text),'Original');
   assert.equal(await page.evaluate(()=>window.store.getState().settings.cardTemplates[0].rows[1].fields[0].constantText),'-> ');

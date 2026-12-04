@@ -24,7 +24,7 @@ export function templateValueText(html: string): string {
 
 /** Refresh changed template values without replacing surrounding hand-edited text. */
 export function refreshEditedTemplate(html: string, baseline: string, generated: string, constantFieldIds: ReadonlySet<string> = new Set()): string {
-  if ((baseline === generated && !constantFieldIds.size) || typeof DOMParser === "undefined") return html;
+  if (baseline === generated || typeof DOMParser === "undefined") return html;
   const parse = (value: string) => new DOMParser().parseFromString(value, "text/html").body;
   const body = parse(html), before = parse(baseline), after = parse(generated);
   const spans = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>("[data-field-instance]")).filter(span => !span.parentElement?.closest("[data-field-instance]"));
@@ -49,17 +49,16 @@ export function refreshEditedTemplate(html: string, baseline: string, generated:
     const old = spans(before).filter(span => span.dataset.fieldInstance === key);
     const next = spans(after).filter(span => span.dataset.fieldInstance === key);
     const targets = spans(body).filter(span => span.dataset.fieldInstance === key);
-    const constant = [...old, ...next, ...targets].some(span => constantFieldIds.has(span.dataset.fieldLabel || ""));
-    // Constants belong to the definition, even when an older edited snapshot omitted them.
-    if (old.map(span => span.outerHTML).join("") === next.map(span => span.outerHTML).join("")
-      && (!constant || targets.map(span => span.textContent).join("") === next.map(span => span.textContent).join(""))) continue;
+    // A refresh applies changed values, not repairs to the user's authored text.
+    // Reasserting unchanged constants removes typed spaces and duplicates separators.
+    if (old.map(span => span.outerHTML).join("") === next.map(span => span.outerHTML).join("")) continue;
     if (targets.length) {
       for (const span of next) targets[0].before(span.cloneNode(true));
       for (const target of targets) {
         const parent = target.closest("p"); target.remove();
         if (parent && !parent.textContent?.trim() && !parent.querySelector("[data-field-instance]")) parent.remove();
       }
-    } else if (next.length && (!old.length || constant)) {
+    } else if (next.length && !old.length) {
       // Insert a newly populated field alongside its row; new rows follow the closest preceding row.
       const paragraph = next[0].closest("p");
       const order = paragraph ? spans(paragraph) : [];
