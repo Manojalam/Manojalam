@@ -17,7 +17,8 @@ export function findReparentDropTarget(
   edges: Edge[],
   draggedNodeId: string,
   movingIds: ReadonlySet<string>,
-  pointer: CanvasPoint
+  pointer: CanvasPoint,
+  acceptsParent: (node: Node) => boolean = () => true
 ): string | null {
   const draggedNode = nodes.find((node) => node.id === draggedNodeId);
   if (!draggedNode || draggedNode.hidden || isExternalNote(draggedNode)) return null;
@@ -28,6 +29,7 @@ export function findReparentDropTarget(
 
   return nodes
     .filter((candidate) => {
+      if (!acceptsParent(candidate)) return false;
       if (candidate.hidden || movingIds.has(candidate.id) || descendants.has(candidate.id)) return false;
       if (unsupportedParentTypes.has(candidate.type ?? "")) return false;
       if (isExternalNote(candidate)) return false;
@@ -40,4 +42,24 @@ export function findReparentDropTarget(
       const bRect = getNodeRect(b);
       return aRect.width * aRect.height - bRect.width * bRect.height;
     })[0]?.id ?? null;
+}
+
+/** Only a single Matrix branch gesture may change hierarchy on drop. */
+export function findMatrixReparentDropTarget(
+  nodes: Node[],
+  edges: Edge[],
+  draggedNodeId: string,
+  movingIds: ReadonlySet<string>,
+  pointer: CanvasPoint,
+  selectedNodeIds: readonly string[],
+  moveOnly: boolean,
+  isLocked: (node: Node) => boolean
+): string | null {
+  const dragged = nodes.find(node => node.id === draggedNodeId);
+  const rootId = dragged?.data.matrixRootId;
+  if (!dragged || isLocked(dragged) || moveOnly || selectedNodeIds.length > 1
+    || typeof rootId !== "string" || rootId === draggedNodeId || movingIds.has(rootId)) return null;
+  return findReparentDropTarget(nodes, edges, draggedNodeId, movingIds, pointer,
+    candidate => !isLocked(candidate)
+      && (candidate.id === rootId || candidate.data.matrixRootId === rootId));
 }

@@ -92,6 +92,7 @@ import {
   preserveAttachedExternalNoteOffsets,
 } from "@/lib/canvas/node-note";
 import { planNodeDragMovement } from "@/lib/canvas/drag-movement";
+import { findMatrixReparentDropTarget } from "@/lib/canvas/reparent-drop-target";
 import {
   isStandaloneFrameNode,
   resolveFrameDropCollisions,
@@ -376,6 +377,8 @@ function VidyaCanvasInner({
     axis: "x" | "y" | null;
     matrixRootId: string | null;
     moveAsGroup: boolean;
+    moveOnly: boolean;
+    selectedNodeIds: string[];
   } | null>(null);
 
   const zoomByStep = useCallback((delta: number) => {
@@ -1055,6 +1058,8 @@ function VidyaCanvasInner({
       axis: null,
       matrixRootId,
       moveAsGroup,
+      moveOnly,
+      selectedNodeIds: [...state.selectedNodeIds],
     };
     const movingJunctionIds = new Set(movingIds.filter((nodeId) => byId.get(nodeId)?.type === "junction"));
     if (movingJunctionIds.size) {
@@ -1218,6 +1223,16 @@ function VidyaCanvasInner({
     const dropPoint = pointer ? screenToFlowPosition(pointer) : null;
     const draggedStart = drag?.positions.get(draggedNode.id);
     const droppedNode = state.nodes.find((node) => node.id === draggedNode.id);
+    if (drag && dropPoint) {
+      const layersById = canvasLayerById(state.layers);
+      const newParentId = findMatrixReparentDropTarget(
+        state.nodes, state.edges, draggedNode.id, movedIds, dropPoint,
+        drag.selectedNodeIds, drag.moveOnly, node => isNodeLocked(node, layersById)
+      );
+      if (newParentId && state.reparentNode(draggedNode.id, newParentId)) {
+        state = useCanvasStore.getState();
+      }
+    }
     if (draggedStart && droppedNode) {
       const placements = resolveFrameDropCollisions(
         state.nodes,

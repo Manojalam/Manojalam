@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Edge, Node } from "@xyflow/react";
-import { findReparentDropTarget } from "./reparent-drop-target";
+import { findReparentDropTarget, findMatrixReparentDropTarget } from "./reparent-drop-target";
 
 function node(
   id: string,
@@ -41,4 +41,28 @@ test("a branch cannot be dropped on its own descendant", () => {
     findReparentDropTarget(nodes, edges, "parent", new Set(["parent"]), { x: 300, y: 40 }),
     null
   );
+});
+
+test("Matrix reparenting is limited to a single unlocked branch within its Matrix", () => {
+  const nodes = [
+    node("root", {x:0,y:0}, {width:100,height:80}, {layoutMode:"matrix"}),
+    node("child", {x:200,y:0}, {width:100,height:80}, {matrixRootId:"root",parentId:"root"}),
+    node("parent", {x:400,y:0}, {width:100,height:80}, {matrixRootId:"root",parentId:"root"}),
+    node("plain", {x:600,y:0}, {width:100,height:80}),
+    node("foreign", {x:800,y:0}, {width:100,height:80}, {matrixRootId:"other"}),
+  ];
+  const find = (source="child", x=450, selected=[source], moveOnly=false, locked="") =>
+    findMatrixReparentDropTarget(nodes, [], source, new Set([source]), {x,y:40}, selected, moveOnly, n=>n.id===locked);
+  assert.equal(find(), "parent");
+  assert.equal(find("child",50), "root");
+  assert.equal(find("child",650), null);
+  assert.equal(find("child",850), null);
+  assert.equal(find("plain"), null);
+  assert.equal(find("root"), null);
+  assert.equal(find("child",450,["child","plain"]), null);
+  assert.equal(find("child",450,["child"],true), null);
+  assert.equal(find("child",450,["child"],false,"parent"), null);
+  assert.equal(find("child",450,["child"],false,"child"), null);
+  nodes.find(n=>n.id==="parent")!.data.parentId="child";
+  assert.equal(find(), null, "cannot reparent to own descendant");
 });
