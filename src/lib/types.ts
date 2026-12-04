@@ -801,6 +801,8 @@ export interface BaseNodeData extends Record<string, unknown> {
   matrixDensityUserSet?: boolean;
   /** Persistent hierarchy borders, included in presentation and exports. */
   matrixHierarchyBorders?: boolean;
+  matrixChildrenGroupBorder?: boolean;
+  matrixChildrenBorderWidth?: number;
   /**
    * Keeps mixed Matrix composition stable after the Fold, branch-direction,
    * or sizing edit that first required it is later returned to Auto.

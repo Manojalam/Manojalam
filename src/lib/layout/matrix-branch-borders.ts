@@ -38,7 +38,8 @@ export function matrixBranchContour(boxes: Box[]): BorderSegment[] {
 /** Use logical ancestry, but only cells physically present in this Fold section. */
 export function matrixBranchBorders(nodes: readonly Node[], rootId: string, entries: Array<{ sourceId: string; box: Box }>, baseWidth: number): BorderSegment[] {
   const hierarchy = buildHierarchy([...nodes], []);
-  const rootDepth = hierarchy.get(rootId)?.depth ?? 0;
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const allGroups = byId.get(rootId)?.data.matrixHierarchyBorders === true;
   const ancestors = new Map<string, Set<string>>();
   for (const entry of entries) {
     const ids = new Set<string>();
@@ -51,12 +52,14 @@ export function matrixBranchBorders(nodes: readonly Node[], rootId: string, entr
     ancestors.set(entry.sourceId, ids);
   }
   // Draw deepest branches first so major group boundaries retain their weight.
-  return [...hierarchy.values()].filter((item) => item.id !== rootId && item.childIds.length)
+  return [...hierarchy.values()].filter((item) => item.childIds.length && (byId.get(item.id)?.data.matrixChildrenGroupBorder === true || (allGroups && byId.get(item.id)?.data.matrixChildrenGroupBorder !== false)))
     .sort((a, b) => b.depth - a.depth).flatMap((item) => {
-      const boxes = entries.filter((entry) => ancestors.get(entry.sourceId)?.has(item.id)).map((entry) => entry.box);
+      const boxes = entries.filter((entry) => entry.sourceId !== item.id && ancestors.get(entry.sourceId)?.has(item.id)).map((entry) => entry.box);
       if (!boxes.length) return [];
-      const depth = Math.max(1, item.depth - rootDepth);
-      const strokeWidth = Math.min(6, baseWidth + (depth === 1 ? 4 : depth === 2 ? 2.5 : 1));
-      return matrixBranchContour(boxes).map((line) => ({ ...line, strokeWidth, branchId: item.id }));
+      const storedWidth = byId.get(item.id)?.data.matrixChildrenBorderWidth;
+      const strokeWidth = typeof storedWidth === "number" && Number.isFinite(storedWidth) ? Math.max(.5, Math.min(12, storedWidth)) : Math.max(2, baseWidth);
+      // One complete enclosure around the children, including gaps between them.
+      const box = { left: Math.min(...boxes.map(b => b.left)), right: Math.max(...boxes.map(b => b.right)), top: Math.min(...boxes.map(b => b.top)), bottom: Math.max(...boxes.map(b => b.bottom)) };
+      return matrixBranchContour([box]).map((line) => ({ ...line, strokeWidth, branchId: item.id }));
     });
 }
