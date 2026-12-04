@@ -315,7 +315,7 @@ interface CanvasState {
   undo: () => void;
   redo: () => void;
   copySelected: () => void;
-  paste: (payload?: Pick<ManojalamClipboardPayload, "nodes" | "edges" | "selectedNodeIds">, options?: { includeDescendants?: boolean; parentId?: string | null }) => void;
+  paste: (payload?: Pick<ManojalamClipboardPayload, "nodes" | "edges" | "selectedNodeIds">, options?: { includeDescendants?: boolean; parentId?: string | null }) => boolean;
   insertImportedHierarchy: (
     nodes: BoardContent["nodes"],
     edges: BoardContent["edges"],
@@ -3130,14 +3130,15 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   paste: (payload, options) => {
-    const { clipboard, nodes, edges } = get();
+    const { clipboard, nodes, edges, layers, board } = get();
     const source = payload ?? clipboard;
-    if (!source) return;
+    if (!source || board?.accessRole === "viewer") return false;
     // Only an explicit destination creates a parent relationship.
     const parentId = options?.parentId ?? null;
-    if (parentId && !objectPasteParent(nodes, [parentId])) return;
+    const parent = parentId ? objectPasteParent(nodes, [parentId]) : undefined;
+    if (parentId && (!parent || layers.some(layer => layer.id === parent.data.layerId && layer.locked))) return false;
     const selection = clipboardSelection(source, options?.includeDescendants ?? true);
-    if (!selection.nodes.length) return;
+    if (!selection.nodes.length) return false;
     get().pushHistory();
     const { nodes: newNodes, edges: newEdges } = buildDuplicateSelection(
       selection.nodes,
@@ -3162,6 +3163,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         }
       }
     }
+    return true;
   },
 
   insertImportedHierarchy: (sourceNodes, sourceEdges, sourceRootId) => {
