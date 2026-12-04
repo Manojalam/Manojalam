@@ -17,7 +17,7 @@ import {
   matrixCellBorderRadius,
   matrixGridStrokeWidth,
 } from "./matrix-presentation";
-import { applyMatrixLevelChoice, withMatrixLevelDefaults, matrixLevelDepths } from "./matrix-level-layout";
+import { applyMatrixLevelChoice, arrangeMatrixHeadingsAndItems, withMatrixLevelDefaults, matrixLevelDepths } from "./matrix-level-layout";
 import { buildMatrixFrameNodes } from "./matrix-frames";
 import {
   MATRIX_DENSITY_SETTINGS,
@@ -723,6 +723,39 @@ test("explicit Matrix choices replace level and cell exceptions without touching
   const newChild: Node = { id: "new", position: { x: 0, y: 0 }, data: { parentId: "a" } };
   const extended = [...all, newChild];
   assert.deepEqual(matrixEffectiveLayoutChoices("root", buildHierarchy(extended, edges), new Map(extended.map((node) => [node.id, node]))).get("new"), { orientation: "horizontal", childFlow: "column" });
+});
+
+test("headings stack and final items form rows at unequal depths despite old branch folds", () => {
+  const fixture = buildTree([
+    { id: "root", parentId: null, packCompactGroups: true },
+    { id: "category", parentId: "root" },
+    { id: "heading-a", parentId: "category" },
+    { id: "a-1", parentId: "heading-a" },
+    { id: "a-2", parentId: "heading-a" },
+    { id: "heading-b", parentId: "category" },
+    { id: "b-1", parentId: "heading-b" },
+    { id: "b-2", parentId: "heading-b" },
+    { id: "shallow", parentId: "root" },
+    { id: "s-1", parentId: "shallow" },
+    { id: "s-2", parentId: "shallow" },
+    { id: "other", parentId: null },
+  ]);
+  const nodes: Node[] = fixture.nodes.map((node) => ({ ...node, data: { ...node.data, layoutFoldCount: 4, layoutWrapAfter: 1, layoutFoldBreakAfter: ["a-1"], matrixChildFlow: "row" } }));
+  const hierarchy = buildHierarchy(nodes, fixture.edges);
+  const before = JSON.stringify(nodes);
+  const arranged = arrangeMatrixHeadingsAndItems(nodes, hierarchy, "root");
+  const result = computeMatrixLayout("root", hierarchy, new Map(arranged.map((node) => [node.id, node])));
+  const cells = new Map(result.cells.map((cell) => [cell.nodeId, cell]));
+  assert.equal(cells.get("heading-a")!.x, cells.get("heading-b")!.x);
+  assert.ok(cells.get("heading-b")!.y >= cells.get("heading-a")!.y + cells.get("heading-a")!.height);
+  for (const [a, b] of [["a-1", "a-2"], ["b-1", "b-2"], ["s-1", "s-2"]]) {
+    assert.equal(cells.get(a)!.y, cells.get(b)!.y);
+    assert.ok(cells.get(b)!.x > cells.get(a)!.x);
+  }
+  assertClean(result);
+  assert.equal(JSON.stringify(nodes), before);
+  assert.equal(arranged.at(-1), nodes.at(-1));
+  assert.deepEqual(arranged.map((node) => node.data.parentId), nodes.map((node) => node.data.parentId));
 });
 
 test("displayed Matrix arrangement includes automatic compact groups", () => {

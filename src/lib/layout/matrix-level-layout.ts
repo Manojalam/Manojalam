@@ -53,6 +53,28 @@ export function applyMatrixLevelChoice(
   });
 }
 
+/** One explicit arrangement action; branch depth does not determine item flow. */
+export function arrangeMatrixHeadingsAndItems(nodes: Node[], hierarchy: Hierarchy, rootId: string): Node[] {
+  const depths = matrixLevelDepths(rootId, hierarchy);
+  return nodes.map((node) => {
+    if (!depths.has(node.id)) return node;
+    const children = hierarchy.get(node.id)?.childIds ?? [];
+    const finalItems = children.length > 0 && children.every((id) => !(hierarchy.get(id)?.childIds.length));
+    return { ...node, data: { ...node.data,
+      matrixOrientation: undefined,
+      matrixChildFlow: finalItems ? "row" : "column",
+      layoutFoldCount: 1,
+      layoutFoldBreakAfter: [],
+      layoutWrapAfter: undefined,
+      ...(node.id === rootId ? {
+        matrixLevelLayouts: { all: { orientation: "horizontal", childFlow: "column" } },
+        matrixPackCompactGroups: false,
+        matrixCompositionMode: "oriented",
+      } : {}),
+    } };
+  });
+}
+
 /** Defaults are resolved for layout only, never stored as per-cell overrides. */
 export function withMatrixLevelDefaults(rootId: string, hierarchy: Hierarchy, byId: Map<string, Node>): Map<string, Node> {
   const rules = matrixLevelLayouts(byId.get(rootId)?.data.matrixLevelLayouts);

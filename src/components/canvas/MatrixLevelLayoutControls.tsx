@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useCanvasStore } from "@/store/canvas-store";
 import { buildHierarchy } from "@/lib/layout/hierarchy";
-import { applyMatrixLevelChoice, matrixLevelDepths, matrixLevelLayouts } from "@/lib/layout/matrix-level-layout";
+import { applyMatrixLevelChoice, arrangeMatrixHeadingsAndItems, matrixLevelDepths, matrixLevelLayouts } from "@/lib/layout/matrix-level-layout";
 import { matrixEffectiveLayoutChoices } from "@/lib/layout/matrix-layout";
 import type { MatrixLevelLayout } from "@/lib/types";
 
@@ -40,6 +40,16 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
   return (
     <div className="mb-2 space-y-2 rounded-md border border-border/70 bg-muted/35 p-2">
       <p className="text-[10px] font-medium">Children layout</p>
+      <button type="button" className="w-full rounded border border-primary bg-primary/10 p-2 text-[10px] text-primary"
+        onClick={() => {
+          const state = useCanvasStore.getState();
+          state.pushHistory();
+          useCanvasStore.setState({ nodes: arrangeMatrixHeadingsAndItems(state.nodes, buildHierarchy(state.nodes, state.edges), rootId), saveStatus: "unsaved" });
+          state.scheduleMatrixReflow(rootId);
+        }}>
+        Stack headings, row of final items
+      </button>
+      <p className="text-[9px] leading-snug text-muted-foreground">Stacks branches vertically, places their children to the right, and puts final items side by side. Removes existing folds.</p>
       <p className="text-[9px] leading-snug text-muted-foreground">
         Right / Down places children relative to their parent. Row puts children side by side; Column stacks them vertically.
         For children stacked beside a parent, choose Right + Column.
@@ -67,6 +77,7 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
         <p className="text-muted-foreground">Applies these choices to existing and new cells at every level.</p>
       </div>
       <p className="text-[10px] font-medium">Current layout by parent level</p>
+      <p className="text-[9px] leading-snug text-muted-foreground">Each row names the parents, not the cells being arranged. For example, Grandchildren controls their great-grandchildren. Existing folds can wrap a Row into several rows; the action above removes those folds.</p>
       <div className="grid grid-cols-[1fr_1fr_1fr] items-center gap-1 text-[9px]">
         <span>Parent level</span><span>Children sit</span><span>Arrange children</span>
         {levels.map((key) => (
