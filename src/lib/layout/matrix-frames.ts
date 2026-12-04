@@ -1,4 +1,5 @@
 import type { Node } from "@xyflow/react";
+import { matrixBranchBorders } from "./matrix-branch-borders";
 import { createNodeRect, getNodeRect, type NodeRect } from "./geometry";
 import {
   MATRIX_GRID_STROKE_WIDTH,
@@ -129,6 +130,7 @@ function generatedEmptySlotNodes(
       },
       data: {
         matrixEmptySlot: true,
+        matrixHierarchySourceId: source.id,
         background: resolveFillColor(sourceData),
         backgroundImage: resolveLayoutFillGradient(sourceData),
       },
@@ -173,6 +175,7 @@ function generatedRepeatedCellNodes(
         },
         data: {
           ...(source.data ?? {}),
+          matrixHierarchySourceId: source.id,
           layoutSizeOverride: {
             mode: "matrix",
             width: cell.width,
@@ -489,6 +492,7 @@ function buildMatrixFrameNode(
   presentationNodes: readonly Node[],
   repeatedNodes: readonly RepeatedPresentationNode[],
   frameId: string,
+  hierarchyNodes: readonly Node[],
   paddingOverride?: number
 ): Node | null {
   const rootColors = visualColors(root);
@@ -508,6 +512,19 @@ function buildMatrixFrameNode(
   const lines = gridVisible
     ? matrixGridLines(presentationNodes, outerBounds, gridPadding)
     : [];
+  let hierarchyLines: MatrixGridLine[] = [];
+  if (rootData.matrixHierarchyBorders !== false) {
+    const rects = presentationNodes.map(matrixPresentationRect);
+    const borders = matrixBranchBorders(hierarchyNodes, rootId, presentationNodes.map((node, index) => ({
+      sourceId: String(node.data.matrixHierarchySourceId ?? node.id),
+      box: matrixDivisionRect(rects[index], rects, outerBounds, gridPadding),
+    })), matrixGridStrokeWidth(rootData.layoutBorderWidth));
+    hierarchyLines = borders.map((line) => ({ ...line,
+      x1: line.x1 - outerBounds.left, x2: line.x2 - outerBounds.left,
+      y1: line.y1 - outerBounds.top, y2: line.y2 - outerBounds.top,
+      color: gridBorderColor,
+    }));
+  }
   return {
     id: frameId,
     type: "frame",
@@ -527,6 +544,7 @@ function buildMatrixFrameNode(
       matrixOuterBorderVisible: outerBorderVisible,
       matrixGridVisible: gridVisible,
       matrixGridLines: lines,
+      matrixHierarchyLines: hierarchyLines,
       matrixEmptyCells: presentationNodes.filter((node) =>
         rootData.matrixEmptySlotFill !== false && node.data.matrixEmptySlot === true
       ).map((node) => {
@@ -577,7 +595,8 @@ export function buildMatrixFrameNodes(
       rootId,
       [...scopedNodes, ...emptySlotNodes],
       [],
-      `matrix-frame-${rootId}`
+      `matrix-frame-${rootId}`,
+      scopedNodes
     );
     return frame ? [frame] : [];
   }
@@ -620,7 +639,8 @@ export function buildMatrixFrameNodes(
       rootId,
       presentationNodes,
       repeatedBodyNodes,
-      `matrix-frame-${rootId}-${sectionIndex}`
+      `matrix-frame-${rootId}-${sectionIndex}`,
+      scopedNodes
     );
     const sectionNodeIds = authoredSectionNodes
       .filter((node) => node.id !== rootId)
@@ -645,6 +665,7 @@ export function buildMatrixFrameNodes(
             [repeated.node],
             [repeated],
             `matrix-fold-root-${rootId}-${sectionIndex}-${repeatedIndex}`,
+            scopedNodes,
             0
           );
           if (!frame) return [];
@@ -660,4 +681,13 @@ export function buildMatrixFrameNodes(
       ...rootFrames,
     ];
   });
+}
+
+/** Refresh only presentation frames; toggling borders must never run a layout pass. */
+export function setMatrixHierarchyBorders(nodes: Node[], rootId: string, enabled: boolean): Node[] {
+  const updated = nodes.filter((node) => node.data.matrixFrameFor !== rootId)
+    .map((node) => node.id === rootId ? { ...node, data: { ...node.data, matrixHierarchyBorders: enabled } } : node);
+  const scoped = updated.filter((node) => !node.hidden && node.type !== "frame"
+    && (node.id === rootId || node.data.matrixRootId === rootId));
+  return [...updated, ...buildMatrixFrameNodes(scoped, rootId)];
 }

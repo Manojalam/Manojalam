@@ -276,7 +276,7 @@ function renderFrame(context: RenderContext, node: Node, rect: PowerPointRect): 
   });
   context.objectCount += 1;
 
-  for (const [index, grid] of (data.matrixGridLines ?? []).entries()) {
+  for (const [index, grid] of [...(data.matrixGridLines ?? []), ...(data.matrixHierarchyLines ?? [])].entries()) {
     addEditableLine(
       context,
       rect.x + grid.x1 * context.transform.scale,
@@ -286,7 +286,7 @@ function renderFrame(context: RenderContext, node: Node, rect: PowerPointRect): 
       {
         ...line,
         color: powerPointColor(grid.color, String(line.color ?? ACCENT)).color,
-        width: Math.max(0.5, (line.width ?? 1) * 0.8),
+        width: Math.max(0.5, (grid.strokeWidth ?? line.width ?? 1) * 0.8),
       },
       `Editable matrix grid ${index + 1}`
     );

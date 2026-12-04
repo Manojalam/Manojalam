@@ -76,7 +76,6 @@ import { RelationshipDiagramDialog } from "./RelationshipDiagramDialog";
 import { ExportDialog } from "./ExportDialog";
 import { HierarchyDeleteDialog } from "./HierarchyDeleteDialog";
 import { ObjectPasteDialog, requestObjectPaste } from "./ObjectPasteDialog";
-import { MatrixHierarchyGuides } from "./MatrixHierarchyGuides";
 import { ListTreeConnectors } from "./edges/ListTreeConnectors";
 import { StructuredTreeConnectors } from "./edges/StructuredTreeConnectors";
 import { renderedGridGap } from "@/lib/canvas/grid-density";
@@ -2464,7 +2463,6 @@ function VidyaCanvasInner({
       {canEdit && !presentationMode && <CanvasHandwriting />}
       <ListTreeConnectors />
       <StructuredTreeConnectors />
-      {!presentationMode && <MatrixHierarchyGuides nodes={displayNodes} />}
       {canEdit && !presentationMode && !relationshipSelection && <SelectionToolbar />}
       {canEdit && !presentationMode && !relationshipSelection && <MatrixResizeHandles />}
       {canEdit && !presentationMode && !relationshipSelection && activeTool === "select" && <SelectedObjectDragSurfaces nodes={displayNodes} />}

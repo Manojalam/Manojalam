@@ -206,15 +206,16 @@ function FrameNodeComponent({
                 vectorEffect="non-scaling-stroke"
               />
             )}
-            {matrixGridLines?.map((line, index) => (
+            {[...(matrixGridLines ?? []), ...(d.matrixHierarchyLines ?? [])].map((line, index) => (
               <line
                 key={`${line.x1}-${line.y1}-${line.x2}-${line.y2}-${index}`}
+                data-matrix-branch-border={line.branchId}
                 x1={line.x1}
                 y1={line.y1}
                 x2={line.x2}
                 y2={line.y2}
                 stroke={line.color ?? d.color ?? "#6366f1"}
-                strokeWidth={gridStrokeWidth}
+                strokeWidth={line.strokeWidth ?? gridStrokeWidth}
                 strokeDasharray={gridStrokeDasharray}
                 strokeLinecap={d.borderStyle === "dotted" ? "round" : undefined}
                 vectorEffect="non-scaling-stroke"

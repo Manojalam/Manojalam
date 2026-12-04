@@ -799,8 +799,8 @@ export interface BaseNodeData extends Record<string, unknown> {
   listDensity?: "compact" | "comfortable";
   matrixDensity?: MatrixDensity;
   matrixDensityUserSet?: boolean;
-  /** Editor-only branch outlines and selected-cell ancestry. Enabled by default. */
-  matrixHierarchyGuides?: boolean;
+  /** Persistent hierarchy borders, included in presentation and exports. */
+  matrixHierarchyBorders?: boolean;
   /**
    * Keeps mixed Matrix composition stable after the Fold, branch-direction,
    * or sizing edit that first required it is later returned to Auto.
@@ -971,7 +971,10 @@ export interface FrameNodeData extends BaseNodeData {
   /** Position of the section-selection control relative to this frame. */
   matrixFoldSectionSelectorOffset?: { x: number; y: number };
   /** Straight separator segments rendered inside one generated Matrix grid. */
+  matrixHierarchyLines?: FrameNodeData["matrixGridLines"];
   matrixGridLines?: Array<{
+    strokeWidth?: number;
+    branchId?: string;
     x1: number;
     y1: number;
     x2: number;
