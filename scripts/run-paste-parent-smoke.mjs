@@ -41,8 +41,7 @@ try {
   await select('source'); await key('c');
   await select('destination'); await key('v');
   await page.waitForSelector('[role="dialog"]');
-  assert.equal(await page.$eval('[role="dialog"] input[type="radio"]', e => e.checked), true);
-  assert.match(await page.$eval('[role="dialog"]', e => e.textContent), /As a child of: destination/);
+  assert.equal(await page.$('[role="dialog"] input[type="radio"]'), null);
   await page.locator('[role="dialog"] button::-p-text(With descendants)').click();
   await waitCount(6);
   let content = await read();
@@ -75,8 +74,7 @@ try {
   assert.equal(content.nodes.filter(n => n.data.text === 'child').length, 2);
   await page.mouse.click(900, 130); await key('z');
   await waitCount(6);
-  await select('destination'); await key('v');
-  await page.locator('[role="dialog"] label::-p-text(Onto board)').click();
+  await page.mouse.click(900, 130); await key('v');
   await page.locator('[role="dialog"] button::-p-text(With descendants)').click();
   await waitCount(8);
   content = await read();
@@ -88,9 +86,7 @@ try {
   await new Promise(resolve => setTimeout(resolve, 500));
   await select('child'); await key('c');
   await select('destination'); await key('v');
-  await page.waitForSelector('[role="dialog"]');
-  assert.match(await page.$eval('[role="dialog"]', e => e.textContent), /Paste copied objects/);
-  await page.locator('[role="dialog"] button').filter(e => e.textContent === 'Paste').click();
+  assert.equal(await page.$('[role="dialog"]'), null, 'leaf paste needs no confirmation');
   await waitCount(9);
   content = await read();
   assert.ok(content.nodes.some(n => n.data.text === 'child' && n.data.parentId === 'destination'));
