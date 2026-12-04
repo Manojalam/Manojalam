@@ -23,7 +23,7 @@ export function CardTemplatesPanel() {
   const [deleting, setDeleting] = useState(false);
   const template = templates?.find(item => item.id === (chosen || cellTemplate?.id || selected?.data.cardTemplateId)) ?? templates?.[0];
   return <section aria-label="Templates" className="space-y-2 border-b p-3">
-    <p className="text-[10px] text-muted-foreground">Create repeatable sets of text fields. Use them in any supported text object or individual cell.</p>
+    <p className="text-[10px] text-muted-foreground">Use a template in selected objects or cells. Shift-click table cells to select a range. Each cell keeps independent values.</p>
     <div className="flex flex-wrap gap-1">
       <Button size="sm" className="h-8 text-xs" onClick={() => {
         const blank = newHomeworkTemplate(generateId());

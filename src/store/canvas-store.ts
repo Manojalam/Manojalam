@@ -269,6 +269,7 @@ interface CanvasState {
   saveCardTemplate: (template: BoardCardTemplate) => void;
   arrangeCard: (nodeId: string) => void;
   applyContentTemplateToNode: (kind: "card" | "sample", templateId: string, nodeId: string, columnId?: string, rowId?: string) => boolean;
+  applyContentTemplateToCells: (kind: "card" | "sample", templateId: string, targets: { nodeId: string; columnId?: string; rowId?: string }[]) => number;
   createSampleTemplate: (sourceId: string, name: string) => string | null;
   updateSampleTemplate: (id: string, patch: Partial<SampleCardTemplate>, history?: boolean) => void;
   openTemplateSample: (id: string) => void;
@@ -2413,6 +2414,24 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     if (updated !== node) state.pushHistory();
     set({ nodes: state.nodes.map(item => item.id === nodeId ? { ...updated, selected: true } : { ...item, selected: false }), selectedNodeIds: [nodeId], selectedEdgeIds: [], saveStatus: "unsaved" });
     return true;
+  },
+  applyContentTemplateToCells: (kind, templateId, targets) => {
+    const state = get();
+    if (state.board?.accessRole === "viewer") return 0;
+    const template = kind === "card" ? state.settings.cardTemplates?.find(item => item.id === templateId) : state.settings.sampleTemplates?.find(item => item.id === templateId);
+    if (!template) return 0;
+    let count = 0;
+    const nodes = state.nodes.map(node => {
+      if (!supportsContentTemplate(node) || node.data.locked || state.layers.some(layer => layer.id === node.data.layerId && layer.locked)) return node;
+      let updated = node;
+      for (const target of targets.filter(target => target.nodeId === node.id)) {
+        const next = applyContentTemplate(updated, template, kind, target.columnId, target.rowId);
+        if (next !== updated) { count++; updated = next; }
+      }
+      return updated;
+    });
+    if (count) { state.pushHistory(); set({ nodes, saveStatus: "unsaved" }); }
+    return count;
   },
   createSampleTemplate: (sourceId, name) => {
     const state = get();

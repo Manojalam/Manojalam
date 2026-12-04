@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input";
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { CaseSensitive, RemoveFormatting, Search } from "lucide-react";
+import { SutraLookup } from "@/components/canvas/SutraLookup";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
@@ -42,7 +43,7 @@ import { TEXT_TOOL_FOCUS_SELECTOR } from "@/lib/canvas/rich-text-toolbar";
 
 type NativeTextTarget = HTMLInputElement | HTMLTextAreaElement;
 type EditableTarget = NativeTextTarget | HTMLElement;
-type PaletteTab = "symbols" | "sanskrit" | "scripts";
+type PaletteTab = "symbols" | "sanskrit" | "scripts" | "sutras";
 
 const TEXT_INPUT_TYPES = new Set(["text", "search", "email", "url", "tel", "password"]);
 const DEFAULT_SYMBOL_APPEARANCE: SymbolAppearance = {
@@ -466,6 +467,7 @@ export function UniversalTextTools() {
       setTarget(candidate);
       rememberNativeSelection(candidate);
       setQuery("");
+      if ((event as CustomEvent<{ tab?: string }>).detail?.tab === "sutras") setTab("sutras");
       positionForTarget(candidate);
       setOpen(true);
     };
@@ -646,6 +648,7 @@ export function UniversalTextTools() {
 
   const richText = target.classList.contains("ProseMirror");
   const tabs: Array<{ id: PaletteTab; label: string }> = [
+    { id: "sutras", label: "Sūtras" },
     { id: "symbols", label: "Symbols" },
     { id: "sanskrit", label: "Sanskrit" },
     { id: "scripts", label: "Scripts" },
@@ -716,7 +719,7 @@ export function UniversalTextTools() {
             <CaseSensitive className="mt-0.5 h-4 w-4 flex-none text-muted-foreground" />
           </div>
 
-          <div className="mt-3 grid grid-cols-3 rounded-lg bg-muted p-1">
+          <div className="mt-3 grid grid-cols-4 rounded-lg bg-muted p-1">
             {tabs.map((item) => (
               <button
                 key={item.id}
@@ -737,7 +740,15 @@ export function UniversalTextTools() {
           </div>
         </div>
 
-        {tab !== "scripts" && (
+        {tab === "sutras" && <div data-symbol-control>
+          <SutraLookup label="cell text" insertion onChoose={({ text, href }) => {
+            const candidate = targetRef.current;
+            if (!candidate?.isConnected) return;
+            if (candidate.classList.contains("ProseMirror")) dispatchToEditable({ type: "insert-sutra", value: text, href });
+            else insert(text);
+          }} />
+        </div>}
+        {tab !== "scripts" && tab !== "sutras" && (
           <>
             <label className="relative mb-3 block">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
