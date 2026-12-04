@@ -42,11 +42,11 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
     <div className="mb-2 space-y-2 rounded-md border border-border/70 bg-muted/35 p-2">
       <p className="text-[10px] font-medium">Children layout</p>
       <label className="flex items-center gap-2 text-[10px]">
-        <input type="checkbox" checked={root?.data.matrixHierarchyBorders !== false}
+        <input type="checkbox" checked={root?.data.matrixHierarchyBorders === true}
           onChange={(event) => { const state = useCanvasStore.getState(); state.pushHistory(); useCanvasStore.setState({ nodes: setMatrixHierarchyBorders(state.nodes, rootId, event.target.checked), saveStatus: "unsaved" }); }} />
-        Hierarchy borders (included in exports)
+        Border around every children group
       </label>
-      <p className="text-[10px] text-muted-foreground">Strong boundaries enclose major branches; finer boundaries separate their subgroups and cells.</p>
+      <p className="text-[10px] text-muted-foreground">Optional group enclosures, included in exports. Individual cell borders stay unchanged.</p>
       <button type="button" className="w-full rounded border border-primary bg-primary/10 p-2 text-[10px] text-primary"
         onClick={() => {
           const state = useCanvasStore.getState();

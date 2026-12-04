@@ -53,6 +53,7 @@ import {
 } from "@/lib/layout";
 import { buildHierarchy, getSubtree } from "@/lib/layout/hierarchy";
 import { MatrixLevelLayoutControls } from "./MatrixLevelLayoutControls";
+import { MatrixGroupControls } from "./MatrixGroupControls";
 import { buildMatrixLeafRows, matrixEffectiveLayoutChoices } from "@/lib/layout/matrix-layout";
 import {
   layoutBorderWidthFor,
@@ -5999,6 +6000,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
 
         {matrixRootNode && selectedNode && (
           <Section label="Matrix table" visible={singleNodeTab === hierarchyTab} defaultOpen>
+            <MatrixGroupControls rootId={matrixRootNode.id} parentId={selectedNode.id} />
             <MatrixLevelLayoutControls rootId={matrixRootNode.id} />
             <div className="mb-2 flex items-center justify-between gap-3 rounded-md border border-border/70 bg-muted/35 p-2">
               <div>
@@ -6280,35 +6282,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                     Follow level
                   </button>
                 </div>
-                <label className="mt-1.5 block space-y-1 text-[9px] font-medium text-muted-foreground">
-                  <span>Sibling gap (px)</span>
-                  <div className="grid grid-cols-[1fr_auto] gap-1">
-                    <ExactNumberField
-                      label="Gap between direct Matrix children"
-                      value={typeof d.matrixSiblingGap === "number" ? d.matrixSiblingGap : undefined}
-                      min={0}
-                      max={240}
-                      onCommit={(value) => {
-                        pushHistory();
-                        updateNodeData(selectedNode.id, { matrixSiblingGap: value });
-                        requestMatrixReflow(matrixRootNode.id);
-                      }}
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-7 px-2 text-[9px]"
-                      onClick={() => {
-                        pushHistory();
-                        updateNodeData(selectedNode.id, { matrixSiblingGap: undefined });
-                        requestMatrixReflow(matrixRootNode.id);
-                      }}
-                    >
-                      Auto
-                    </Button>
-                  </div>
-                </label>
+
               </div>
             )}
 

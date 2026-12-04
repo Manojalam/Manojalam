@@ -513,12 +513,12 @@ function buildMatrixFrameNode(
     ? matrixGridLines(presentationNodes, outerBounds, gridPadding)
     : [];
   let hierarchyLines: MatrixGridLine[] = [];
-  if (rootData.matrixHierarchyBorders !== false) {
+  if (rootData.matrixHierarchyBorders === true || hierarchyNodes.some(node => node.data.matrixChildrenGroupBorder === true)) {
     const rects = presentationNodes.map(matrixPresentationRect);
     const borders = matrixBranchBorders(hierarchyNodes, rootId, presentationNodes.map((node, index) => ({
       sourceId: String(node.data.matrixHierarchySourceId ?? node.id),
       box: matrixDivisionRect(rects[index], rects, outerBounds, gridPadding),
-    })), matrixGridStrokeWidth(rootData.layoutBorderWidth));
+    })), 2);
     hierarchyLines = borders.map((line) => ({ ...line,
       x1: line.x1 - outerBounds.left, x2: line.x2 - outerBounds.left,
       y1: line.y1 - outerBounds.top, y2: line.y2 - outerBounds.top,

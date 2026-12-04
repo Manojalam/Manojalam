@@ -31,18 +31,45 @@ try {
     db.close();
   });
   await page.goto(base + '/app/boards/guest-hierarchy-guides', { waitUntil: 'networkidle0' });
+  await page.waitForSelector('[data-id="heading"]');
+  await page.click('[data-id="heading"]');
+  await page.click('[role="tab"]::-p-text(Matrix)');
+  await page.locator('label::-p-text(Border around this children group)').click();
   await page.waitForSelector('[data-matrix-branch-border="heading"]');
   const geometry = () => page.$$eval('.react-flow__node-shape', elements => elements.map(el => [el.dataset.id, el.style.transform, el.style.width, el.style.height]));
   const before = await geometry();
   assert.equal(await page.$('[aria-label="Selected cell ancestry"]'), null);
   await page.click('[data-id="heading"]');
   await page.click('[role="tab"]::-p-text(Matrix)');
-  await page.locator('label::-p-text(Hierarchy borders (included in exports))').click();
+  await page.locator('label::-p-text(Border around this children group)').click();
   await page.waitForFunction(() => !document.querySelector('[data-matrix-branch-border]'));
   assert.deepEqual(await geometry(), before);
-  await page.locator('label::-p-text(Hierarchy borders (included in exports))').click();
+  await page.locator('label::-p-text(Border around this children group)').click();
   await page.waitForSelector('[data-matrix-branch-border="heading"]');
   assert.deepEqual(await geometry(), before);
+  await page.focus('[aria-label="Children group gap"]');
+  await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control');
+  await page.keyboard.type('24.5'); await page.keyboard.press('Enter');
+  await page.waitForFunction(() => {
+    const a = document.querySelector('[data-id="sutra-1"]');
+    const b = document.querySelector('[data-id="sutra-2"]');
+    const x = el => parseFloat(el.style.transform.split('(')[1]);
+    return Math.abs(x(b) - x(a) - parseFloat(a.style.width) - 24.5) < 1;
+  });
+  await page.focus('[aria-label="Children group border width"]');
+  await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control');
+  await page.keyboard.type('3.5'); await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('[data-matrix-branch-border="heading"]')?.getAttribute('stroke-width') === '3.5');
+  await page.click('[data-id="category"]');
+  await page.click('[role="tab"]::-p-text(Matrix)');
+  await page.focus('[aria-label="Children group gap"]');
+  await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control');
+  await page.keyboard.type('18.5'); await page.keyboard.press('Enter');
+  await page.waitForFunction(() => {
+    const a = document.querySelector('[data-id="populated"]'), b = document.querySelector('[data-id="childless"]');
+    const y = el => parseFloat(el.style.transform.split(',')[1]);
+    return Math.abs(y(b) - y(a) - parseFloat(a.style.height) - 18.5) < 1;
+  });
   await page.mouse.click(950, 600);
   await page.screenshot({ path: '.tmp/matrix-permanent-borders.png' });
   await page.evaluate(() => {

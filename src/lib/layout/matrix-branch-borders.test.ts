@@ -11,19 +11,15 @@ const nodes: Node[] = [
 ].map(([id, parentId], index) => ({ id: id!, type: "shape", position: { x: index * 108, y: 80 },
   style: { width: 100, height: 60 }, data: { parentId, ...(id === "root" ? { layoutMode: "matrix" } : {}) } }));
 
-test("hierarchy borders are persistent frame data with stronger major boundaries and unchanged cells", () => {
+test("group borders are opt-in, enclose children as one rectangle, and exclude the parent", () => {
   const before = JSON.stringify(nodes);
-  const frame = buildMatrixFrameNodes(nodes, "root")[0];
-  const data = frame.data as unknown as FrameNodeData;
-  const lines = data.matrixHierarchyLines!;
-  assert.ok(lines.some((line) => line.branchId === "category" && line.strokeWidth === 5));
-  assert.ok(lines.some((line) => line.branchId === "parent" && line.strokeWidth === 3.5));
-  assert.ok(lines.some((line) => line.branchId === "heading" && line.strokeWidth === 2));
+  assert.equal((buildMatrixFrameNodes(nodes, "root")[0].data as unknown as FrameNodeData).matrixHierarchyLines!.length, 0);
+  const selected = nodes.map(node => node.id === "heading" ? { ...node, data: { ...node.data, matrixChildrenGroupBorder: true, matrixChildrenBorderWidth: 3 } } : node);
+  const data = buildMatrixFrameNodes(selected, "root")[0].data as unknown as FrameNodeData;
+  assert.equal(data.matrixHierarchyLines!.length, 4);
+  assert.ok(data.matrixHierarchyLines!.every(line => line.branchId === "heading" && line.strokeWidth === 3));
+  assert.ok(data.matrixHierarchyLines!.every(line => line.x1 >= 432 && line.x2 >= 432));
   assert.equal(JSON.stringify(nodes), before);
-  const disabled = nodes.map((node) => ({ ...node, data: { ...node.data, matrixHierarchyBorders: false } }));
-  const plain = buildMatrixFrameNodes(disabled, "root")[0].data as unknown as FrameNodeData;
-  assert.equal(plain.matrixHierarchyLines!.length, 0);
-  assert.deepEqual(plain.matrixGridLines, data.matrixGridLines);
 });
 
 test("union boundaries omit internal edges and never span the gap between Fold sections", () => {
@@ -56,11 +52,12 @@ test("changing border visibility rebuilds frames without changing geometry or un
 });
 
 test("continuation sections use source ancestry even when the original parent is in another section", () => {
-  const lines = matrixBranchBorders(nodes, "root", [
+  const selected = nodes.map(node => node.id === "parent" ? { ...node, data: { ...node.data, matrixChildrenGroupBorder: true } } : node);
+  const lines = matrixBranchBorders(selected, "root", [
     { sourceId: "parent", box: { left: 0, right: 10, top: 0, bottom: 10 } },
     { sourceId: "two", box: { left: 10, right: 20, top: 0, bottom: 10 } },
   ], 1);
   assert.ok(lines.some((line) => line.branchId === "parent" && line.x2 === 20));
-  assert.ok(lines.some((line) => line.branchId === "category"));
+  assert.ok(!lines.some((line) => line.branchId === "category"));
   assert.ok(!lines.some((line) => line.branchId === "other"));
 });
