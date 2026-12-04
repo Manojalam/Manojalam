@@ -16,7 +16,8 @@ import { newHomeworkTemplate, renderCardSections } from '@/lib/canvas/card-templ
 window.setup = () => {
  const template = newHomeworkTemplate('test');
  template.rows[1].fields.unshift({id:'prefix',label:'Prefix',kind:'constant',constantText:'-> ',constantAlways:true});
- const sections=[{id:'section',values:{question:{text:'Heading'},answer:{text:'Original'}},extraRows:[],rowRepeats:[{id:'repeat',rowId:template.rows[1].id,values:{answer:{text:'Repeated'}}}]}];
+ template.rows[1].fields.push({id:'open',label:'Open',kind:'constant',constantText:' [ ',constantAlways:true},{id:'sutra',label:'Sutra',kind:'text'});
+ const sections=[{id:'section',values:{question:{text:'Heading'},answer:{text:'Original'},sutra:{text:'Rule'}},extraRows:[],rowRepeats:[{id:'repeat',rowId:template.rows[1].id,values:{answer:{text:'Repeated'},sutra:{text:'Rule2'}}}]}];
  const html=renderCardSections(template,sections).richText;
  const data={cardTemplateId:template.id,cardSections:sections,richText:html};
  useCanvasStore.setState({nodes:[{id:'object',type:'shape',position:{x:0,y:0},data},{id:'other',type:'shape',position:{x:500,y:0},data:structuredClone(data)}],settings:{cardTemplates:[template]},layers:[]});
@@ -50,13 +51,27 @@ window.setup = () => {
   // Deleting the last character with a collapsed cursor retains the empty field identity.
   await page.evaluate(()=>{window.selectText('ChXnged');window.editor.commands.insertContent('Q');});
   await page.keyboard.press('Backspace');
+  assert.equal(await page.evaluate(()=>window.values().values.answer.text),'');
   await page.keyboard.type('Restored');
   assert.equal(await page.evaluate(()=>window.values().values.answer.text),'Restored');
+  // Forward deletion of a Sanskrit grapheme must also leave the following bracket alone.
+  await page.evaluate(()=>{window.selectText('Restored');window.editor.commands.insertContent('कृ');window.editor.commands.setTextSelection(window.editor.state.selection.from-2);});
+  await page.keyboard.press('Delete');
+  assert.equal(await page.evaluate(()=>window.values().values.answer.text),'');
+  assert.equal(await page.evaluate(()=>window.values().values.sutra.text),'Rule');
+  assert.equal(await page.evaluate(()=>Array.from(document.querySelectorAll('#editor [data-field-label="open"]')).map(el=>el.textContent).join('|')),' [ | [ ');
+  await page.evaluate(()=>window.editor.commands.undo());
+  assert.equal(await page.evaluate(()=>window.editor.getText().includes(' [ Rule')),true);
+  await page.evaluate(()=>window.editor.commands.redo());
+  assert.equal(await page.evaluate(()=>window.values().values.answer.text),'');
+  // Touch keyboards dispatch beforeinput without a keydown event.
+  await page.evaluate(()=>{window.editor.commands.insertContent('Q');const event=new InputEvent('beforeinput',{inputType:'deleteContentBackward',bubbles:true,cancelable:true});window.editor.view.dom.dispatchEvent(event);if(!event.defaultPrevented)throw Error('Native deletion was not prevented');});
+  assert.equal(await page.evaluate(()=>window.values().values.answer.text),'');
   assert.equal(await page.evaluate(()=>window.store.getState().nodes[1].data.cardSections[0].values.answer.text),'Original');
   assert.equal(await page.evaluate(()=>window.store.getState().settings.cardTemplates[0].rows[1].fields[0].constantText),'-> ');
   // A selection spanning multiple fields must not preserve one arbitrary field's identity.
   await page.evaluate(()=>{window.editor.commands.selectAll();window.editor.commands.deleteSelection();});
   assert.equal(await page.evaluate(()=>!!window.editor.state.storedMarks?.some(mark=>mark.attrs.fieldInstance)),false);
-  console.log('PASS: keyboard erase/retype, repeated fields, in-place replacement, last-character deletion, multi-field deletion, and isolated object/template values');
+  console.log('PASS: field erase/retype, repeated rows, adjacent brackets, backward/forward grapheme deletion, undo/redo, beforeinput, multi-field deletion, and isolated object/template values');
  } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});
