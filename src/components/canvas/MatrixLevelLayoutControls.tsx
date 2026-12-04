@@ -40,6 +40,11 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
   return (
     <div className="mb-2 space-y-2 rounded-md border border-border/70 bg-muted/35 p-2">
       <p className="text-[10px] font-medium">Children layout</p>
+      <label className="flex items-center gap-2 text-[10px]">
+        <input type="checkbox" checked={root?.data.matrixHierarchyGuides !== false}
+          onChange={(event) => { const state = useCanvasStore.getState(); state.pushHistory(); state.updateNodeData(rootId, { matrixHierarchyGuides: event.target.checked }); }} />
+        Show branch outlines and selection path
+      </label>
       <button type="button" className="w-full rounded border border-primary bg-primary/10 p-2 text-[10px] text-primary"
         onClick={() => {
           const state = useCanvasStore.getState();
