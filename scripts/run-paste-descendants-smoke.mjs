@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import puppeteer from 'puppeteer-core';
+const base = process.env.BOARD_TEST_URL ?? 'http://localhost:3096';
+const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
+try {
+  const page = await browser.newPage();
+  page.on('dialog', (dialog) => dialog.accept());
+  await page.setViewport({ width: 1600, height: 1000 });
+  await page.goto(base);
+  await page.evaluate(async () => {
+    const nodes = ['parent', 'child', 'grandchild'].map((id, i) => ({ id, type: 'shape', position: { x: 100 + i * 230, y: 250 }, style: { width: 180, height: 100 }, data: { text: id, shapeType: 'rectangle', fillColor: '#eefeee', ...(i ? { parentId: i === 1 ? 'parent' : 'child' } : {}) } }));
+    const edges = [{ id: 'e1', source: 'parent', target: 'child' }, { id: 'e2', source: 'child', target: 'grandchild' }];
+    const r = indexedDB.open('manojalam-guest-boards', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('boards', { keyPath: 'id' });
+    const db = await new Promise((resolve) => { r.onsuccess = () => resolve(r.result); });
+    await new Promise((resolve) => { const tx = db.transaction('boards', 'readwrite'); tx.oncomplete = resolve; tx.objectStore('boards').put({ id: 'guest-paste-choice', title: 'Paste choice', storageMode: 'local', accessRole: 'owner', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), content: { nodes, edges, settings: {}, viewport: { x: 0, y: 0, zoom: 1 } } }); });
+    db.close();
+  });
+  await page.goto(base + '/app/boards/guest-paste-choice', { waitUntil: 'networkidle0' });
+  const key = async (letter) => { await page.keyboard.down('Control'); await page.keyboard.press(letter); await page.keyboard.up('Control'); };
+  const count = () => page.$$eval('.react-flow__node-shape', (els) => els.length);
+  await page.click('[data-id="parent"]');
+  await key('c'); await key('v');
+  await page.waitForSelector('[role="dialog"]');
+  assert.equal(await count(), 3, 'nothing is inserted before choosing');
+  await page.keyboard.press('Escape');
+  assert.equal(await count(), 3, 'cancel leaves board unchanged');
+  await page.mouse.click(1100, 800);
+  await key('v');
+  await page.locator('button::-p-text(Without descendants)').click();
+  await page.waitForFunction(() => document.querySelectorAll('.react-flow__node-shape').length === 4);
+  await page.mouse.click(1100, 800); await key('z');
+  await page.waitForFunction(() => document.querySelectorAll('.react-flow__node-shape').length === 3);
+  await key('v');
+  await page.waitForSelector('[role="dialog"]');
+  await page.focus('[role="dialog"] button');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelectorAll('.react-flow__node-shape').length === 6);
+  await page.mouse.click(1100, 800); await key('z');
+  await page.waitForFunction(() => document.querySelectorAll('.react-flow__node-shape').length === 3);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('vidya:fitview', { detail: { nodeIds: ['parent', 'child', 'grandchild'], forceFit: true } })));
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  await page.click('[data-id="grandchild"]'); await key('c'); await key('v');
+  await page.waitForFunction(() => document.querySelectorAll('.react-flow__node-shape').length === 4);
+  assert.equal(await page.$('[role="dialog"]'), null, 'leaf pastes without unnecessary prompt');
+  console.log('PASS: native Ctrl+C/V, cancel, both descendant choices, keyboard confirmation, undo, and leaf paste.');
+} finally { await browser.close(); }

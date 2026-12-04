@@ -66,6 +66,7 @@ const TEXT_EDITING_SELECTOR = [
   "input",
   "textarea",
   "select",
+  "[role='dialog']",
   "[contenteditable='true']",
   "[contenteditable='']",
   "[data-rich-text-editor='true']",

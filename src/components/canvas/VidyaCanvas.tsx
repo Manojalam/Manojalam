@@ -75,6 +75,7 @@ import { RelationshipSelectionToolbar } from "./RelationshipSelectionToolbar";
 import { RelationshipDiagramDialog } from "./RelationshipDiagramDialog";
 import { ExportDialog } from "./ExportDialog";
 import { HierarchyDeleteDialog } from "./HierarchyDeleteDialog";
+import { ObjectPasteDialog, requestObjectPaste } from "./ObjectPasteDialog";
 import { ListTreeConnectors } from "./edges/ListTreeConnectors";
 import { StructuredTreeConnectors } from "./edges/StructuredTreeConnectors";
 import { renderedGridGap } from "@/lib/canvas/grid-density";
@@ -1920,7 +1921,11 @@ function VidyaCanvasInner({
       if (!target.cell) useCanvasStore.getState().copySelected();
       const textNode = pasteTemplateContent({ id: "template-copy", type: "text", position: { x: 0, y: 0 }, data: {} }, content);
       event.clipboardData.setData(TEMPLATE_CLIPBOARD_MIME, JSON.stringify(content));
-      event.clipboardData.setData(MANOJALAM_NODES_MIME, serializeManojalamClipboard(createManojalamClipboardPayload([target.node.type === "table" ? textNode : target.node], [], [target.node.type === "table" ? textNode.id : target.node.id])));
+      const store = useCanvasStore.getState();
+      const objectSelection = target.cell
+        ? { nodes: [textNode], edges: [] }
+        : selectionWithHierarchyDescendants(store.nodes, store.edges, [target.node.id]);
+      event.clipboardData.setData(MANOJALAM_NODES_MIME, serializeManojalamClipboard(createManojalamClipboardPayload(objectSelection.nodes, objectSelection.edges, [target.cell ? textNode.id : target.node.id])));
       event.clipboardData.setData("text/plain", String(textNode.data.text ?? ""));
       event.clipboardData.setData("text/html", String(textNode.data.richText ?? ""));
       event.preventDefault(); event.stopImmediatePropagation();
@@ -1935,8 +1940,7 @@ function VidyaCanvasInner({
       if (objects && (!target || (!target.cell && objects.nodes.some(node => node.id === target.node.id)))
         && !window.getSelection()?.toString() && (owner || shouldHandleCanvasClipboard(event.target, document.activeElement))) {
         event.preventDefault(); event.stopImmediatePropagation();
-        useCanvasStore.getState().paste(objects, { parentId: null });
-        toast.success("Pasted copied objects.", { action: { label: "Undo", onClick: () => useCanvasStore.getState().undo() } });
+        requestObjectPaste(objects);
         return;
       }
       if (!target) return;
@@ -2018,10 +2022,7 @@ function VidyaCanvasInner({
       if (nodePayload) {
         event.preventDefault();
         event.stopPropagation();
-        useCanvasStore.getState().paste(nodePayload, { parentId: null });
-        toast.success("Pasted copied objects.", {
-          action: { label: "Undo", onClick: () => useCanvasStore.getState().undo() },
-        });
+        requestObjectPaste(nodePayload);
         return;
       }
 
@@ -2478,6 +2479,7 @@ function VidyaCanvasInner({
     {!presentationMode && <RelationshipDiagramDialog />}
     {!presentationMode && <ExportDialog />}
     {!presentationMode && <HierarchyDeleteDialog />}
+    {!presentationMode && canEdit && <ObjectPasteDialog key={boardId} />}
     </>
   );
 }
