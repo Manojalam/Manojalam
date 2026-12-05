@@ -19,6 +19,7 @@ export function resizeTableGrid(table: CanvasTable, width: number, heightScale: 
   }
   const offset = table.showRowLabels ? 1 : 0;
   return { ...table,
+    ...(table.headerMinHeight ? { headerMinHeight: table.headerMinHeight * heightScale } : {}),
     ...(table.showRowLabels ? { labelWidth: widths[0] } : {}),
     columns: table.columns.map((column, index) => ({ ...column, width: widths[index + offset] })),
     rows: table.rows.map(row => row.minHeight ? { ...row, minHeight: Math.max(0, row.minHeight * heightScale) } : row),
