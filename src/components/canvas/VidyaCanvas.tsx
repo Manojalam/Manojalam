@@ -743,9 +743,11 @@ function VidyaCanvasInner({
           );
           if (detail.fitAfter) {
             const third = requestAnimationFrame(() => {
+              const current = useCanvasStore.getState();
+              const fittedIds = getSubtree(detail.rootId!, buildHierarchy(current.nodes, current.edges));
               window.dispatchEvent(new CustomEvent("vidya:fitview", {
                 detail: {
-                  nodeIds: detail.nodeIds,
+                  nodeIds: fittedIds,
                   mode: detail.mode,
                   rootId: detail.rootId,
                   forceFit: true,

@@ -3,7 +3,6 @@
 import { useCallback, useEffect } from "react";
 import { ContentCollapseControls } from "./ContentCollapseControls";
 import { CellSutraLookup } from "./CellSutraLookup";
-import { TableOrderControls } from "./TableOrderControls";
 import { Pin, X, Lock, Unlock, Trash2 } from "lucide-react";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
@@ -115,7 +114,7 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
         const keepMatrixTab = state.propertiesTab === "specific" && !next.selectedEdgeIds.length
           && selectedNodes.length > 0
           && selectedNodes.every(item => objectPropertiesLabel(item, next.nodes, next.edges) === "Matrix");
-        if (!state.pinnedCardNodeId && !keepMatrixTab) useUIStore.setState({ propertiesTab: node?.data.cardTemplateId ? "template" : "style" });
+        if (!state.pinnedCardNodeId && !keepMatrixTab && state.propertiesTab !== "sutra") useUIStore.setState({ propertiesTab: node?.data.cardTemplateId ? "template" : "style" });
       }
       if (state.fillingCardNodeId && !next.selectedNodeIds.includes(state.fillingCardNodeId)) useUIStore.setState({ fillingCardNodeId: null });
       if (state.tableTextCell && !next.selectedNodeIds.includes(state.tableTextCell.nodeId)) useUIStore.setState({ tableTextCell: null });
@@ -124,7 +123,7 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
     });
     const filling = useUIStore.subscribe((next, previous) => {
       const key = (state: typeof next) => state.fillingCardNodeId || (state.fillingTableColumn ? JSON.stringify(state.fillingTableColumn) : "");
-      if (key(next) && key(next) !== key(previous) && next.propertiesTab !== "text") useUIStore.setState({ propertiesTab: "template" });
+      if (key(next) && key(next) !== key(previous) && next.propertiesTab !== "text" && next.propertiesTab !== "sutra") useUIStore.setState({ propertiesTab: "template" });
     });
     return () => { selection(); filling(); useUIStore.setState({ fillingTableColumn: null, selectedTableCell: null, tableTextCell: null, fillingCardNodeId: null, pinnedCardNodeId: null, objectToolsHost: null }); };
   }, []);
@@ -132,6 +131,7 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
   const tabs: { id: typeof ui.propertiesTab; label: string }[] = [
     ...(supportsStyle ? [{ id: "style" as const, label: "Style" }] : []), ...(supportsText ? [{ id: "text" as const, label: "Text" }] : []),
     ...(supportsText && !edgeIds.length ? [{ id: "template" as const, label: "Template" }] : []),
+    ...(supportsText && !edgeIds.length ? [{ id: "sutra" as const, label: "Sūtra lookup" }] : []),
     ...(supportsShape ? [{ id: "shape" as const, label: "Shape" }] : []),
     ...(specific && specific !== "Shape" ? [{ id: "specific" as const, label: specific }] : []),
     { id: "layout", label: "Arrange" }, { id: "data", label: "More" },
@@ -143,7 +143,7 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
     if (ui.propertiesTab !== activeTab) useUIStore.setState({ propertiesTab: activeTab });
   }, [activeTab, ui.propertiesTab]);
   return <>
-    <header className="shrink-0 border-b bg-background" data-properties-header>
+    <header className="max-h-[40vh] shrink-0 overflow-y-auto border-b bg-background" data-properties-header>
       <div className="flex items-center justify-between px-3 py-2">
         <h2 className="text-sm font-semibold">{ui.boardPanel === "board" ? "Board settings" : "Properties"}</h2>
         <div className="flex gap-1">
@@ -159,31 +159,26 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
         </div>
       </div>
       {candidate?.type === "image" && ui.boardPanel !== "board" && <button type="button" disabled={viewer || anyLocked} className="mx-3 mb-2 rounded border px-3 py-1.5 text-sm hover:bg-accent disabled:opacity-50" onClick={() => useCanvasStore.getState().createNodeNote(candidate.id)}>{nodes.some(node => node.data.noteForNodeId === candidate.id && typeof node.data.imageNotesFor === "string") ? "Edit linked note" : "Add linked note"}</button>}
-      {candidate?.type === "table" && ui.boardPanel !== "board" && <div className="flex gap-2 px-3 pb-2" aria-label="Whole table actions">
-        <button type="button" disabled={viewer || anyLocked} aria-pressed={ui.wholeTableNodeId === candidate.id} className="rounded border px-2 py-1 text-xs aria-pressed:bg-primary aria-pressed:text-primary-foreground disabled:opacity-50" onClick={() => window.dispatchEvent(new CustomEvent("vidya:select-whole-table", { detail: { nodeIds: [candidate.id] } }))}>Select whole table</button>
-        {ui.wholeTableNodeId === candidate.id && <button type="button" disabled={viewer || anyLocked} className="rounded border px-2 py-1 text-xs disabled:opacity-50" onClick={() => useCanvasStore.getState().clearSelectedContent()}>Clear table contents</button>}
-      </div>}
-      {candidate?.type === "table" && ui.boardPanel !== "board" && <TableOrderControls nodeId={candidate.id} />}
       {noteImageId && ui.boardPanel !== "board" && <button type="button" disabled={viewer || anyLocked} className="mx-3 mb-2 rounded border px-3 py-1.5 text-sm hover:bg-accent disabled:opacity-50" onClick={() => useCanvasStore.getState().createNodeNote(noteImageId, undefined, noteAttachmentId, true)}>Add note column</button>}
       {ui.boardPanel !== "board" && <div role="tablist" aria-label="Properties tabs" className="grid grid-cols-3 gap-1 px-2 pb-2">{tabs.map(tab => <button key={tab.id} type="button" role="tab" aria-selected={activeTab === tab.id} aria-controls={`properties-${tab.id}`} onMouseDown={event => event.preventDefault()} onClick={() => { ui.setBoardPanel("selection"); useUIStore.setState({ propertiesTab: tab.id }); }} className="rounded-md px-1 py-2 text-xs font-medium aria-selected:bg-primary aria-selected:text-primary-foreground">{tab.label}</button>)}</div>}
-      {editing && activeTab === "text" && <CellSutraLookup />}
       {candidate && editing && <ContentCollapseControls key={candidate.id} nodeId={candidate.id} />}
       {editing && candidate && specific === "Matrix" && <MatrixCreationControls nodeId={candidate.id} />}
     </header>
     {auxiliary && <div className="min-h-0 flex-1 overflow-y-auto"><LayoutPanel /><CanvasLayersPanel /></div>}
     {ui.boardPanel === "board" && !auxiliary && <div className="min-h-0 flex-1 overflow-y-auto"><CanvasInspector boardOnly /></div>}
+    {editing && activeTab === "sutra" && <div id="properties-sutra" role="tabpanel" aria-label="Sūtra lookup" className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><CellSutraLookup /></div>}
     <div id="properties-template" role="tabpanel" aria-label="Template" className={editing && activeTab === "template" ? "min-h-0 flex-1 overflow-y-auto" : "hidden"}>
       <TemplateLauncher />
       {card && !cell && <button className="m-2 flex shrink-0 items-center gap-1 text-xs" aria-label="Keep this template open" aria-pressed={!!ui.pinnedCardNodeId} onClick={() => useUIStore.setState({ pinnedCardNodeId: ui.pinnedCardNodeId ? null : card.id })}><Pin size={12} />Keep open while copying</button>}
       {ui.pinnedCardNodeId && card && card.id !== candidate?.id && <p className="px-3 text-xs text-muted-foreground">Showing the pinned object’s template. Turn off “Keep open while copying” to follow your selection.</p>}
       {cell ? <TableCellFillPanel /> : card ? <FillCardDialog embedded key={card.id} nodeId={card.id} onClose={() => { ui.setFillingCardNodeId(null); useUIStore.setState({ propertiesTab: "style" }); }} /> : null}
     </div>
-    <div role="tabpanel" id={`properties-${activeTab === "template" ? "style" : activeTab}`} aria-label={specific && activeTab === "specific" ? specific : activeTab} className={editing && activeTab !== "template" ? "min-h-0 flex-1 overflow-y-auto" : "hidden"}>
+    <div role="tabpanel" id={`properties-${activeTab === "template" || activeTab === "sutra" ? "style" : activeTab}`} aria-label={specific && activeTab === "specific" ? specific : activeTab} className={editing && activeTab !== "template" && activeTab !== "sutra" ? "min-h-0 flex-1 overflow-y-auto overscroll-contain" : "hidden"}>
       {activeTab === "specific" && specific === "Matrix" && <MatrixFoldPanel />}
       {(activeTab === "specific" || (activeTab === "shape" && specific === "Shape") || (!specific && activeTab === "layout")) && <ChildOrderControls />}
       {activeTab === "layout" && candidate && <ObjectPosition nodeId={candidate.id} />}
       <div>
-        {selected.length || edgeIds.length ? <CanvasInspector embedded tab={activeTab === "template" ? "style" : activeTab} onTabChange={changeInspectorTab} showTemplates={false} /> : <p className="p-4 text-sm text-muted-foreground">Select an object to edit it.</p>}
+        {selected.length || edgeIds.length ? <CanvasInspector embedded tab={activeTab === "template" || activeTab === "sutra" ? "style" : activeTab} onTabChange={changeInspectorTab} showTemplates={false} /> : <p className="p-4 text-sm text-muted-foreground">Select an object to edit it.</p>}
       </div>
       {candidate?.type === "table" && <ObjectToolsSlot nodeId={candidate.id} hidden={activeTab !== "specific"} />}
       {selected.length === 1 && activeTab === "style" && <div className="border-b px-2"><SaveBoxTemplateButton node={selected[0]} /></div>}

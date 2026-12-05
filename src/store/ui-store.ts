@@ -42,7 +42,7 @@ interface UIState {
   wholeTableNodeId: string | null;
   tableTextCell: { nodeId: string; rowId: string; columnId: string } | null;
   templateTextTarget: { nodeId: string; sectionId: string; repeatId: string; fieldId: string; columnId?: string; rowId?: string } | null;
-  propertiesTab: "style" | "text" | "shape" | "layout" | "data" | "template" | "specific";
+  propertiesTab: "style" | "text" | "sutra" | "shape" | "layout" | "data" | "template" | "specific";
   objectToolsHost: { nodeId: string; element: HTMLDivElement } | null;
   boardPanel: "selection" | "templates" | "board" | null;
   setBoardPanel: (panel: "selection" | "templates" | "board" | null) => void;

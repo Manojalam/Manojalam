@@ -28,7 +28,7 @@ try {
   await page.goto(base + '/app/boards/guest-next-sutra', { waitUntil: 'networkidle0' });
   const open = async selector => {
     await page.click(selector);
-    await page.locator('[role="tab"]::-p-text(Text)').click();
+    await page.locator('[role="tab"]::-p-text(Sūtra lookup)').click();
     await page.waitForSelector(input);
     await page.focus(input);
     const rect = await page.$eval(input, e => ({ top: e.getBoundingClientRect().top, bottom: e.getBoundingClientRect().bottom }));

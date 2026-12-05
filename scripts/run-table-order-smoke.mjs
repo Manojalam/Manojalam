@@ -24,6 +24,7 @@ try {
   const table = '[data-id="table"] table';
   const controls = '[aria-label="Move table rows and columns"]';
   await page.click('[data-id="table"] [data-cell-row="r2"][data-cell-column="b"]');
+  await page.locator('[role="tab"]::-p-text(Table)').click();
   await page.waitForSelector(controls);
   const order = () => page.$$eval('[data-id="table"] tbody tr', rows => rows.map(row => row.querySelector('[data-cell-row]')?.dataset.cellRow));
   await page.click(controls+' button[aria-label="Move row up"]');
@@ -39,6 +40,26 @@ try {
   assert.deepEqual(await order(), ['r2','r1']);
   await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control');
   await page.waitForFunction(() => document.querySelector('[data-id="table"] tbody tr [data-cell-row]')?.dataset.cellRow === 'r1');
+  await page.click('[data-id="table"] [data-cell-row="r1"][data-cell-column="a"]');
+  await page.locator('[role="tab"]::-p-text(Table)').click();
+  assert.equal(await page.$('[data-properties-header] [aria-label="Move table rows and columns"]'), null);
+  assert.ok(await page.$('#properties-specific [aria-label="Move row up"]'));
+  await page.locator('button::-p-text(Insert row above)').click();
+  const withAbove = await order();
+  assert.equal(withAbove.length, 3);
+  assert.deepEqual(withAbove.slice(1), ['r1','r2']);
+  await page.locator('button::-p-text(Insert row below)').click();
+  const withBelow = await order();
+  assert.equal(withBelow.length, 4);
+  assert.equal(withBelow[0], withAbove[0]);
+  assert.deepEqual(withBelow.slice(2), ['r1','r2']);
+  await page.setViewport({ width: 1100, height: 650 });
+  await page.locator('button::-p-text(Insert row above)').click();
+  assert.equal((await order()).length, 5);
+  await page.locator('[role="tab"]::-p-text(Text)').click();
+  assert.equal(await page.$('[data-universal-text-tools="sutra-lookup"]'), null);
+  await page.locator('[role="tab"]::-p-text(Sūtra lookup)').click();
+  assert.ok(await page.$('#properties-sutra [data-universal-text-tools="sutra-lookup"]'));
   assert.deepEqual(errors, []);
   console.log('PASS visible row/column movement, content follows, section bounds and separate Undo steps');
 } finally { await browser.close(); }
