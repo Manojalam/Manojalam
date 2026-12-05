@@ -1609,10 +1609,19 @@ export function RichTextEditor({
     if (!editor || !element) return;
     const applyTextTool = (event: Event) => {
       const detail = (event as CustomEvent<TextToolAction>).detail;
-      if (!detail || !editor.isEditable) return;
+      if (!detail) return;
+      const wasEditable = editor.isEditable;
+      if (!wasEditable) {
+        if (detail.type !== "insert-sutra" || !detail.allowInactive) return;
+        const ownerId = element.closest<HTMLElement>('.react-flow__node[data-id]')?.dataset.id;
+        const state = useCanvasStore.getState();
+        const owner = state.nodes.find(item => item.id === ownerId);
+        if (!owner || state.selectedNodeIds.length !== 1 || state.selectedNodeIds[0] !== ownerId || owner.data.locked || state.board?.accessRole === "viewer" || state.layers.some(layer => layer.id === owner.data.layerId && layer.locked) || useUIStore.getState().presentationMode) return;
+        editor.setEditable(true, false);
+      }
       event.stopPropagation();
       const chain = editor.chain();
-      const selection = savedSelectionRef.current;
+      const selection = wasEditable ? savedSelectionRef.current : { from: Math.max(1, editor.state.doc.content.size - 1), to: Math.max(1, editor.state.doc.content.size - 1) };
       if (selection) chain.setTextSelection(selection);
       if (detail.type === "insert-sutra") {
         pendingReportReasonRef.current = "input";
@@ -1659,8 +1668,9 @@ export function RichTextEditor({
       }
       const keepToolFocus = detail.type === "symbol-style"
         || detail.type === "clear-symbol-style";
-      if (keepToolFocus) chain.run();
+      if (keepToolFocus || !wasEditable) chain.run();
       else chain.focus(undefined, { scrollIntoView: false }).run();
+      if (!wasEditable) editor.setEditable(false, false);
       savedSelectionRef.current = {
         from: editor.state.selection.from,
         to: editor.state.selection.to,
