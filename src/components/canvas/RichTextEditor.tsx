@@ -1678,7 +1678,8 @@ export function RichTextEditor({
         chain.unsetMark("superscript").unsetMark("subscript");
       }
       const keepToolFocus = detail.type === "symbol-style"
-        || detail.type === "clear-symbol-style";
+        || detail.type === "clear-symbol-style"
+        || detail.type === "insert-sutra";
       if (keepToolFocus || !wasEditable) chain.run();
       else chain.focus(undefined, { scrollIntoView: false }).run();
       if (!wasEditable) editor.setEditable(false, false);
@@ -1701,6 +1702,12 @@ export function RichTextEditor({
       if (valueInput) return;
       const frame = requestAnimationFrame(() => {
         if (editor.isDestroyed) return;
+        // Advancing a lookup destination activates its editor without transferring
+        // keyboard focus. A direct click in the editor still enters text normally.
+        if (!initialFocusPoint && document.activeElement?.closest("[data-sutra-lookup]")) {
+          scheduleContentReport(editor, "layout");
+          return;
+        }
         let position = initialFocusPoint
           ? editor.view.posAtCoords({ left: initialFocusPoint.clientX, top: initialFocusPoint.clientY })
           : null;

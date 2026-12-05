@@ -6,8 +6,7 @@ import { useUIStore } from "@/store/ui-store";
 import { supportsContentTemplate } from "@/lib/canvas/apply-content-template";
 import { TEXT_TOOL_EVENT, type TextToolAction } from "@/lib/text-tools";
 import { SutraLookup } from "./SutraLookup";
-import { nextSutraMatrixCell, nextSutraTableCell, type SutraAdvance } from "@/lib/canvas/sutra-next-cell";
-import { normalizeTable } from "@/lib/canvas/table";
+import { nextSutraMatrixCell, type SutraAdvance } from "@/lib/canvas/sutra-next-cell";
 
 /** The same entry point for selected objects and table cells, even before editing. */
 export function CellSutraLookup() {
@@ -37,9 +36,7 @@ export function CellSutraLookup() {
         editor.dispatchEvent(new CustomEvent<TextToolAction>(TEXT_TOOL_EVENT, { bubbles: true, detail: { type: "insert-sutra", value: text, href, delimiter, allowInactive: true } }));
         if (advance === "stay") return;
         if (target) {
-          const next = nextSutraTableCell(normalizeTable(current.data.table), target, advance);
-          if (next) window.dispatchEvent(new CustomEvent("vidya:select-sutra-table-cell", { detail: { nodeIds: [node.id], address: next } }));
-          else toast.info("Reached the last cell. Staying here.");
+          window.dispatchEvent(new CustomEvent("vidya:select-sutra-table-cell", { detail: { nodeIds: [node.id], from: target, direction: advance } }));
         } else if (current.data.matrixCell) {
           const next = nextSutraMatrixCell(state.nodes, current, advance);
           if (!next) { toast.info("Reached the last child in this group. Staying here."); return; }
@@ -60,9 +57,9 @@ export function CellSutraLookup() {
         onChange={event => useUIStore.getState().updateAppSettings({ sutraAdvance: event.target.value as SutraAdvance })}>
         <option value="stay">Stay in this cell</option>
         <option value="across">Next cell across (then next row)</option>
-        <option value="down">Next cell down (then next column)</option>
+        <option value="down">Next cell down</option>
       </select>
-      <span className="mt-1 block">Moves after each lookup result. Matrix cells stay within the same parent’s children. Existing text is kept.</span>
+      <span className="mt-1 block">Keeps focus in lookup. Tables add a row when needed. Matrix cells stay within the same parent’s children. Existing text is kept.</span>
     </label>}
   </section>;
 }

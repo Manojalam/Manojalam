@@ -3,6 +3,8 @@ import { resolveSurfaceStyle } from "@/lib/style-utils";
 import { objectTextDefaults, OBJECT_TEXT_DEFAULTS_CLASS } from "@/lib/canvas/object-text-style";
 
 import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type TextareaHTMLAttributes } from "react";
+import { toast } from "sonner";
+import { advanceSutraTableCell } from "@/lib/canvas/sutra-next-cell";
 import { createPortal } from "react-dom";
 import { NodeResizeControl, type NodeProps } from "@xyflow/react";
 import { GripVertical, Plus, Trash2 } from "lucide-react";
@@ -250,8 +252,13 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     event.preventDefault();
     if (!editable || !selection) return;
     if (event.type === "vidya:select-sutra-table-cell") {
-      const address = detail.address as TableAddress;
-      if (!current().columns.some(column => column.id === address?.columnId) || !tableRowOrder(current()).includes(address?.rowId)) return;
+      if (detail.direction !== "across" && detail.direction !== "down") return;
+      const table = current();
+      if (!detail.from || !table.columns.some(column => column.id === detail.from.columnId) || !tableRowOrder(table).includes(detail.from.rowId)) return;
+      const result = advanceSutraTableCell(table, detail.from, detail.direction);
+      const address = result.address;
+      if (!address) { toast.info("The table has reached its row limit. Staying here."); return; }
+      if (result.table !== table) write(result.table);
       selectCell(address, false, false);
       setEditingCell(null);
       return;
