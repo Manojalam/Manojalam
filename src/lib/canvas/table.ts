@@ -296,18 +296,41 @@ function keepsMergedCellsTogether(table: CanvasTable, order: string[], axis: "ro
   });
 }
 
-/** Move a complete row with its answers, styles and templates, within its table section. */
-export function moveTableRow(table: CanvasTable, rowId: string, direction: -1 | 1): CanvasTable {
+/** Move rows together when a selected or crossed merge requires a complete group. */
+export function moveTableRow(table: CanvasTable, rowId: string, direction: -1 | 1, columnId?: string): CanvasTable {
   const row = table.rows.find(row => row.id === rowId);
   if (!row) return table;
   const section = table.rows.filter(item => !!item.aboveHeader === !!row.aboveHeader && !!item.footer === !!row.footer);
-  const from = section.findIndex(item => item.id === rowId), to = from + direction;
-  if (to < 0 || to >= section.length) return table;
-  const rows = [...table.rows];
-  const first = rows.indexOf(section[from]), second = rows.indexOf(section[to]);
-  [rows[first], rows[second]] = [rows[second], rows[first]];
-  if (!keepsMergedCellsTogether(table, tableRowOrder({ ...table, rows }), "rowIds")) return table;
-  return normalizeTable({ ...table, rows });
+  const ids = section.map(item => item.id);
+  const selectedMerge = columnId ? tableMergeAt(table, { rowId, columnId }) : undefined;
+  const selected = selectedMerge?.rowIds ?? [rowId];
+  let first = Math.min(...selected.map(id => ids.indexOf(id))), last = Math.max(...selected.map(id => ids.indexOf(id)));
+  let neighborSize = 1;
+  for (let attempt = 0; attempt < section.length * 2; attempt++) {
+    const before = direction === -1 ? first - neighborSize : first;
+    const after = direction === 1 ? last + neighborSize : last;
+    if (before < 0 || after >= section.length) return table;
+    const moving = section.slice(first, last + 1);
+    const neighbor = direction === -1 ? section.slice(before, first) : section.slice(last + 1, after + 1);
+    const reordered = [...section.slice(0, before), ...(direction === -1 ? [...moving, ...neighbor] : [...neighbor, ...moving]), ...section.slice(after + 1)];
+    let index = 0;
+    const rows = table.rows.map(item => ids.includes(item.id) ? reordered[index++] : item);
+    const order = tableRowOrder({ ...table, rows });
+    const broken = (table.merges ?? []).filter(merge => !keepsMergedCellsTogether({ ...table, merges: [merge] }, order, "rowIds"));
+    if (!broken.length) return normalizeTable({ ...table, rows });
+    let expanded = false;
+    for (const merge of broken) {
+      const positions = merge.rowIds.map(id => ids.indexOf(id));
+      if (positions.some(position => position < 0)) return table;
+      if (positions.some(position => position >= first && position <= last)) {
+        first = Math.min(first, ...positions); last = Math.max(last, ...positions); expanded = true;
+      } else {
+        neighborSize = Math.max(neighborSize, direction === -1 ? first - Math.min(...positions) : Math.max(...positions) - last);
+      }
+    }
+    if (expanded) neighborSize = 1;
+  }
+  return table;
 }
 
 export function addTableFooter(table: CanvasTable): CanvasTable {
