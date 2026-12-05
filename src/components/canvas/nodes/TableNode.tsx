@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { advanceSutraTableCell } from "@/lib/canvas/sutra-next-cell";
 import { tableTextTemplate } from "@/lib/canvas/table-text-format";
 import { moveTableRow } from "@/lib/canvas/table";
+import { resizeTableGrid } from "@/lib/canvas/table-resize";
 import { TableOrderControls } from "../TableOrderControls";
 import { createPortal } from "react-dom";
 import { NodeResizeControl, type NodeProps } from "@xyflow/react";
@@ -42,6 +43,7 @@ function TableInput(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
 
 function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps) {
   const resizeControls = useNodeManualResize(id);
+  const resizeStart = useRef<{ table: CanvasTable; height: number } | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const tableElement = useRef<HTMLTableElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
@@ -521,9 +523,18 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
         setEditingCell(null);
       }}
     ><GripVertical className="h-4 w-4" />Move table</button>}
-    {selected && editable && <NodeResizeControl minWidth={minimumWidth} minHeight={(table.rows.length + 1) * 38 + 70} position="bottom-right" onResizeStart={resizeControls.onResizeStart} onResize={(_event, params) => {
+    {selected && editable && <NodeResizeControl minWidth={columns.length * 60 + tableBorderWidth * 2} minHeight={40} position="bottom-right" onResizeStart={() => {
+      resizeControls.onResizeStart();
+      const node = useCanvasStore.getState().nodes.find(node => node.id === id);
+      const source = current();
+      // Start from the rendered widths, since columns can already be stretched.
+      resizeStart.current = { table: resizeTableGrid(source, Math.max(columns.length * 60, (Number(node?.style?.width) || minimumWidth) - tableBorderWidth * 2), 1), height: Number(node?.style?.height) || 1 };
+    }} onResize={(_event, params) => {
+      const start = resizeStart.current;
+      if (!start) return;
+      useCanvasStore.getState().updateNodeData(id, { table: resizeTableGrid(start.table, params.width - tableBorderWidth * 2, params.height / start.height), tableMinHeight: params.height });
       if (tableElement.current) tableElement.current.style.height = `${Math.max(0, params.height - tableBorderWidth * 2)}px`;
-    }} onResizeEnd={(event, params) => { useCanvasStore.getState().updateNodeData(id, { tableMinHeight: params.height }); resizeControls.onResizeEnd(event, params); }} />}
+    }} onResizeEnd={(event, params) => { resizeStart.current = null; useCanvasStore.getState().updateNodeData(id, { tableMinHeight: params.height }); resizeControls.onResizeEnd(event, params); }} />}
     <NodeHandles nodeId={id} color={color} selected={selected} />
     {editable && <NodeQuickActions nodeId={id} color={color} selected={selected} />}
     <div className={`flex h-full flex-col rounded-lg border bg-background shadow-sm ${selected ? "ring-2 ring-primary" : ""}`} style={{ borderColor: color, borderWidth: typeof data.borderWidth === "number" ? data.borderWidth : undefined, borderStyle: (data.borderStyle as React.CSSProperties["borderStyle"]) || "solid", ...resolveSurfaceStyle(data) }}>
