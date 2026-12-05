@@ -1,7 +1,19 @@
 import type { Node } from "@xyflow/react";
-import { tableMergeAt, tableRowOrder, type CanvasTable, type TableAddress } from "./table";
+import { addTableRow, tableMergeAt, tableRowOrder, type CanvasTable, type TableAddress } from "./table";
 
 export type SutraAdvance = "stay" | "across" | "down";
+
+/** Extend a table when lookup runs out of rows; down continues in the same column. */
+export function advanceSutraTableCell(table: CanvasTable, current: TableAddress, direction: SutraAdvance): { table: CanvasTable; address?: TableAddress } {
+  if (direction === "stay") return { table };
+  const address = nextSutraTableCell(table, current, direction);
+  if (address && (direction === "across" || address.columnId === current.columnId)) return { table, address };
+  const columnId = direction === "down" ? current.columnId : table.columns[0]?.id;
+  if (!columnId || !table.columns.some(column => column.id === columnId)) return { table };
+  const next = addTableRow(table);
+  const row = next.rows.find(row => !table.rows.some(previous => previous.id === row.id));
+  return { table: next, address: row ? { rowId: row.id, columnId } : undefined };
+}
 
 /** Visit visible merge anchors once, without creating cells or wrapping to the beginning. */
 export function nextSutraTableCell(table: CanvasTable, current: TableAddress, direction: SutraAdvance): TableAddress | undefined {

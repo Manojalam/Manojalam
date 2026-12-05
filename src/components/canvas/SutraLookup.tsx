@@ -62,7 +62,7 @@ export function SutraLookup({ label, onChoose, nextInputId, insertion = false }:
   useEffect(() => {
     if (expanded) listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
   }, [activeIndex, expanded]);
-  return <div ref={rootRef} className="space-y-1 rounded-md border p-2"
+  return <div ref={rootRef} data-sutra-lookup className="space-y-1 rounded-md border p-2"
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { setOpen(false); setActiveIndex(-1); } }}
     onKeyDown={event => { if (["Tab", "Enter", " "].includes(event.key)) event.stopPropagation(); }}>
     <Input ref={inputRef} aria-label={`Find sūtra for ${label}`} placeholder="Find sūtra: 3.4.89, ३.४.८९, Sanskrit or Roman words" value={query}

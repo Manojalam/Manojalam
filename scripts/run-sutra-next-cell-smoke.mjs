@@ -30,14 +30,18 @@ try {
     await page.click(selector);
     await page.locator('[role="tab"]::-p-text(Text)').click();
     await page.waitForSelector(input);
+    await page.focus(input);
     const rect = await page.$eval(input, e => ({ top: e.getBoundingClientRect().top, bottom: e.getBoundingClientRect().bottom }));
     assert.ok(rect.top >= 0 && rect.bottom < 500, 'lookup is visible at the top without scrolling');
   };
   const insert = async selector => {
-    await page.focus(input); await page.keyboard.type('3.4.100');
+    assert.equal(await page.$eval(input, e => e === document.activeElement), true, 'lookup retains focus before next query');
+    await page.keyboard.type('3.4.100');
     await page.waitForSelector(lookup + ' [role="option"]');
     await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
     await page.waitForSelector(selector + ' a[href*="ashtadhyayi.com"]');
+    await new Promise(resolve => setTimeout(resolve, 500));
+    assert.equal(await page.$eval(input, e => e === document.activeElement), true, 'lookup retains focus after editor activation');
   };
   const cell = (r,c) => '[data-id="table"] [role="group"][data-row="'+r+'"][data-column="'+c+'"]';
   await open(cell('r1','c1'));
@@ -47,7 +51,10 @@ try {
   await insert(cell('r2','c1'));
   await insert(cell('r2','c2'));
   assert.equal(await page.$eval(input, e => e === document.activeElement), true);
-  console.log('PASS across traversal, row wrapping, focus retention');
+  const newRow = await page.$$eval('[data-id="table"] [role="group"][data-column="c1"]', cells => cells.map(e => e.dataset.row).find(id => id !== 'r1' && id !== 'r2' && !id.startsWith('$')));
+  assert.ok(newRow, 'a new row is created after the last cell');
+  await insert(cell(newRow,'c1'));
+  console.log('PASS across traversal, new row creation and uninterrupted lookup focus');
   await open(cell('r1','c1'));
   await page.select(lookup+' select', 'down');
   await insert(cell('r1','c1'));
@@ -56,6 +63,14 @@ try {
   await page.keyboard.press('Enter');
   await page.waitForSelector(cell('r2','c1')+' a[href$="/3/4/101"]');
   console.log('PASS down traversal');
+  await open(cell(newRow,'c1'));
+  await insert(cell(newRow,'c1'));
+  const addedBelow = await page.$$eval('[data-id="table"] [role="group"][data-column="c1"]', cells => cells.map(e => e.dataset.row).filter(id => !id.startsWith('$')));
+  assert.equal(addedBelow.length, 4, 'down adds a row instead of moving to the next column');
+  await insert(cell(addedBelow.at(-1),'c1'));
+  await page.click(cell('r1','c1') + ' .tiptap', { clickCount: 2 });
+  await page.waitForFunction(() => document.activeElement?.classList.contains('ProseMirror'));
+  console.log('PASS automatic downward rows and direct cell editing');
   await open('[data-id="empty-matrix"]');
   await page.select(lookup+' select', 'across');
   await insert('[data-id="empty-matrix"]');
