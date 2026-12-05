@@ -59,22 +59,24 @@ try {
  await assert.rejects(db.query('update public.boards set content=$1 where id=$2',[{nodes:original},board]),/new save format/);
  // Exercise the actual storage client against the SQL functions. Only network,
  // image transport and unrelated layer helpers are substituted here.
- let dropRequest=false;let loseResponse=false;let rpcCalls=[];
+ let dropRequest=0;let loseResponse=0;let rpcCalls=[];
  const client={rpc:async(name,args)=>{
    rpcCalls.push({name,args});
    try {
      if(name==='read_board_parts')return {data:(await db.query('select public.read_board_parts($1) result',[args.target_board_id])).rows[0].result,error:null};
-     if(dropRequest){dropRequest=false;return {data:null,error:{message:'TypeError: Failed to fetch'}};}
+     if(dropRequest){dropRequest--;return {data:null,error:{message:'TypeError: Failed to fetch'}};}
      const data=(await db.query('select public.save_board_parts($1,$2,$3,$4,$5,$6,$7) result',[args.target_board_id,args.expected_updated_at,args.mutation_id,args.board_metadata,args.node_order,args.changed_parts,args.board_fields])).rows[0].result;
-     if(loseResponse){loseResponse=false;return {data:null,error:{message:'TypeError: Failed to fetch'}};}
+     if(loseResponse){loseResponse--;return {data:null,error:{message:'TypeError: Failed to fetch'}};}
      return {data,error:null};
    }catch(error){return {data:null,error};}
  }};
  const transpile=(file,resolve)=>{
    const exports={};new Function('require','exports',ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(resolve,exports);return exports;
  };
+ const retry=transpile('src/lib/storage/save-retry.ts',()=>({}));
  const persistence=transpile('src/lib/canvas/node-persistence.ts',()=>({}));
  const store=transpile('src/lib/storage/board-store.ts',name=>{
+   if(name==='./save-retry')return {retryBoardSave:attempt=>retry.retryBoardSave(attempt,async()=>{})};
    if(name==='./board-parts')return {changedBoardParts,joinBoardPart};
    if(name==='./board-images')return {loadBoardImages:async c=>c,storeBoardImages:async(_id,c)=>c};
    if(name==='@/lib/config')return {BOARD_CONTENT_VERSION:1};
@@ -89,11 +91,15 @@ try {
  let loaded=await store.rowToBoard(row,'editor');
  assert.deepEqual(loaded.content.nodes.map(n=>n.id),['c','a']);
  let updated=structuredClone(loaded.content);updated.nodes[0].position.x=99;
- loseResponse=true;
+ loseResponse=3;
  await assert.rejects(store.updateBoard(board,{content:updated},loaded),/./);
  const first=rpcCalls.at(-1).args;
  assert.equal(first.changed_parts.length,1);assert.equal(first.changed_parts[0].body,undefined);
+ loseResponse=1;
+ const retryStart=rpcCalls.length;
  const saved=await store.updateBoard(board,{content:updated},loaded);
+ assert.equal(rpcCalls.length,retryStart+2);
+ assert.deepEqual(rpcCalls.at(-1).args,rpcCalls.at(-2).args,'automatic retry must reuse the exact mutation payload');
  assert.equal(rpcCalls.at(-1).args.mutation_id,first.mutation_id);
  assert.equal(saved.content.nodes[0].position.x,99);
  // A no-op and selection/DOM measurement changes issue no network write.
@@ -111,7 +117,7 @@ try {
  };
  const beforeUndo=await readCloud();
  const abandoned=structuredClone(saved.content);abandoned.nodes[0].position.x=101;
- dropRequest=true;
+ dropRequest=3;
  await assert.rejects(store.updateBoard(board,{content:abandoned},saved),{message:'TypeError: Failed to fetch'});
  const abandonedId=rpcCalls.at(-1).args.mutation_id;
  assert.deepEqual(await readCloud(),beforeUndo);
@@ -136,10 +142,10 @@ try {
  // If the verification itself commits but loses its response, retry its exact
  // mutation ID; an empty delta still must not bypass the pending request.
  const abandonedAgain=structuredClone(afterUndo.content);abandonedAgain.nodes[0].position.x=102;
- dropRequest=true;
+ dropRequest=3;
  await assert.rejects(store.updateBoard(board,{content:abandonedAgain},afterUndo),{message:'TypeError: Failed to fetch'});
  const beforeCheck=await readCloud();
- loseResponse=true;
+ loseResponse=3;
  await assert.rejects(store.updateBoard(board,{content:afterUndo.content},afterUndo),{message:'TypeError: Failed to fetch'});
  const lostCheck=rpcCalls.at(-1).args;
  assert.deepEqual(lostCheck.changed_parts,[]);
@@ -158,7 +164,7 @@ try {
  // Now commit an edit but lose the acknowledgement. Undoing to the old
  // baseline must conflict, never acknowledge or replay the abandoned edit.
  const changed=structuredClone(afterUndo.content);changed.nodes[0].position.x=123;
- loseResponse=true;
+ loseResponse=3;
  await assert.rejects(store.updateBoard(board,{content:changed},afterUndo),{message:'TypeError: Failed to fetch'});
  const lost=rpcCalls.at(-1).args;
  const committed=await readCloud();
