@@ -6,6 +6,8 @@ import { TextVerticalAlignment } from "./TextVerticalAlignment";
 import { InlineTextControls } from "./InlineTextControls";
 import { objectCapabilities } from "@/lib/canvas/object-capabilities";
 import { normalizeWholeTextFormat } from "@/lib/canvas/whole-text-format";
+import { mapTableRichText, TABLE_TEXT_FIELDS } from "@/lib/canvas/table-text-format";
+import type { CanvasTable } from "@/lib/canvas/table";
 
 import { BoardStyleTemplatesPanel } from "./BoardStyleTemplatesPanel";
 import { TemplateLauncher } from "./TemplateLauncher";
@@ -1052,6 +1054,17 @@ function LayoutBorderControls({
 
 
 export function fieldPatch(data: Record<string, unknown>, key: string, value: unknown): Record<string, unknown> {
+  if (data.table && TABLE_TEXT_FIELDS.has(key)) {
+    const table = mapTableRichText(data.table as CanvasTable, html => String(fieldPatch({ richText: html }, key, value).richText ?? html));
+    if (key === "textAlign") {
+      table.columns = table.columns.map(column => ({ ...column, textAlign: value as typeof column.textAlign }));
+      table.rows = table.rows.map(row => ({ ...row, cellAlign: Object.fromEntries(table.columns.map(column => [column.id, value])) as typeof row.cellAlign }));
+    }
+    return { ...fieldPatch({ ...data, table: undefined }, key, value),
+      table,
+      tableTextStyle: { ...(data.tableTextStyle as Record<string, unknown> ?? {}), [key]: value },
+    };
+  }
   if (key === "fillColor" && value === undefined) {
     return data.layoutVisualStyle
       ? { fillColor: undefined, fillOpacity: undefined, layoutAutoFill: undefined }
@@ -1919,8 +1932,9 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
   const activeRadialBorderStyle = layoutBorderLineStyle(
     radialRootData.layoutBorderStyle
   );
-  const selectedTextEditor = selectedNode && activeTextSelection?.nodeId === selectedNode.id ? activeTextSelection : null;
-  const selectedTextRange = selectedNode && activeTextSelection?.nodeId === selectedNode.id && activeTextSelection.hasSelection
+  const wholeTableNodeId = useUIStore(state => state.wholeTableNodeId);
+  const selectedTextEditor = selectedNode && wholeTableNodeId !== selectedNode.id && activeTextSelection?.nodeId === selectedNode.id ? activeTextSelection : null;
+  const selectedTextRange = selectedNode && wholeTableNodeId !== selectedNode.id && activeTextSelection?.nodeId === selectedNode.id && activeTextSelection.hasSelection
     ? activeTextSelection
     : null;
 
@@ -1944,7 +1958,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
     }
     const state = useCanvasStore.getState();
     if (state.board?.accessRole === "viewer" || selectedNode.data.locked || state.layers.some(layer => layer.id === selectedNode.data.layerId && layer.locked)) return;
-    if (selectedNode.type === "table" && key === "textAlign" && !selectedTextRange) {
+    if (selectedNode.type === "table" && key === "textAlign" && !selectedTextRange && wholeTableNodeId !== selectedNode.id) {
       const event = new CustomEvent("vidya:align-table-cells", { cancelable: true, detail: { nodeIds: [selectedNode.id], value } });
       window.dispatchEvent(event);
       if (event.defaultPrevented) return;
@@ -5804,7 +5818,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
           >
             {!isRadialLayoutSector && !isEditableFrame && <TextVerticalAlignment nodeId={selectedNode.id} />}
             <div className="rounded-md border border-border bg-muted/30 px-2 py-1.5" aria-label="Text formatting scope">
-              <p className="text-xs font-medium">Formatting: {selectedTextRange ? "Selected text" : selectedTextEditor ? nodeType === "table" ? "Active cell text" : "Text at cursor" : isRadialLayoutSector ? "Whole sector" : isEditableFrame ? "Swim lane label" : "Whole object"}</p>
+              <p className="text-xs font-medium">Formatting: {nodeType === "table" && wholeTableNodeId === selectedNode.id ? "Whole table" : selectedTextRange ? "Selected text" : selectedTextEditor ? nodeType === "table" ? "Active cell text" : "Text at cursor" : isRadialLayoutSector ? "Whole sector" : isEditableFrame ? "Swim lane label" : "Whole object"}</p>
               <p className="mt-1 text-[10px] text-muted-foreground">{selectedTextEditor ? "These controls format your selection or the text you type next." : "These controls set the object’s text style. Edit inside it to format individual words."}</p>
             </div>
             {selectedTextEditor ? <InlineTextControls nodeId={selectedNode.id} /> : <>

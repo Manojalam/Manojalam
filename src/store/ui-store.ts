@@ -39,6 +39,7 @@ export interface BoardExportRequest {
 }
 
 interface UIState {
+  wholeTableNodeId: string | null;
   tableTextCell: { nodeId: string; rowId: string; columnId: string } | null;
   templateTextTarget: { nodeId: string; sectionId: string; repeatId: string; fieldId: string; columnId?: string; rowId?: string } | null;
   propertiesTab: "style" | "text" | "shape" | "layout" | "data" | "template" | "specific";
@@ -217,6 +218,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   selectedTableCell: null,
   selectedTableCells: [],
   tableTextCell: null,
+  wholeTableNodeId: null,
   fillingTableColumn: null,
   templateTextTarget: null,
   pinnedCardNodeId: null,
