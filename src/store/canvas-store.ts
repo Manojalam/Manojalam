@@ -8,6 +8,7 @@ import { closeDeletedImageNoteGaps, reflowImageNoteRows, imageNotePairs } from "
 import { applyContentTemplate, supportsContentTemplate } from "@/lib/canvas/apply-content-template";
 import { removeAppliedTemplateData } from "@/lib/canvas/remove-applied-template";
 import { normalizeTable, tableTemplateDesign, tablePlainText } from "@/lib/canvas/table";
+import { expandTablesForMatrix } from "@/lib/canvas/table-to-matrix";
 import { plainTextToRichText } from "@/lib/canvas/rich-text-paste";
 import { applyStyleTemplate, captureTemplateStyle, detachTemplateData, normalizeBoardStyleTemplates, supportsStyleTemplate, templateRolesFromHtml, bindTemplateRoles, refreshTemplateRoles } from "@/lib/canvas/board-style-templates";
 import type { BoardStyleTemplate, BoardCardTemplate, CardFieldValues, CardSection } from "@/lib/types";
@@ -5093,7 +5094,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   applyLayout: (mode, rootIdOverride, options) => {
-    const { nodes, edges, selectedNodeIds } = get();
+    const { nodes, selectedNodeIds } = get();
+    let { edges } = get();
     if (!nodes.length) return;
     cancelPendingLayoutReflows();
 
@@ -5118,7 +5120,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const presentationRestoredNodes = mode === "matrix"
       ? restoredLayoutNodes
       : restoredLayoutNodes.map((node) => selectedScopeIds.has(node.id) ? restoreMatrixPresentation(node) : node);
-    const layoutNodes = convertingLayout
+    let layoutNodes = convertingLayout
       ? presentationRestoredNodes.map((node) => selectedScopeIds.has(node.id)
         ? {
             ...node,
@@ -5130,6 +5132,14 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
           }
         : node)
       : presentationRestoredNodes;
+    const convertedTableIds = mode === "matrix"
+      ? layoutNodes.filter(node => selectedScopeIds.has(node.id) && node.type === "table").map(node => node.id)
+      : [];
+    if (convertedTableIds.length) {
+      const expanded = expandTablesForMatrix(layoutNodes, edges, selectedScopeIds, generateId);
+      layoutNodes = expanded.nodes;
+      edges = expanded.edges;
+    }
     const sunburstEnabled = mode === "radial" && !!rootId;
     const sunburstKey = sunburstFrameKey(rootId);
 
@@ -5338,6 +5348,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       ...(mode === "matrix" ? { selectedNodeIds: matrixSelection, selectedEdgeIds: [] } : {}),
       saveStatus: "unsaved",
     });
+    if (convertedTableIds.length) {
+      useUIStore.setState({ tableTextCell: null, selectedTableCell: null, wholeTableNodeId: null,
+        fillingTableColumn: null, activeTextSelection: null });
+    }
   },
 
   applyLayoutColorScheme: (rootId, scheme, resetOverrides = false) => {

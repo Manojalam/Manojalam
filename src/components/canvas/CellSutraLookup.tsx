@@ -42,8 +42,7 @@ export function CellSutraLookup() {
           if (!next) { toast.info("Reached the last child in this group. Staying here."); return; }
           if (next.data.locked || state.layers.some(layer => layer.id === next.data.layerId && layer.locked)) { toast.info("The next cell is locked. Staying here."); return; }
           useCanvasStore.setState(state => ({ nodes: state.nodes.map(item => ({ ...item, selected: item.id === next.id })), selectedNodeIds: [next.id], selectedEdgeIds: [] }));
-          // Selection normally opens Style; consecutive lookup must remain in Text.
-          useUIStore.setState({ propertiesTab: "text" });
+          useUIStore.setState({ propertiesTab: "sutra" });
           const nextElement = document.querySelector(`[data-testid="rf__node-${CSS.escape(next.id)}"]`);
           const bounds = nextElement?.getBoundingClientRect();
           const canvas = nextElement?.closest(".react-flow")?.getBoundingClientRect();

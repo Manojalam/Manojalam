@@ -23,6 +23,7 @@ try {
   await page.goto(base + '/app/boards/guest-whole-table', { waitUntil: 'networkidle0' });
   const table = '[data-id="table"] table';
   await page.click('[data-id="table"] [data-cell-row="r2"][data-cell-column="b"]');
+  await page.locator('[role="tab"]::-p-text(Table)').click();
   await page.locator('button::-p-text(Select whole table)').click();
   await page.locator('[role="tab"]::-p-text(Text)').click();
   await page.waitForFunction(() => document.querySelector('[aria-label="Text formatting scope"]')?.textContent.includes('Whole table'));
@@ -48,6 +49,7 @@ try {
   await page.locator('button[aria-label="Align text middle"]').click();
   await page.waitForFunction(() => [...document.querySelectorAll('[data-id="table"] [data-cell-row]')].every(e => getComputedStyle(e).verticalAlign === 'middle'));
   console.log('PASS whole-table selection, bold, font size, line spacing, alignment and links');
+  await page.locator('[role="tab"]::-p-text(Table)').click();
   await page.locator('button::-p-text(Clear table contents)').click();
   await page.waitForFunction(() => [...document.querySelectorAll('[data-id="table"] .ProseMirror')].every(e => !e.textContent.trim()));
   assert.equal(await page.$$eval('[data-delete-row-id]', elements => elements.length), 4);

@@ -5,7 +5,7 @@ import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
 import { moveTableColumn, moveTableRow, normalizeTable } from "@/lib/canvas/table";
 
-export function TableOrderControls({ nodeId }: { nodeId: string }) {
+export function TableOrderControls({ nodeId, axis: onlyAxis }: { nodeId: string; axis?: "row" | "column" }) {
   const node = useCanvasStore(state => state.nodes.find(node => node.id === nodeId));
   const locked = useCanvasStore(state => state.board?.accessRole === "viewer" || state.layers.some(layer => layer.id === node?.data.layerId && layer.locked));
   const cell = useUIStore(state => state.tableTextCell);
@@ -15,7 +15,7 @@ export function TableOrderControls({ nodeId }: { nodeId: string }) {
     {([
       ["row", -1, "Move row up", ArrowUp], ["row", 1, "Move row down", ArrowDown],
       ["column", -1, "Move column left", ArrowLeft], ["column", 1, "Move column right", ArrowRight],
-    ] as const).map(([axis, direction, label, Icon]) => {
+    ] as const).filter(([axis]) => !onlyAxis || axis === onlyAxis).map(([axis, direction, label, Icon]) => {
       const next = axis === "row" ? moveTableRow(table, cell.rowId, direction) : moveTableColumn(table, cell.columnId, direction);
       return <button key={label} type="button" aria-label={label} disabled={locked || !!node.data.locked || next === table}
         title={next === table ? "At the section edge, or this move would split merged cells" : label}

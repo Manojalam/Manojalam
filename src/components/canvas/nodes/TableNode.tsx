@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { advanceSutraTableCell } from "@/lib/canvas/sutra-next-cell";
 import { tableTextTemplate } from "@/lib/canvas/table-text-format";
 import { moveTableRow } from "@/lib/canvas/table";
+import { TableOrderControls } from "../TableOrderControls";
 import { createPortal } from "react-dom";
 import { NodeResizeControl, type NodeProps } from "@xyflow/react";
 import { GripVertical, Plus, Trash2 } from "lucide-react";
@@ -101,7 +102,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
   });
   const openCell = (columnId: string, rowId: string) => {
     if (!editable) return;
-    if (useUIStore.getState().propertiesTab === "text") return;
+    if (["text", "sutra"].includes(useUIStore.getState().propertiesTab)) return;
     if (!table.rows.find(row => row.id === rowId)?.templates?.[columnId]) {
       useUIStore.setState({ fillingTableColumn: null, boardPanel: "selection" });
       return;
@@ -191,6 +192,20 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
   }, [id]);
   const beginTyping = () => { if (!editingHistory.current && editable) { useCanvasStore.getState().pushHistory(); editingHistory.current = true; } };
   const addRow = (after?: number) => { const before = current(); const next = addTableRow(before, after); if (after !== undefined && before.rows[after]?.aboveHeader) { next.rows[after + 1].aboveHeader = true; next.rows[after + 1].header = true; } write(next); focus(next.rows[Math.min((after ?? next.rows.length - 2) + 1, next.rows.length - 1)].id, next.showRowLabels ? TABLE_LABEL : next.columns[0].id); };
+  const insertRow = (rowId: string, direction: "above" | "below") => {
+    const before = current();
+    if (before.rows.length >= MAX_TABLE_ROWS) return;
+    const index = before.rows.findIndex(row => row.id === rowId);
+    if (index < 0) return;
+    const source = before.rows[index];
+    const after = index - (direction === "above" ? 1 : 0);
+    const next = addTableRow(before, after);
+    const inserted = next.rows[after + 1];
+    if (source.aboveHeader) { inserted.aboveHeader = true; inserted.header = true; }
+    if (source.footer) inserted.footer = true;
+    write(next);
+    selectCell({ rowId: inserted.id, columnId: selection?.start.columnId ?? next.columns[0].id });
+  };
   const color = typeof data.borderColor === "string" ? data.borderColor : "#94a3b8";
   const defaultFont = FONT_OPTIONS.find(font => font.label === settings.defaultFont)?.value ?? `${settings.defaultFont}, system-ui, sans-serif`;
   const tableBorderWidth = typeof data.borderWidth === "number" ? Math.max(0, data.borderWidth) : 1;
@@ -432,7 +447,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
         onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); deleteRow(rowId); }}><Trash2 size={14} /></button>
     </td>}
   </tr>;
-  const tableTools = selected && editable ? <div ref={toolbar} data-universal-text-tools data-export-ignore role="toolbar" aria-label="Table tools" className={dockedTools ? "nodrag nopan nowheel flex flex-wrap items-center gap-3 p-3 text-xs [&_button]:rounded [&_button]:border [&_button]:px-2 [&_button]:py-1" : `nodrag nopan nowheel absolute ${toolbarBelow ? "top-full mt-3" : "bottom-full mb-3"} left-0 z-30 flex w-max max-w-[900px] flex-wrap items-center gap-3 rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-xl`} style={dockedTools ? undefined : { transform: `translate(${toolbarOffset.x}px, ${toolbarOffset.y}px)` }} onPointerDown={event => event.stopPropagation()}>
+  const tableTools = selected && editable ? <div ref={toolbar} data-universal-text-tools data-export-ignore role="toolbar" aria-label="Table tools" className={dockedTools ? "nodrag nopan nowheel flex w-full min-w-0 flex-wrap items-center gap-3 p-3 text-xs [&_button]:rounded [&_button]:border [&_button]:px-2 [&_button]:py-1" : `nodrag nopan nowheel absolute ${toolbarBelow ? "top-full mt-3" : "bottom-full mb-3"} left-0 z-30 flex w-max max-w-[900px] flex-wrap items-center gap-3 rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-xl`} style={dockedTools ? undefined : { transform: `translate(${toolbarOffset.x}px, ${toolbarOffset.y}px)` }} onPointerDown={event => event.stopPropagation()}>
         <button type="button" aria-pressed={wholeTable} onClick={selectWholeTable}>Select whole table</button>
         {wholeTable && <button type="button" onClick={() => useCanvasStore.getState().clearSelectedContent()}>Clear table contents</button>}
         <button hidden={!!dockedTools} type="button" aria-label="Move table toolbar" title="Drag toolbar" className="cursor-grab" onPointerDown={event => {
@@ -445,15 +460,18 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
         {selection && <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Column sizing and order">
           <label>Width <input key={`${selection.start.columnId}:${selectedWidth}`} aria-label="Column width" type="number" min={60} max={4000} className="w-16 rounded border bg-background px-1" defaultValue={selectedWidth} onBlur={event => { if (event.target.value) resizeColumn(selection.start.columnId, Number(event.target.value)); }} onKeyDown={event => { event.stopPropagation(); if (event.key === "Enter") event.currentTarget.blur(); }} /></label>
           <button type="button" onClick={() => fitColumn(selection.start.columnId)}>Fit content</button>
+          <TableOrderControls nodeId={id} axis="column" />
         </div>}
         <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} className="hover:text-foreground disabled:opacity-30" onClick={() => { const next = addTableHeading(current()); write(next); const heading = next.rows.filter(row => row.aboveHeader).at(-1)!; focus(heading.id, next.showRowLabels ? TABLE_LABEL : next.columns[0].id); }}>Add heading</button>
         <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} onClick={() => { const next = addTableFooter(current()); write(next); const footer = next.rows.at(-1)!; focus(footer.id, next.showRowLabels ? TABLE_LABEL : next.columns[0].id); }}>Add footer</button>
         <button type="button" disabled={!range || range.rowIds.length * range.columnIds.length < 2} className="hover:text-foreground disabled:opacity-30" onClick={() => { if (selection) write(mergeTableCells(current(), selection.start, selection.end)); }}>Merge cells</button>
         <button type="button" disabled={!selection || !tableMergeAt(table, selection.start)} className="hover:text-foreground disabled:opacity-30" onClick={() => { if (selection) write(splitTableCells(current(), selection.start)); }}>Split cells</button>
-        {selection && <div className="flex items-center gap-1"><span>Selected cells</span>{(["left", "center", "right", "justify"] as const).map(align => <button key={align} type="button" aria-label={"Align selected cells " + align} onClick={() => window.dispatchEvent(new CustomEvent("vidya:align-table-cells", { detail: { nodeIds: [id], value: align } }))}>{align}</button>)}<button type="button" onClick={() => useCanvasStore.getState().clearSelectedContent()}>Clear selected content</button></div>}
+        {selection && <div className="flex flex-wrap items-center gap-1"><span>Selected cells</span>{(["left", "center", "right", "justify"] as const).map(align => <button key={align} type="button" aria-label={"Align selected cells " + align} onClick={() => window.dispatchEvent(new CustomEvent("vidya:align-table-cells", { detail: { nodeIds: [id], value: align } }))}>{align}</button>)}<button type="button" onClick={() => useCanvasStore.getState().clearSelectedContent()}>Clear selected content</button></div>}
         {activeRow && <><label className="flex items-center gap-1">Row minimum height<input aria-label="Row minimum height" type="number" min={0} max={10000} className="w-20 rounded border bg-background p-1" value={activeRow.minHeight ?? 0} onChange={event => write({ ...current(), rows: current().rows.map(row => row.id === activeRow.id ? { ...row, minHeight: Math.max(0, Math.min(10000, Number(event.target.value))) } : row) })} /></label><button type="button" onClick={() => { write({ ...current(), rows: current().rows.map(row => row.id === activeRow.id ? { ...row, minHeight: undefined } : row) }); useCanvasStore.getState().updateNodeData(id, { tableMinHeight: 0 }); }}>Auto-fit row</button></>}
         {activeRow && <><label className="flex items-center gap-1"><input type="checkbox" aria-label="Header row" checked={!!activeRow.header} onChange={event => write({ ...current(), rows: current().rows.map(row => row.id === activeRow.id ? { ...row, header: event.target.checked, cellHeaders: undefined } : row) })} />Header row</label>
-          <button type="button" className="hover:text-foreground" onClick={() => addRow(table.rows.findIndex(row => row.id === activeRow.id))}>Insert row below</button>
+          <TableOrderControls nodeId={id} axis="row" />
+          <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} onClick={() => insertRow(activeRow.id, "above")}>Insert row above</button>
+          <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} onClick={() => insertRow(activeRow.id, "below")}>Insert row below</button>
           <button type="button" disabled={table.rows.length <= 1} className="hover:text-destructive disabled:opacity-30" onClick={() => deleteRow(activeRow.id)}>Delete row</button></>}
         <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} className="flex items-center gap-1 hover:text-foreground disabled:opacity-30" onClick={() => addRow()}><Plus size={14} />Add row</button>
         <button type="button" disabled={table.columns.length >= MAX_TABLE_COLUMNS} className="flex items-center gap-1 hover:text-foreground disabled:opacity-30" onClick={() => write(addTableColumn(current()))}><Plus size={14} />Add column</button>
