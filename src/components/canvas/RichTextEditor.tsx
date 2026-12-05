@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useId, useRef, useState, useCallback, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useEditor, EditorContent } from "@tiptap/react";
+import { sutraOccurrences } from "@/lib/canvas/sutra-occurrences";
 import { Extension, Mark, mergeAttributes, type Editor, type Command } from "@tiptap/core";
 import { ParagraphLayout, PARAGRAPH_FIELDS, PARAGRAPH_KEYS, paragraphValue, adjustParagraphIndent } from "@/lib/canvas/paragraph-layout";
 import { TemplateTextRole } from "@/lib/canvas/template-text-role";
@@ -97,6 +98,8 @@ const FontSize = Extension.create({
           parseHTML: (el) => el.style.fontSize || null,
           renderHTML: (attrs) => attrs.fontSize ? { style: `font-size: ${attrs.fontSize}` } : {},
         },
+        sutraMeaning: { default: null, parseHTML: el => el.getAttribute("data-sutra-meaning") === "true" || null, renderHTML: attrs => attrs.sutraMeaning ? { "data-sutra-meaning": "true" } : {} },
+        sutraMeaningScale: { default: null, parseHTML: el => el.hasAttribute("data-sutra-meaning-scale") ? Number(el.getAttribute("data-sutra-meaning-scale")) : null, renderHTML: attrs => attrs.sutraMeaningScale ? { "data-sutra-meaning-scale": String(attrs.sutraMeaningScale) } : {} },
       },
     }];
   },
@@ -1610,6 +1613,36 @@ export function RichTextEditor({
     const applyTextTool = (event: Event) => {
       const detail = (event as CustomEvent<TextToolAction>).detail;
       if (!detail) return;
+      if (detail.type === "sutra-entries") { event.stopPropagation(); detail.onResult(sutraOccurrences(editor.state.doc)); return; }
+      if (detail.type === "set-sutra-meaning") {
+        event.stopPropagation();
+        const ownerId = element.closest<HTMLElement>('.react-flow__node[data-id]')?.dataset.id;
+        const state = useCanvasStore.getState();
+        const owner = state.nodes.find(item => item.id === ownerId);
+        if (!owner || state.selectedNodeIds.length !== 1 || state.selectedNodeIds[0] !== ownerId || owner.data.locked || state.board?.accessRole === "viewer" || state.layers.some(layer => layer.id === owner.data.layerId && layer.locked) || useUIStore.getState().presentationMode) { detail.onResult("Select the editable cell again."); return; }
+        const entry = sutraOccurrences(editor.state.doc).find(item => item.from === detail.entry.from && item.to === detail.entry.to && item.text === detail.entry.text);
+        if (!entry) { detail.onResult("The text changed. Reopen Add/edit sūtrārtha to select it again."); return; }
+        const marks = editor.state.doc.resolve(entry.to).nodeBefore?.marks.filter(mark => mark.type.name !== "link").map(mark => mark.toJSON()) ?? [];
+        const textStyle = marks.find(mark => mark.type === "textStyle")?.attrs ?? {};
+        const base = parseFloat(getComputedStyle(element).fontSize) || 16;
+        const size = String(textStyle.fontSize ?? "");
+        const sutraSize = size.endsWith("px") ? parseFloat(size) : size.endsWith("%") ? base * parseFloat(size) / 100 : base;
+        const scale = Math.max(50, Math.min(100, detail.meaningScale));
+        const meaningMarks = [...marks.filter(mark => mark.type !== "textStyle"), { type: "textStyle", attrs: { ...textStyle, fontSize: `${sutraSize * scale / 100}px`, sutraMeaning: true, sutraMeaningScale: scale } }];
+        const meaning = detail.meaning.trim();
+        const wasEditable = editor.isEditable;
+        state.pushHistory();
+        pendingReportReasonRef.current = "input";
+        if (!wasEditable) editor.setEditable(true, false);
+        const range = { from: entry.to, to: entry.meaning?.to ?? entry.to };
+        const update = editor.chain();
+        if (meaning) update.insertContentAt(range, [detail.meaningPosition === "beside" ? { type: "text", text: " — ", marks } : { type: "hardBreak" }, { type: "text", text: meaning, marks: meaningMarks }, { type: "hardBreak" }]);
+        else update.deleteRange(range);
+        update.command(({ tr }) => { tr.setStoredMarks(null); return true; }).run();
+        if (!wasEditable) editor.setEditable(false, false);
+        savedSelectionRef.current = { from: editor.state.selection.from, to: editor.state.selection.to };
+        publishTextSelection(); detail.onResult(); return;
+      }
       const wasEditable = editor.isEditable;
       if (!wasEditable) {
         if (detail.type !== "insert-sutra" || !detail.allowInactive) return;
@@ -1638,7 +1671,7 @@ export function RichTextEditor({
         const inheritedSize = parseFloat(getComputedStyle(editor.view.dom).fontSize) || 16;
         const specifiedSize = String(textStyle.fontSize ?? "");
         const sutraSize = specifiedSize.endsWith("px") ? parseFloat(specifiedSize) : specifiedSize.endsWith("em") ? parseFloat(specifiedSize) * inheritedSize : specifiedSize.endsWith("%") ? parseFloat(specifiedSize) / 100 * inheritedSize : inheritedSize;
-        const meaningMarks = [...marks.filter(mark => mark.type !== "textStyle"), { type: "textStyle", attrs: { ...textStyle, fontSize: `${sutraSize * Math.max(50, Math.min(100, detail.meaningScale ?? 80)) / 100}px` } }];
+        const meaningMarks = [...marks.filter(mark => mark.type !== "textStyle"), { type: "textStyle", attrs: { ...textStyle, fontSize: `${sutraSize * Math.max(50, Math.min(100, detail.meaningScale ?? 80)) / 100}px`, sutraMeaning: true, sutraMeaningScale: detail.meaningScale ?? 80 } }];
         chain.insertContent([
           ...(betweenLinks && before && delimiter ? [{ type: "text", text: delimiter, marks }] : []),
           { type: "text", text: detail.value, marks: [...marks, { type: "link", attrs: { href: detail.href, target: "_blank", rel: "noopener noreferrer" } }] },
