@@ -75,6 +75,7 @@ try {
   });
   assert.ok(Math.abs(meaningStyle.ratio - 0.7) < 0.02, JSON.stringify(meaningStyle));
   assert.equal(meaningStyle.preceding, ' — ');
+  assert.equal(await page.$eval(cell('r1','c1'), e => e.querySelector('[data-sutra-meaning]').nextSibling), null, 'meaning ends without an extra line break');
   await page.click('[aria-label="Meaning below"]');
   await page.focus(input); await page.keyboard.type('1.2.13'); await page.keyboard.press('Enter');
   await page.waitForSelector('textarea[aria-label="Your sūtrārtha"]');

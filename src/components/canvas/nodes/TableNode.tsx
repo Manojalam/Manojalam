@@ -456,7 +456,11 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
   </tr>;
   const tableTools = selected && editable ? <div ref={toolbar} data-universal-text-tools data-export-ignore role="toolbar" aria-label="Table tools" className={dockedTools ? "nodrag nopan nowheel flex w-full min-w-0 flex-wrap items-center gap-3 p-3 text-xs [&_button]:rounded [&_button]:border [&_button]:px-2 [&_button]:py-1" : `nodrag nopan nowheel absolute ${toolbarBelow ? "top-full mt-3" : "bottom-full mb-3"} left-0 z-30 flex w-max max-w-[900px] flex-wrap items-center gap-3 rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-xl`} style={dockedTools ? undefined : { transform: `translate(${toolbarOffset.x}px, ${toolbarOffset.y}px)` }} onPointerDown={event => event.stopPropagation()}>
         <button type="button" aria-pressed={wholeTable} onClick={selectWholeTable}>Select whole table</button>
-        {wholeTable && <button type="button" onClick={() => useCanvasStore.getState().clearSelectedContent()}>Clear table contents</button>}
+        <button type="button" onClick={() => {
+          selectWholeTable();
+          const next = current();
+          write(clearTableCells(next, { rowIds: tableRowOrder(next), columnIds: [...(next.showRowLabels ? [TABLE_LABEL] : []), ...next.columns.map(column => column.id)] }));
+        }}>Clear table contents</button>
         <button hidden={!!dockedTools} type="button" aria-label="Move table toolbar" title="Drag toolbar" className="cursor-grab" onPointerDown={event => {
           event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId);
           const start = { x: event.clientX, y: event.clientY }, origin = toolbarOffset, target = event.currentTarget, zoom = useCanvasStore.getState().viewport.zoom;
