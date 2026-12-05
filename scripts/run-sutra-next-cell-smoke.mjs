@@ -27,7 +27,7 @@ try {
   });
   await page.goto(base + '/app/boards/guest-next-sutra', { waitUntil: 'networkidle0' });
   const open = async selector => {
-    await page.click(selector);
+    await page.click(selector, {offset:{x:3,y:3}});
     await page.locator('[role="tab"]::-p-text(Sūtra lookup)').click();
     await page.waitForSelector(input);
     await page.focus(input);
@@ -46,24 +46,24 @@ try {
   const cell = (r,c) => '[data-id="table"] [role="group"][data-row="'+r+'"][data-column="'+c+'"]';
   await open(cell('r1','c1'));
   await page.click(lookup + ' input[type="checkbox"]');
-  await page.waitForFunction(() => document.querySelector('section[aria-label="Sūtra lookup"] [role="status"]')?.textContent.includes('concise Sanskrit meaning'));
+  await page.waitForFunction(() => document.querySelector('section[aria-label="Sūtra lookup"] [role="status"]')?.textContent.includes('Kāśikā — first sentence'));
   await page.select(lookup+' select', 'stay');
   await page.focus(input);
   await page.keyboard.type('1.2.13');
   await page.waitForSelector(lookup+' [role="option"]');
   await page.keyboard.press('Enter');
   await page.waitForSelector(cell('r1','c1')+' a[href$="/1/2/13"]');
-  assert.ok(!(await page.$eval(cell('r1','c1'), e => e.textContent)).includes('काशिका'), 'missing concise meaning must not substitute commentary');
-  assert.ok((await page.$eval(lookup+' [role="status"]', e => e.textContent)).includes('without a meaning'));
+  assert.equal(await page.$eval(cell('r1','c1')+' [data-sutra-meaning]', e => e.textContent), 'लिङ्सिचावात्मनेपदेषु इति वर्तते।');
+
   assert.ok(await page.$(cell('r1','c1')+' a[href$="/1/2/13"]'), 'reported sutra retains its source link');
   assert.equal(await page.$eval(input, e => e === document.activeElement), true, 'fallback meaning keeps lookup focus');
-  console.log('PASS 1.2.13 inserts alone when its concise meaning is missing');
+  console.log('PASS 1.2.13 inserts exactly the first Kāśikā sentence');
   assert.equal(await page.$eval('[aria-label="Meaning below"]', e => e.getAttribute('aria-pressed')), 'true');
   assert.equal(await page.$eval('[aria-label="Meaning text size percent"]', e => e.value), '80');
   await page.locator('button::-p-text(Write my own)').click();
   await page.focus(input); await page.keyboard.type('1.2.13'); await page.keyboard.press('Enter');
   await page.waitForSelector('textarea[aria-label="Your sūtrārtha"]');
-  await page.type('textarea[aria-label="Your sūtrārtha"]', 'My short meaning');
+  await page.focus('textarea[aria-label="Your sūtrārtha"]');await page.keyboard.down('Control');await page.keyboard.press('a');await page.keyboard.up('Control');await page.keyboard.type('My short meaning');
   await page.click('[aria-label="Meaning beside"]');
   await page.focus('[aria-label="Meaning text size percent"]'); await key('a'); await page.keyboard.type('70'); await page.keyboard.press('Tab');
   await page.locator('button::-p-text(Insert sūtra and meaning)').click();
@@ -75,7 +75,7 @@ try {
   });
   assert.ok(Math.abs(meaningStyle.ratio - 0.7) < 0.02, JSON.stringify(meaningStyle));
   assert.equal(meaningStyle.preceding, ' — ');
-  assert.equal(await page.$eval(cell('r1','c1'), e => e.querySelector('[data-sutra-meaning]').nextSibling), null, 'meaning ends without an extra line break');
+  assert.equal(await page.$eval(cell('r1','c1'), e => [...e.querySelectorAll('[data-sutra-meaning]')].find(span => span.textContent === 'My short meaning').nextSibling === null), true, 'meaning ends without an extra line break');
   await page.click('[aria-label="Meaning below"]');
   await page.focus(input); await page.keyboard.type('1.2.13'); await page.keyboard.press('Enter');
   await page.waitForSelector('textarea[aria-label="Your sūtrārtha"]');
@@ -96,7 +96,7 @@ try {
   assert.ok(newRow, 'a new row is created after the last cell');
   await insert(cell(newRow,'c1'));
   for (const target of [cell('r1','c1'), cell('r1','c2'), cell('r2','c1'), cell('r2','c2'), cell(newRow,'c1')]) {
-    assert.ok((await page.$eval(target, e => e.textContent)).includes('ङित्-लकाराणाम्'), 'meaning stays in the same cell before advancing');
+    assert.ok((await page.$eval(target, e => e.textContent)).includes('ङितो इत्येव।'), 'meaning stays in the same cell before advancing');
   }
   await page.click(lookup + ' input[type="checkbox"]');
   console.log('PASS across traversal, new row creation and uninterrupted lookup focus');
@@ -113,7 +113,7 @@ try {
   const addedBelow = await page.$$eval('[data-id="table"] [role="group"][data-column="c1"]', cells => cells.map(e => e.dataset.row).filter(id => !id.startsWith('$')));
   assert.equal(addedBelow.length, 4, 'down adds a row instead of moving to the next column');
   await insert(cell(addedBelow.at(-1),'c1'));
-  await page.click(cell('r1','c1') + ' .tiptap', { clickCount: 2 });
+  await page.click(cell('r1','c1'), { count: 2, offset:{x:3,y:3} });
   await page.waitForFunction(() => document.activeElement?.classList.contains('ProseMirror'));
   console.log('PASS automatic downward rows and direct cell editing');
   await open('[data-id="empty-matrix"]');
@@ -122,10 +122,10 @@ try {
   await insert('[data-id="next-matrix"]');
   console.log('PASS Matrix sibling advance');
   await page.setRequestInterception(true);
-  page.on('request', request => request.url().endsWith('/sanskrit/sutra-meanings.json')
+  page.on('request', request => request.url().endsWith('/sanskrit/kashika-openings.json')
     ? request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { '3.4.100': 'Unwanted commentary' }, sources: { '3.4.100': 'kashika' } }) }) : request.continue());
   await page.click(lookup + ' input[type="checkbox"]');
-  await page.waitForFunction(() => document.querySelector('section[aria-label="Sūtra lookup"] [role="status"]')?.textContent.includes('concise Sanskrit meaning'));
+  await page.waitForFunction(() => document.querySelector('section[aria-label="Sūtra lookup"] [role="status"]')?.textContent.includes('Kāśikā — first sentence'));
   await page.focus(input);
   await insert('[data-id="next-matrix"]');
   assert.ok((await page.$eval(lookup+' [role="status"]', e => e.textContent)).includes('without a meaning'), 'missing sources insert the sutra and explain the omission');

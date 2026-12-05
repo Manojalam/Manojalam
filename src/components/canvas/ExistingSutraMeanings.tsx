@@ -43,14 +43,15 @@ export function ExistingSutraMeanings({ nodeId, rowId, columnId }: { nodeId: str
     {choices?.length === 0 && <p>No numbered sūtra found in this cell or object. Include its number, such as 1.2.13 or १.२.१३.</p>}
     {!!choices?.length && <div className="max-h-32 space-y-1 overflow-y-auto" aria-label="Existing sūtras">{choices.map((choice, index) => <button type="button" key={index} disabled={loading} aria-pressed={selected === choice} className={`block w-full rounded border p-2 text-left ${selected === choice ? "bg-primary text-primary-foreground" : ""}`} onClick={() => choose(choice)}>{index + 1}. {choice.entry.text}</button>)}</div>}
     {selected && <div className="space-y-2">
+      <p className="text-muted-foreground">Source: Kāśikā — first sentence.</p>
       <label className="block">Sūtrārtha<textarea aria-label="Existing sūtrārtha" rows={3} maxLength={5000} className="mt-1 w-full rounded border bg-background p-2" value={meaning} onChange={event => setMeaning(event.target.value)} /></label>
       <button type="button" disabled={loading} className="rounded border px-2 py-1" onClick={async () => {
         setLoading(true); setMessage("");
         try {
-          const response = await fetch('/sanskrit/sutra-meanings.json'); if (!response.ok) throw new Error();
+          const response = await fetch('/sanskrit/kashika-openings.json'); if (!response.ok) throw new Error();
           const payload = await response.json(); const source = payload.sources?.[selected.entry.number];
-          const text = !source || source === 'sutrartha' ? payload.data?.[selected.entry.number] : undefined;
-          if (text) setMeaning(text); else setMessage("No concise source meaning is available. You can write your own above.");
+          const text = source === 'kashika-first-sentence' ? payload.data?.[selected.entry.number] : undefined;
+          if (text) setMeaning(text); else setMessage("No Kāśikā opening sentence is available. You can write your own above.");
         } catch { setMessage("Could not load the source meaning. You can write your own above."); }
         finally { setLoading(false); }
       }}>{loading ? "Loading…" : "Use source meaning"}</button>

@@ -26,7 +26,7 @@ try {
   });
   await page.goto(base + '/app/boards/guest-visible-sutra', { waitUntil: 'networkidle0' });
   const open = async selector => {
-    await page.click(selector);
+    await page.click(selector, {offset:{x:3,y:3}});
     await page.locator('[role="tab"]::-p-text(Sūtra lookup)').click();
     await page.waitForSelector(input);
     const rect = await page.$eval(input, e => ({ top: e.getBoundingClientRect().top, bottom: e.getBoundingClientRect().bottom }));
@@ -50,13 +50,13 @@ try {
   console.log('PASS typed delimiter only between linked sūtras');
   console.log('PASS blank shape lookup without editing, visible header, keyboard results and Undo');
 
-  const meaning = 'ङित्-लकाराणाम् विषये परस्मैपदस्य प्रत्यये विद्यमानस्य इकारस्य लोपः भवति ।';
+  const meaning = 'ङितो इत्येव।';
   assert.equal(await page.$eval(lookup + ' input[type="checkbox"]', e => e.checked), false);
   await page.click(lookup + ' input[type="checkbox"]');
-  await page.waitForFunction(() => document.querySelector('section[aria-label="Sūtra lookup"] [role="status"]')?.textContent.includes('concise Sanskrit meaning'));
+  await page.waitForFunction(() => document.querySelector('section[aria-label="Sūtra lookup"] [role="status"]')?.textContent.includes('Kāśikā — first sentence'));
   await page.focus(input); await page.keyboard.type('1.2.1'); await page.keyboard.press('Enter');
-  await page.waitForFunction(() => document.querySelector('section[aria-label="Sūtra lookup"]')?.textContent.includes('No concise Sanskrit'));
-  assert.equal(await page.$$eval('[data-id="empty"] a', a => a.length), 2);
+  await page.waitForSelector('[data-id="empty"] a[href$="/1/2/1"]');
+  assert.equal(await page.$$eval('[data-id="empty"] a', a => a.length), 3);
   await page.focus(input); await key('a'); await page.keyboard.press('Backspace');
   await insert('[data-id="empty"]');
   await page.waitForFunction(value => document.querySelector('[data-id="empty"]')?.textContent.includes(value), {}, meaning);
@@ -78,7 +78,7 @@ try {
   assert.equal(await page.$eval(lookup + ' input[aria-label^="Separator between sūtras"]', e => e.value), ' ; ');
   assert.equal(await page.$eval(lookup + ' input[type="checkbox"]', e => e.checked), true);
   assert.ok((await page.$eval(cell, e => e.textContent)).includes(meaning));
-  console.log('PASS optional unlinked meaning in shapes, Matrix and tables; unavailable entry notice; focus and saved preference');
+  console.log('PASS optional unlinked meaning in shapes, Matrix and tables; Kāśikā opening sentence; focus and saved preference');
   assert.deepEqual(errors, []);
   console.log('PASS empty Matrix and table cell lookup, independent neighbour content and persisted links');
 } catch (error) {
