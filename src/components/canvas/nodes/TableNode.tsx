@@ -317,7 +317,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
       if ((detail.direction !== -1 && detail.direction !== 1) || !detail.cell || (detail.axis !== "row" && detail.axis !== "column")) return;
       (document.activeElement as HTMLElement | null)?.blur();
       const table = current();
-      const next = detail.axis === "row" ? moveTableRow(table, detail.cell.rowId, detail.direction) : moveTableColumn(table, detail.cell.columnId, detail.direction);
+      const next = detail.axis === "row" ? moveTableRow(table, detail.cell.rowId, detail.direction, detail.cell.columnId) : moveTableColumn(table, detail.cell.columnId, detail.direction);
       if (next !== table) { write(next); selectCell(detail.cell, false, false); }
       return;
     }

@@ -16,9 +16,9 @@ export function TableOrderControls({ nodeId, axis: onlyAxis }: { nodeId: string;
       ["row", -1, "Move row up", ArrowUp], ["row", 1, "Move row down", ArrowDown],
       ["column", -1, "Move column left", ArrowLeft], ["column", 1, "Move column right", ArrowRight],
     ] as const).filter(([axis]) => !onlyAxis || axis === onlyAxis).map(([axis, direction, label, Icon]) => {
-      const next = axis === "row" ? moveTableRow(table, cell.rowId, direction) : moveTableColumn(table, cell.columnId, direction);
+      const next = axis === "row" ? moveTableRow(table, cell.rowId, direction, cell.columnId) : moveTableColumn(table, cell.columnId, direction);
       return <button key={label} type="button" aria-label={label} disabled={locked || !!node.data.locked || next === table}
-        title={next === table ? "At the section edge, or this move would split merged cells" : label}
+        title={next === table ? "At the section edge, or no intact group can move here" : axis === "row" ? `${label} with all attached columns; merged groups stay together` : label}
         className="flex items-center justify-center gap-1 rounded border px-2 py-1 text-xs disabled:opacity-40" onMouseDown={event => event.preventDefault()}
         onClick={() => window.dispatchEvent(new CustomEvent("vidya:move-table-axis", { detail: { nodeIds: [nodeId], axis, direction, cell } }))}>
         <Icon size={14} />{label}
