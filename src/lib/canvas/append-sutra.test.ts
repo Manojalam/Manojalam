@@ -3,6 +3,15 @@ import test from "node:test";
 import { appendSutra } from "./append-sutra";
 const first = {text:"१.३.१ भुवादयो धातवः",href:"https://ashtadhyayi.com/sutraani/1/3/1"};
 const second = {text:"३.२.१२३ वर्तमाने लट्",href:"https://ashtadhyayi.com/sutraani/3/2/123"};
+test("optional meaning stays outside the source link and escapes markup", () => {
+  const result = appendSutra(undefined, { ...first, meaning: "अर्थः <test> & text" });
+  assert.equal(result.text, `${first.text}\nअर्थः <test> & text\n`);
+  assert.ok(result.richText?.includes('</a><br>अर्थः &lt;test&gt; &amp; text<br>'));
+  assert.equal((result.richText?.match(/<a /g) ?? []).length, 1);
+  const next = appendSutra(result, second);
+  assert.ok(next.richText?.includes(first.href));
+  assert.ok(next.richText?.includes(second.href));
+});
 test("empty value receives first result without a comma",()=>assert.deepEqual(appendSutra(undefined,first),{...first,richText:`<a href="${first.href}" target="_blank" rel="noopener noreferrer">${first.text}</a>`}));
 
 test("custom separators preserve whitespace, stay outside links, and escape markup", () => {
