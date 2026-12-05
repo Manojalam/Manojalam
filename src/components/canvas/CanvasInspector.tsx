@@ -5803,19 +5803,11 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
             preserveTextSelection
           >
             {!isRadialLayoutSector && !isEditableFrame && <TextVerticalAlignment nodeId={selectedNode.id} />}
-            {selectedTextEditor ? <><p className="px-2 text-[10px] text-muted-foreground">{selectedTextRange ? "Selected text" : nodeType === "table" ? "Active cell text" : "Text at cursor"}</p><InlineTextControls nodeId={selectedNode.id} /></> : <>
-            <div className="flex items-center justify-between rounded-md border border-border bg-muted/30 px-2 py-1.5">
-              <span className="text-[10px] font-medium text-foreground">
-                {selectedTextRange
-                  ? "Selected text"
-                  : isRadialLayoutSector
-                    ? "Whole sector"
-                    : isEditableFrame ? "Swim lane label" : "Whole object"}
-              </span>
-              <span className="text-[9px] text-muted-foreground">
-                {selectedTextRange ? "Inline" : "All text"}
-              </span>
+            <div className="rounded-md border border-border bg-muted/30 px-2 py-1.5" aria-label="Text formatting scope">
+              <p className="text-xs font-medium">Formatting: {selectedTextRange ? "Selected text" : selectedTextEditor ? nodeType === "table" ? "Active cell text" : "Text at cursor" : isRadialLayoutSector ? "Whole sector" : isEditableFrame ? "Swim lane label" : "Whole object"}</p>
+              <p className="mt-1 text-[10px] text-muted-foreground">{selectedTextEditor ? "These controls format your selection or the text you type next." : "These controls set the object’s text style. Edit inside it to format individual words."}</p>
             </div>
+            {selectedTextEditor ? <InlineTextControls nodeId={selectedNode.id} /> : <>
             {capabilities.paragraphs && !isRadialLayoutSector && !radialChart?.enabled && (
               <div className="grid grid-cols-2 gap-2">
                 {PARAGRAPH_KEYS.map(key => {
