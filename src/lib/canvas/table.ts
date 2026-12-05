@@ -232,7 +232,7 @@ export function tableMergeAt(table: CanvasTable, address: TableAddress): TableMe
 }
 
 /** Expand selections around existing spans so merging never leaves overlapping cells. */
-export function tableRange(table: CanvasTable, start: TableAddress, end: TableAddress): TableMerge | undefined {
+export function tableRange(table: CanvasTable, start: TableAddress, end: TableAddress, purpose: "merge" | "select" = "merge"): TableMerge | undefined {
   const rows = tableRowOrder(table);
   const columns = [...(table.showRowLabels ? [TABLE_LABEL] : []), ...table.columns.map(column => column.id)];
   const r = [rows.indexOf(start.rowId), rows.indexOf(end.rowId)], c = [columns.indexOf(start.columnId), columns.indexOf(end.columnId)];
@@ -248,7 +248,7 @@ export function tableRange(table: CanvasTable, start: TableAddress, end: TableAd
       if (t < top || b > bottom || l < left || rr > right) { top = Math.min(top,t); bottom = Math.max(bottom,b); left = Math.min(left,l); right = Math.max(right,rr); expanded = true; }
     }
   }
-  if (crossesTableHeading(table, rows.slice(top, bottom + 1))) return;
+  if (purpose === "merge" && crossesTableHeading(table, rows.slice(top, bottom + 1))) return;
   return { rowIds: rows.slice(top, bottom + 1), columnIds: columns.slice(left, right + 1) };
 }
 

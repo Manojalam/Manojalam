@@ -68,7 +68,8 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
   const [toolbarOffset, setToolbarOffset] = useState({ x: 0, y: 0 });
   const [editingCell, setEditingCell] = useState<string | null>(null);
   const [editFocusPoint, setEditFocusPoint] = useState<{ clientX: number; clientY: number } | null>(null);
-  const range = selection ? tableRange(table, selection.start, selection.end) : undefined;
+  const range = selection ? tableRange(table, selection.start, selection.end, "select") : undefined;
+  const multipleCells = !!range && range.rowIds.length * range.columnIds.length > 1;
   const selectedAddresses = selected && range ? range.rowIds.flatMap(rowId => range.columnIds.map(columnId => {
     const merge = tableMergeAt(table, { rowId, columnId });
     return { nodeId: id, rowId: merge?.rowIds[0] ?? rowId, columnId: merge?.columnIds[0] ?? columnId };
@@ -92,13 +93,13 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
   }, [selected, id]);
   const editable = !viewer && !layerLocked && !data.locked && !presentation;
   useEffect(() => {
-    if (!selected || !editable || wholeTable || propertiesTab !== "text" || !selection) return;
+    if (!selected || !editable || wholeTable || multipleCells || propertiesTab !== "text" || !selection) return;
     const source = tableMergeAt(table, selection.start);
     const rowId = source?.rowIds[0] ?? selection.start.rowId;
     const columnId = source?.columnIds[0] ?? selection.start.columnId;
     setEditFocusPoint(null);
     setEditingCell(`${rowId}:${columnId}`);
-  }, [selected, editable, wholeTable, propertiesTab, selection?.start.rowId, selection?.start.columnId]);
+  }, [selected, editable, wholeTable, multipleCells, propertiesTab, selection?.start.rowId, selection?.start.columnId]);
   const editingHistory = useRef(false);
   const focus = (rowId: string, columnId: string) => requestAnimationFrame(() => {
     const target = Array.from(root.current?.querySelectorAll<HTMLElement>("[data-row][data-column]") ?? []).find(input => input.dataset.row === rowId && input.dataset.column === columnId);
@@ -258,6 +259,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     return () => { cancelAnimationFrame(frame); observer.disconnect(); };
   }, [id, minimumWidth, nodeWidth, data.tableMinHeight, tableBorderWidth]);
   const selectCell = (address: TableAddress, extend = false, openTemplate = true) => {
+    if (extend) { setEditingCell(null); setEditFocusPoint(null); }
     useUIStore.setState({ wholeTableNodeId: null });
     setSelection(previous => ({ start: extend && previous ? previous.start : address, end: address }));
     const target = !extend && address.rowId !== TABLE_HEADER && address.columnId !== TABLE_LABEL ? { nodeId: id, ...address } : null;
@@ -275,6 +277,17 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     setEditingCell(null);
     setEditFocusPoint(null);
     useUIStore.setState({ wholeTableNodeId: id, activeTextSelection: null, tableTextCell: null, selectedTableCell: null, fillingTableColumn: null });
+  };
+  const selectColumn = () => {
+    if (!selection) return;
+    const rows = current().rows.filter(row => !row.aboveHeader && !row.footer);
+    if (!rows.length) return;
+    (document.activeElement as HTMLElement | null)?.blur();
+    const columnId = selection.start.columnId;
+    setSelection({ start: { rowId: rows[0].id, columnId }, end: { rowId: rows.at(-1)!.id, columnId } });
+    setEditingCell(null);
+    setEditFocusPoint(null);
+    useUIStore.setState({ wholeTableNodeId: null, activeTextSelection: null, tableTextCell: null, selectedTableCell: null, fillingTableColumn: null });
   };
   const deleteRow = (rowId: string) => {
     if (!editable) return;
@@ -348,7 +361,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     const next = current();
     const selectedRange = wholeTable || !selection
       ? { rowIds: tableRowOrder(next), columnIds: [...(next.showRowLabels ? [TABLE_LABEL] : []), ...next.columns.map(column => column.id)] }
-      : tableRange(next, selection.start, selection.end);
+      : tableRange(next, selection.start, selection.end, "select");
     if (!selectedRange) return;
     if (event.type === "vidya:clear-table-cells") write(clearTableCells(next, selectedRange));
     else if (event.type === "vidya:vertical-align-table-cells" && ["top", "middle", "bottom"].includes(detail.value)) {
@@ -405,7 +418,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
         const text = source.rowId === TABLE_HEADER ? source.columnId === TABLE_LABEL ? table.labelHeader ?? "Row label" : sourceColumn.name : source.columnId === TABLE_LABEL ? sourceRow?.label ?? "" : sourceRow?.cells[columnIndex] ?? "";
         const rich = source.rowId === TABLE_HEADER ? source.columnId === TABLE_LABEL ? table.labelHeaderRichText : sourceColumn?.richText : source.columnId === TABLE_LABEL ? sourceRow?.labelRichText : sourceRow?.richCells?.[source.columnId];
         const card = sourceRow?.templates?.[source.columnId];
-        const activeTextCell = selected && propertiesTab === "text" && selection?.start.rowId === source.rowId && selection?.start.columnId === source.columnId;
+        const activeTextCell = selected && !multipleCells && propertiesTab === "text" && selection?.start.rowId === source.rowId && selection?.start.columnId === source.columnId;
         const cellEditing = !wholeTable && (activeTextCell || editingCell === `${source.rowId}:${source.columnId}`);
         if (index && !text && !card) return null;
         const label = source.rowId === TABLE_HEADER ? source.columnId === TABLE_LABEL ? "Row label heading" : `Column ${columnIndex + 1} name` : sourceRow?.footer ? `Footer ${table.rows.filter(row => row.footer).findIndex(row => row.id === source.rowId) + 1}` : sourceRow?.aboveHeader ? `Heading ${table.rows.filter(row => row.aboveHeader).findIndex(row => row.id === source.rowId) + 1}${index ? ` part ${index + 1}` : ""}` : source.columnId === TABLE_LABEL ? `Row ${table.rows.filter(row => !row.aboveHeader).findIndex(row => row.id === source.rowId) + 1} label` : `Row ${table.rows.filter(row => !row.aboveHeader).findIndex(row => row.id === source.rowId) + 1}, ${sourceColumn.name || `column ${columnIndex + 1}`}`;
@@ -468,6 +481,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
   </tr>;
   const tableTools = selected && editable ? <div ref={toolbar} data-universal-text-tools data-export-ignore role="toolbar" aria-label="Table tools" className={dockedTools ? "nodrag nopan nowheel flex w-full min-w-0 flex-wrap items-center gap-3 p-3 text-xs [&_button]:rounded [&_button]:border [&_button]:px-2 [&_button]:py-1" : `nodrag nopan nowheel absolute ${toolbarBelow ? "top-full mt-3" : "bottom-full mb-3"} left-0 z-30 flex w-max max-w-[900px] flex-wrap items-center gap-3 rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-xl`} style={dockedTools ? undefined : { transform: `translate(${toolbarOffset.x}px, ${toolbarOffset.y}px)` }} onPointerDown={event => event.stopPropagation()}>
         <button type="button" aria-pressed={wholeTable} onClick={selectWholeTable}>Select whole table</button>
+        <button type="button" disabled={!selection} title="Select this column across all body rows, including merged cells" onClick={selectColumn}>Select column</button>
         <button type="button" onClick={() => {
           selectWholeTable();
           const next = current();
