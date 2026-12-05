@@ -18,6 +18,7 @@ export function normalizeAppSettings(value: unknown): AppSettings {
     ...saved,
     sutraDelimiter: typeof saved.sutraDelimiter === "string" ? saved.sutraDelimiter.slice(0, 80) : DEFAULT_APP_SETTINGS.sutraDelimiter,
     sutraAdvance: saved.sutraAdvance === "across" || saved.sutraAdvance === "down" ? saved.sutraAdvance : "stay",
+    sutraIncludeMeaning: saved.sutraIncludeMeaning === true,
     customColors: normalizeCustomColors(saved.customColors),
   } as AppSettings;
 }

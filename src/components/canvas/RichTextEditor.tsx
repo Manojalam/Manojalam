@@ -1637,6 +1637,7 @@ export function RichTextEditor({
         chain.insertContent([
           ...(betweenLinks && before && delimiter ? [{ type: "text", text: delimiter, marks }] : []),
           { type: "text", text: detail.value, marks: [...marks, { type: "link", attrs: { href: detail.href, target: "_blank", rel: "noopener noreferrer" } }] },
+          ...(detail.meaning ? [{ type: "hardBreak" }, { type: "text", text: detail.meaning, marks }, { type: "hardBreak" }] : []),
           ...(betweenLinks && after && delimiter ? [{ type: "text", text: delimiter, marks }] : []),
         ]);
       } else if (detail.type === "insert") {

@@ -50,10 +50,25 @@ try {
   console.log('PASS typed delimiter only between linked sūtras');
   console.log('PASS blank shape lookup without editing, visible header, keyboard results and Undo');
 
+  const meaning = 'ङित्-लकाराणाम् विषये परस्मैपदस्य प्रत्यये विद्यमानस्य इकारस्य लोपः भवति ।';
+  assert.equal(await page.$eval(lookup + ' input[type="checkbox"]', e => e.checked), false);
+  await page.click(lookup + ' input[type="checkbox"]');
+  await page.waitForFunction(() => document.querySelector('section[aria-label="Sūtra lookup"] [role="status"]')?.textContent.includes('concise Sanskrit meaning'));
+  await page.focus(input); await page.keyboard.type('1.2.1'); await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('section[aria-label="Sūtra lookup"]')?.textContent.includes('No concise Sanskrit'));
+  assert.equal(await page.$$eval('[data-id="empty"] a', a => a.length), 2);
+  await page.focus(input); await key('a'); await page.keyboard.press('Backspace');
+  await insert('[data-id="empty"]');
+  await page.waitForFunction(value => document.querySelector('[data-id="empty"]')?.textContent.includes(value), {}, meaning);
+  assert.ok((await page.$$eval('[data-id="empty"] a', a => a.map(e => e.textContent))).every(text => !text.includes(meaning)));
+  assert.equal(await page.$eval(input, e => e === document.activeElement), true);
+
   await open('[data-id="empty-matrix"]');
   await insert('[data-id="empty-matrix"]');
   const cell = '[data-id="table"] [role="group"][data-row="r1"][data-column="c1"]';
   await open(cell); await insert(cell);
+  await page.waitForFunction((selector, value) => document.querySelector(selector)?.textContent.includes(value), {}, cell, meaning);
+  await page.waitForFunction(value => document.querySelector('[data-id="empty-matrix"]')?.textContent.includes(value), {}, meaning);
   assert.equal(await page.$eval('[data-id="table"] [role="group"][data-row="r1"][data-column="c2"]', e => e.textContent), 'Untouched');
   await page.mouse.click(900, 820);
   await page.waitForFunction(() => document.body.innerText.includes('Saved on this device'));
@@ -61,6 +76,9 @@ try {
   for (const selector of ['[data-id="empty"]', '[data-id="empty-matrix"]', cell]) await page.waitForSelector(selector + ' a[href*="ashtadhyayi.com"]');
   await open('[data-id="empty"]');
   assert.equal(await page.$eval(lookup + ' input[aria-label^="Separator between sūtras"]', e => e.value), ' ; ');
+  assert.equal(await page.$eval(lookup + ' input[type="checkbox"]', e => e.checked), true);
+  assert.ok((await page.$eval(cell, e => e.textContent)).includes(meaning));
+  console.log('PASS optional unlinked meaning in shapes, Matrix and tables; unavailable entry notice; focus and saved preference');
   assert.deepEqual(errors, []);
   console.log('PASS empty Matrix and table cell lookup, independent neighbour content and persisted links');
 } catch (error) {

@@ -741,11 +741,11 @@ export function UniversalTextTools() {
         </div>
 
         {tab === "sutras" && <div data-symbol-control>
-          <SutraLookup label="cell text" insertion onChoose={({ text, href, delimiter }) => {
+          <SutraLookup label="cell text" insertion onChoose={({ text, href, delimiter, meaning }) => {
             const candidate = targetRef.current;
             if (!candidate?.isConnected) return;
-            if (candidate.classList.contains("ProseMirror")) dispatchToEditable({ type: "insert-sutra", value: text, href, delimiter });
-            else insert(text);
+            if (candidate.classList.contains("ProseMirror")) dispatchToEditable({ type: "insert-sutra", value: text, href, delimiter, meaning });
+            else insert(meaning ? `${text}\n${meaning}` : text);
           }} />
         </div>}
         {tab !== "scripts" && tab !== "sutras" && (

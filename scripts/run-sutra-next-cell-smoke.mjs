@@ -45,6 +45,9 @@ try {
   };
   const cell = (r,c) => '[data-id="table"] [role="group"][data-row="'+r+'"][data-column="'+c+'"]';
   await open(cell('r1','c1'));
+  await page.click(lookup + ' input[type="checkbox"]');
+  await page.waitForFunction(() => document.querySelector('section[aria-label="Sūtra lookup"] [role="status"]')?.textContent.includes('concise Sanskrit meaning'));
+  await page.focus(input);
   await page.select(lookup+' select', 'across');
   await insert(cell('r1','c1'));
   await insert(cell('r1','c2'));
@@ -54,6 +57,10 @@ try {
   const newRow = await page.$$eval('[data-id="table"] [role="group"][data-column="c1"]', cells => cells.map(e => e.dataset.row).find(id => id !== 'r1' && id !== 'r2' && !id.startsWith('$')));
   assert.ok(newRow, 'a new row is created after the last cell');
   await insert(cell(newRow,'c1'));
+  for (const target of [cell('r1','c1'), cell('r1','c2'), cell('r2','c1'), cell('r2','c2'), cell(newRow,'c1')]) {
+    assert.ok((await page.$eval(target, e => e.textContent)).includes('ङित्-लकाराणाम्'), 'meaning stays in the same cell before advancing');
+  }
+  await page.click(lookup + ' input[type="checkbox"]');
   console.log('PASS across traversal, new row creation and uninterrupted lookup focus');
   await open(cell('r1','c1'));
   await page.select(lookup+' select', 'down');
