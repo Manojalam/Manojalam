@@ -229,6 +229,20 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     useUIStore.setState({ tableTextCell: { nodeId: id, ...address }, selectedTableCell: target, fillingTableColumn: hasTemplate ? target : null });
     if (openTemplate && !extend && address.rowId !== TABLE_HEADER && address.columnId !== TABLE_LABEL) openCell(address.columnId, address.rowId);
   };
+  const deleteRow = (rowId: string) => {
+    if (!editable) return;
+    (document.activeElement as HTMLElement | null)?.blur();
+    const before = current();
+    if (before.rows.length <= 1 || !before.rows.some(row => row.id === rowId)) return;
+    const order = tableRowOrder(before).filter(id => id !== TABLE_HEADER);
+    const remaining = order.filter(id => id !== rowId);
+    const nextRowId = remaining[Math.min(order.indexOf(rowId), remaining.length - 1)];
+    const next = removeTableRow(before, rowId);
+    write(next);
+    setEditingCell(null);
+    setEditFocusPoint(null);
+    selectCell({ rowId: nextRowId, columnId: next.showRowLabels ? TABLE_LABEL : next.columns[0].id }, false, false);
+  };
   const updateText = (address: TableAddress, text: string) => {
     beginTyping();
     const next = current();
@@ -380,7 +394,14 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
       {rowId === TABLE_HEADER && columnId !== TABLE_LABEL && selected && editable && <button data-export-ignore type="button" title="Delete column" aria-label={`Delete column ${table.columns.findIndex(column => column.id === columnId) + 1}`} disabled={table.columns.length <= 1} className="absolute -top-5 right-1 rounded bg-background p-1 text-muted-foreground hover:text-destructive disabled:opacity-30" onClick={() => write(removeTableColumn(current(), columnId))}><Trash2 size={12} /></button>}
     </Cell>;
   };
-  const renderRow = (rowId: string) => <tr key={rowId} style={{ height: table.rows.find(row => row.id === rowId)?.minHeight || undefined }}>{columns.map(columnId => renderCell(rowId, columnId))}</tr>;
+  const renderRow = (rowId: string) => <tr key={rowId} className="relative" style={{ height: table.rows.find(row => row.id === rowId)?.minHeight || undefined }}>
+    {columns.map(columnId => renderCell(rowId, columnId))}
+    {rowId !== TABLE_HEADER && selected && editable && <td data-export-ignore className="absolute -left-8 top-0 flex h-full w-7 items-center justify-center border-0 p-0">
+      <button data-delete-row-id={rowId} type="button" title="Delete row" aria-label={`Delete row ${tableRowOrder(table).filter(id => id !== TABLE_HEADER).indexOf(rowId) + 1}`}
+        disabled={table.rows.length <= 1} className="nodrag nopan rounded border bg-background p-1 text-muted-foreground hover:text-destructive focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-30"
+        onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); deleteRow(rowId); }}><Trash2 size={14} /></button>
+    </td>}
+  </tr>;
   const tableTools = selected && editable ? <div ref={toolbar} data-universal-text-tools data-export-ignore role="toolbar" aria-label="Table tools" className={dockedTools ? "nodrag nopan nowheel flex flex-wrap items-center gap-3 p-3 text-xs [&_button]:rounded [&_button]:border [&_button]:px-2 [&_button]:py-1" : `nodrag nopan nowheel absolute ${toolbarBelow ? "top-full mt-3" : "bottom-full mb-3"} left-0 z-30 flex w-max max-w-[900px] flex-wrap items-center gap-3 rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-xl`} style={dockedTools ? undefined : { transform: `translate(${toolbarOffset.x}px, ${toolbarOffset.y}px)` }} onPointerDown={event => event.stopPropagation()}>
         <button hidden={!!dockedTools} type="button" aria-label="Move table toolbar" title="Drag toolbar" className="cursor-grab" onPointerDown={event => {
           event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId);
@@ -403,7 +424,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
         {activeRow && <><label className="flex items-center gap-1">Row minimum height<input aria-label="Row minimum height" type="number" min={0} max={10000} className="w-20 rounded border bg-background p-1" value={activeRow.minHeight ?? 0} onChange={event => write({ ...current(), rows: current().rows.map(row => row.id === activeRow.id ? { ...row, minHeight: Math.max(0, Math.min(10000, Number(event.target.value))) } : row) })} /></label><button type="button" onClick={() => { write({ ...current(), rows: current().rows.map(row => row.id === activeRow.id ? { ...row, minHeight: undefined } : row) }); useCanvasStore.getState().updateNodeData(id, { tableMinHeight: 0 }); }}>Auto-fit row</button></>}
         {activeRow && <><label className="flex items-center gap-1"><input type="checkbox" aria-label="Header row" checked={!!activeRow.header} onChange={event => write({ ...current(), rows: current().rows.map(row => row.id === activeRow.id ? { ...row, header: event.target.checked, cellHeaders: undefined } : row) })} />Header row</label>
           <button type="button" className="hover:text-foreground" onClick={() => addRow(table.rows.findIndex(row => row.id === activeRow.id))}>Insert row below</button>
-          <button type="button" disabled={table.rows.length <= 1} className="hover:text-destructive disabled:opacity-30" onClick={() => write(removeTableRow(current(), activeRow.id))}>Delete row</button></>}
+          <button type="button" disabled={table.rows.length <= 1} className="hover:text-destructive disabled:opacity-30" onClick={() => deleteRow(activeRow.id)}>Delete row</button></>}
         <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} className="flex items-center gap-1 hover:text-foreground disabled:opacity-30" onClick={() => addRow()}><Plus size={14} />Add row</button>
         <button type="button" disabled={table.columns.length >= MAX_TABLE_COLUMNS} className="flex items-center gap-1 hover:text-foreground disabled:opacity-30" onClick={() => write(addTableColumn(current()))}><Plus size={14} />Add column</button>
         <label className="flex items-center gap-1"><input type="checkbox" aria-label="Row labels" checked={!!table.showRowLabels} onChange={event => write({ ...current(), showRowLabels: event.target.checked })} />Row labels</label>
