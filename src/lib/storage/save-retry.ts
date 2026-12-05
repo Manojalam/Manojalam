@@ -2,7 +2,7 @@
 export function isTransientSaveError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const { code, message, status } = error as { code?: string; message?: string; status?: number };
-  if (code === "40001" || code === "42501" || code === "PGRST202") return false;
+  if (code === "40001" || code === "PT409" || code === "42501" || code === "PGRST202") return false;
   return code === "57014" || [502, 503, 504].includes(status ?? 0)
     || /upstream request timeout|gateway timeout|failed to fetch|networkerror|network request failed|fetch failed/i.test(message ?? "");
 }

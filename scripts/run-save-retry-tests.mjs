@@ -11,7 +11,7 @@ assert.equal(await retryBoardSave(async () => {
   return acknowledgement;
 }, async ms => { delays.push(ms); }), acknowledgement);
 assert.deepEqual(delays, [1000, 2000]);
-for (const error of [{ code: '40001' }, { code: '42501' }, { code: 'PGRST202' }, { message: 'Invalid object part.' }]) {
+for (const error of [{ code: 'PT409', status: 504 }, { code: '40001' }, { code: '42501' }, { code: 'PGRST202' }, { message: 'Invalid object part.' }]) {
   calls = 0;
   await assert.rejects(retryBoardSave(async () => { calls++; throw error; }, async () => assert.fail('must not retry')), e => e === error);
   assert.equal(calls, 1);

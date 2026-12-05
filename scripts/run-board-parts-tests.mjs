@@ -28,6 +28,9 @@ try {
  `);
  await db.query('insert into public.boards values($1,$2,$3,null,$4)',[board,{version:1,nodes:original,settings:{}},'Original',initial]);
  const sql=readFileSync('database/migrations/006_board_parts.sql','utf8');await db.exec(sql);await db.exec(sql);
+ const fix=readFileSync('database/migrations/007_non_retryable_board_conflicts.sql','utf8');await db.exec(fix);await db.exec(fix);
+ const definitions=await db.query("select prosrc from pg_proc where proname in ('save_board_parts','protect_board_parts')");
+ for(const row of definitions.rows){assert.ok(row.prosrc.includes('PT409'));assert.ok(!row.prosrc.includes('40001'));}
  await db.exec("set role authenticated; select set_config('test.access','owner',false)");
  await assert.rejects(db.query('insert into public.board_parts values($1,$2,$3,$4)',[board,'bypass',{},{}]),/permission denied/);
  await assert.rejects(save(initial,['a','b','missing'],changes),/Missing object parts/);
@@ -173,7 +176,7 @@ try {
  assert.equal(committed.parts.find(p=>p.id===changed.nodes[0].id).layout.position.x,123);
  assert.equal(store.getBoardSaveBaseline(board).updatedAt,afterUndo.updatedAt);
  const undoCalls=rpcCalls.length;
- await assert.rejects(store.updateBoard(board,{content:afterUndo.content},afterUndo),{code:'40001'});
+ await assert.rejects(store.updateBoard(board,{content:afterUndo.content},afterUndo),{code:'PT409'});
  assert.equal(rpcCalls.length,undoCalls+1);
  const undo=rpcCalls.at(-1).args;
  assert.notEqual(undo.mutation_id,lost.mutation_id);
@@ -181,7 +184,7 @@ try {
  assert.deepEqual(undo.changed_parts,[]);
  assert.deepEqual(undo.board_fields,{});
  // An identical retry of the conflicting undo stays a conflict, not a no-op.
- await assert.rejects(store.updateBoard(board,{content:afterUndo.content},afterUndo),{code:'40001'});
+ await assert.rejects(store.updateBoard(board,{content:afterUndo.content},afterUndo),{code:'PT409'});
  assert.equal(rpcCalls.length,undoCalls+2);
  assert.equal(rpcCalls.at(-1).args.mutation_id,undo.mutation_id);
  assert.deepEqual(await readCloud(),committed);
@@ -211,6 +214,7 @@ try {
  const owner='10000000-0000-0000-0000-000000000001';
  await ownerDb.query('insert into public.boards values($1,$2,$3,$4,null,$5)',[board,owner,{nodes:original},'Owner-only',initial]);
  await ownerDb.exec(readFileSync('database/migrations/006_board_parts.sql','utf8'));
+ await ownerDb.exec(readFileSync('database/migrations/007_non_retryable_board_conflicts.sql','utf8'));
  await ownerDb.exec(`set role authenticated; select set_config('test.user','${owner}',false)`);
  const args=[board,initial,'30000000-0000-0000-0000-000000000099',{version:1},['a','b'],changes,{}];
  await ownerDb.query('select public.save_board_parts($1,$2,$3,$4,$5,$6,$7)',args);
