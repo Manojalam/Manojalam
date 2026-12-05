@@ -18,7 +18,7 @@ export function TextVerticalAlignment({ nodeId }: { nodeId: string }) {
     <div className="flex gap-1">{([
       ["top", "Top", AlignStartHorizontal], ["middle", "Middle", AlignCenterHorizontal], ["bottom", "Bottom", AlignEndHorizontal],
     ] as const).map(([align, label, Icon]) => <button key={align} type="button" title={label} aria-label={`Align text ${align}`} aria-pressed={value === align}
-      disabled={readonly || !!node.data.locked || (table && !target)} onMouseDown={event => event.preventDefault()}
+      disabled={readonly || !!node.data.locked} onMouseDown={event => event.preventDefault()}
       className="rounded-md border p-2 aria-pressed:bg-primary aria-pressed:text-primary-foreground disabled:opacity-40"
       onClick={() => {
         if (table) window.dispatchEvent(new CustomEvent("vidya:vertical-align-table-cells", { detail: { nodeIds: [nodeId], value: align } }));
