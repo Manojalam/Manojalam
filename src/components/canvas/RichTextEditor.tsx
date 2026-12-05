@@ -1636,7 +1636,7 @@ export function RichTextEditor({
         if (!wasEditable) editor.setEditable(true, false);
         const range = { from: entry.to, to: entry.meaning?.to ?? entry.to };
         const update = editor.chain();
-        if (meaning) update.insertContentAt(range, [detail.meaningPosition === "beside" ? { type: "text", text: " — ", marks } : { type: "hardBreak" }, { type: "text", text: meaning, marks: meaningMarks }, { type: "hardBreak" }]);
+        if (meaning) update.insertContentAt(range, [detail.meaningPosition === "beside" ? { type: "text", text: " — ", marks } : { type: "hardBreak" }, { type: "text", text: meaning, marks: meaningMarks }, ...(entry.meaning && editor.state.doc.resolve(entry.meaning.to).nodeBefore?.type.name === "hardBreak" && entry.meaning.to < editor.state.doc.resolve(entry.to).end() ? [{ type: "hardBreak" }] : [])]);
         else update.deleteRange(range);
         update.command(({ tr }) => { tr.setStoredMarks(null); return true; }).run();
         if (!wasEditable) editor.setEditable(false, false);
@@ -1658,7 +1658,8 @@ export function RichTextEditor({
       if (selection) chain.setTextSelection(selection);
       if (detail.type === "insert-sutra") {
         pendingReportReasonRef.current = "input";
-        const marks = (editor.state.storedMarks ?? editor.state.doc.resolve(selection?.from ?? editor.state.selection.from).marks())
+        const precedingMeaning = sutraOccurrences(editor.state.doc).find(entry => entry.meaning?.to === (selection?.from ?? editor.state.selection.from));
+        const marks = (precedingMeaning ? editor.state.doc.resolve(precedingMeaning.to).nodeBefore?.marks ?? [] : editor.state.storedMarks ?? editor.state.doc.resolve(selection?.from ?? editor.state.selection.from).marks())
           .filter(mark => mark.type.name !== "link").map(mark => mark.toJSON());
         const range = selection ?? editor.state.selection;
         const position = editor.state.doc.resolve(range.from);
@@ -1673,9 +1674,9 @@ export function RichTextEditor({
         const sutraSize = specifiedSize.endsWith("px") ? parseFloat(specifiedSize) : specifiedSize.endsWith("em") ? parseFloat(specifiedSize) * inheritedSize : specifiedSize.endsWith("%") ? parseFloat(specifiedSize) / 100 * inheritedSize : inheritedSize;
         const meaningMarks = [...marks.filter(mark => mark.type !== "textStyle"), { type: "textStyle", attrs: { ...textStyle, fontSize: `${sutraSize * Math.max(50, Math.min(100, detail.meaningScale ?? 80)) / 100}px`, sutraMeaning: true, sutraMeaningScale: detail.meaningScale ?? 80 } }];
         chain.insertContent([
-          ...(betweenLinks && before && delimiter ? [{ type: "text", text: delimiter, marks }] : []),
+          ...(betweenLinks && (before || precedingMeaning) && delimiter ? [{ type: "text", text: delimiter, marks }] : []),
           { type: "text", text: detail.value, marks: [...marks, { type: "link", attrs: { href: detail.href, target: "_blank", rel: "noopener noreferrer" } }] },
-          ...(detail.meaning ? [detail.meaningPosition === "beside" ? { type: "text", text: " — ", marks } : { type: "hardBreak" }, { type: "text", text: detail.meaning, marks: meaningMarks }, { type: "hardBreak" }] : []),
+          ...(detail.meaning ? [detail.meaningPosition === "beside" ? { type: "text", text: " — ", marks } : { type: "hardBreak" }, { type: "text", text: detail.meaning, marks: meaningMarks }] : []),
           ...(betweenLinks && after && delimiter ? [{ type: "text", text: delimiter, marks }] : []),
         ]);
         chain.command(({ tr }) => { tr.setStoredMarks(marks.map(mark => editor.schema.mark(mark.type, mark.attrs))); return true; });

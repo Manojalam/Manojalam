@@ -22,6 +22,7 @@ try{
  await page.goto(base+'/app/boards/guest-existing-meanings',{waitUntil:'networkidle0'});await page.click(cell('r1'));await page.locator('[role="tab"]::-p-text(Sūtra lookup)').click();
  await page.select('[aria-label="After inserting a sūtra"]','across');
  await open(1);await fill('First meaning');await save();
+ assert.equal(await page.$$eval(cell('r1')+' .tiptap br',brs=>brs.filter(br=>!br.classList.contains('ProseMirror-trailingBreak')).length),1,'only the break before the meaning');
  assert.equal(await page.$$eval(cell('r1')+' a',a=>a.length),2);assert.ok(await page.$eval(cell('r1'),e=>e.textContent.includes('First meaning')));
  assert.ok(!(await page.$eval(cell('r2'),e=>e.textContent)).includes('First meaning'),'editing does not advance');
  await open(1);assert.equal(await page.$eval('textarea[aria-label="Existing sūtrārtha"]',e=>e.value),'First meaning');
@@ -33,5 +34,10 @@ try{
  await page.click(cell('r2'));await open();await page.locator('button::-p-text(Use source meaning)').click();await page.waitForFunction(()=>document.querySelector('textarea[aria-label="Existing sūtrārtha"]')?.value.includes('ङित्-लकाराणाम्'));await save();assert.ok((await page.$eval(cell('r2'),e=>e.textContent)).includes('ङित्-लकाराणाम्'));assert.equal((await page.$eval(cell('r2'),e=>e.textContent)).split('इतश्च').length-1,1);
  await page.waitForFunction(()=>document.body.innerText.includes('Saved on this device'));await page.reload({waitUntil:'networkidle0'});await page.click(cell('r2'));await page.locator('[role="tab"]::-p-text(Sūtra lookup)').click();await open();assert.ok((await page.$eval('textarea[aria-label="Existing sūtrārtha"]',e=>e.value)).includes('ङित्-लकाराणाम्'));
  await page.click('[data-id="shape"]');await page.locator('[role="tab"]::-p-text(Sūtra lookup)').click();await open();await fill('Object meaning');await save();assert.ok((await page.$eval('[data-id="shape"]',e=>e.textContent)).includes('Object meaning'));
+ await page.click(cell('r1'));await page.locator('[role="tab"]::-p-text(Table)').click();
+ await page.locator('button::-p-text(Clear table contents)').click();
+ await page.waitForFunction(()=>Array.from(document.querySelectorAll('[data-id="table"] .tiptap')).every(e=>!e.textContent.trim()));
+ assert.ok(await page.$(cell('r2')),'clearing preserves table cells');
+ await page.click('button[title="Undo (⌘Z)"]');await page.waitForFunction(()=>document.querySelector('[data-id="table"]')?.textContent.includes('Updated meaning'));
  assert.deepEqual(errors,[]);console.log('PASS exact repeated occurrence, edit/replace/remove without duplicate sutras, size/placement, Undo, numbered plain text, source meaning, object editing and persistence');
 }catch(e){await page.screenshot({path:'.tmp/existing-meaning-failure.png'});throw e;}finally{await browser.close();}
