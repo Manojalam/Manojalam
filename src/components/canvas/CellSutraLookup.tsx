@@ -6,6 +6,8 @@ import { useUIStore } from "@/store/ui-store";
 import { supportsContentTemplate } from "@/lib/canvas/apply-content-template";
 import { TEXT_TOOL_EVENT, type TextToolAction } from "@/lib/text-tools";
 import { SutraLookup } from "./SutraLookup";
+import { nextSutraMatrixCell, nextSutraTableCell, type SutraAdvance } from "@/lib/canvas/sutra-next-cell";
+import { normalizeTable } from "@/lib/canvas/table";
 
 /** The same entry point for selected objects and table cells, even before editing. */
 export function CellSutraLookup() {
@@ -14,6 +16,7 @@ export function CellSutraLookup() {
   const layers = useCanvasStore(state => state.layers);
   const viewer = useCanvasStore(state => state.board?.accessRole === "viewer");
   const cell = useUIStore(state => state.tableTextCell);
+  const advance = useUIStore(state => state.appSettings.sutraAdvance);
   const node = ids.length === 1 ? nodes.find(item => item.id === ids[0]) : undefined;
   if (!node || !supportsContentTemplate(node)) return null;
   const target = node.type === "table" ? cell?.nodeId === node.id ? cell : null : undefined;
@@ -22,7 +25,7 @@ export function CellSutraLookup() {
     <h3 className="mb-2 text-sm font-semibold">Sūtra lookup</h3>
     {disabled ? <p className="text-xs text-muted-foreground">Select an editable cell or object to insert a sūtra.</p>
       : target === null ? <p className="text-xs text-muted-foreground">Select a table cell, including an empty cell, to insert a sūtra.</p>
-      : <SutraLookup key={`${node.id}:${target?.rowId ?? ""}:${target?.columnId ?? ""}`} label="selected cell or object" insertion onChoose={({ text, href, delimiter }) => {
+      : <SutraLookup label="selected cell or object" insertion onChoose={({ text, href, delimiter }) => {
         const state = useCanvasStore.getState();
         const current = state.nodes.find(item => item.id === node.id);
         if (!current || state.selectedNodeIds.length !== 1 || state.selectedNodeIds[0] !== node.id || current.data.locked || state.board?.accessRole === "viewer" || state.layers.some(layer => layer.id === current.data.layerId && layer.locked)) return;
@@ -32,6 +35,34 @@ export function CellSutraLookup() {
         const editor = editors?.length === 1 ? editors[0] : container?.querySelector<HTMLElement>('.tiptap.ProseMirror[contenteditable="true"]');
         if (!editor) { toast.error("Click inside the field where you want to insert the sūtra."); return; }
         editor.dispatchEvent(new CustomEvent<TextToolAction>(TEXT_TOOL_EVENT, { bubbles: true, detail: { type: "insert-sutra", value: text, href, delimiter, allowInactive: true } }));
+        if (advance === "stay") return;
+        if (target) {
+          const next = nextSutraTableCell(normalizeTable(current.data.table), target, advance);
+          if (next) window.dispatchEvent(new CustomEvent("vidya:select-sutra-table-cell", { detail: { nodeIds: [node.id], address: next } }));
+          else toast.info("Reached the last cell. Staying here.");
+        } else if (current.data.matrixCell) {
+          const next = nextSutraMatrixCell(state.nodes, current, advance);
+          if (!next) { toast.info("Reached the last child in this group. Staying here."); return; }
+          if (next.data.locked || state.layers.some(layer => layer.id === next.data.layerId && layer.locked)) { toast.info("The next cell is locked. Staying here."); return; }
+          useCanvasStore.setState(state => ({ nodes: state.nodes.map(item => ({ ...item, selected: item.id === next.id })), selectedNodeIds: [next.id], selectedEdgeIds: [] }));
+          // Selection normally opens Style; consecutive lookup must remain in Text.
+          useUIStore.setState({ propertiesTab: "text" });
+          const nextElement = document.querySelector(`[data-testid="rf__node-${CSS.escape(next.id)}"]`);
+          const bounds = nextElement?.getBoundingClientRect();
+          const canvas = nextElement?.closest(".react-flow")?.getBoundingClientRect();
+          if (!bounds || !canvas || bounds.right < canvas.left || bounds.left > canvas.right || bounds.bottom < canvas.top || bounds.top > canvas.bottom) {
+            window.dispatchEvent(new CustomEvent("vidya:fitview", { detail: { nodeIds: [next.id], forceFit: true } }));
+          }
+        }
       }} />}
+    {!disabled && !!(target || node.data.matrixCell) && <label className="mt-2 block text-xs text-muted-foreground">After inserting a sūtra
+      <select aria-label="After inserting a sūtra" className="mt-1 block w-full rounded-md border bg-background p-2 text-foreground" value={advance}
+        onChange={event => useUIStore.getState().updateAppSettings({ sutraAdvance: event.target.value as SutraAdvance })}>
+        <option value="stay">Stay in this cell</option>
+        <option value="across">Next cell across (then next row)</option>
+        <option value="down">Next cell down (then next column)</option>
+      </select>
+      <span className="mt-1 block">Moves after each lookup result. Matrix cells stay within the same parent’s children. Existing text is kept.</span>
+    </label>}
   </section>;
 }
