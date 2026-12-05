@@ -1563,6 +1563,20 @@ export function RichTextEditor({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         clearAdditiveSelectionRanges();
+        const owner = element.closest<HTMLElement>('.react-flow__node[data-id]');
+        if (owner?.dataset.id) {
+          event.preventDefault();
+          event.stopPropagation();
+          const id = owner.dataset.id;
+          editor.commands.blur();
+          hideToolbar();
+          clearOwnedTextSelection();
+          onBlur?.();
+          useCanvasStore.setState(state => ({ nodes: state.nodes.map(node => ({ ...node, selected: node.id === id })), selectedNodeIds: [id], selectedEdgeIds: [] }));
+          // Text-tab table selection otherwise immediately re-enters the editor.
+          if (tableCellText) useUIStore.setState({ tableTextCell: null, activeTextSelection: null, propertiesTab: "specific" });
+          owner.focus({ preventScroll: true });
+        }
         return;
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
