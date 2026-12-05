@@ -8,6 +8,7 @@ import { advanceSutraTableCell } from "@/lib/canvas/sutra-next-cell";
 import { tableTextTemplate } from "@/lib/canvas/table-text-format";
 import { moveTableRow } from "@/lib/canvas/table";
 import { resizeTableGrid } from "@/lib/canvas/table-resize";
+import { TableGridResizeHandles } from "./TableGridResizeHandles";
 import { TableOrderControls } from "../TableOrderControls";
 import { createPortal } from "react-dom";
 import { NodeResizeControl, type NodeProps } from "@xyflow/react";
@@ -80,6 +81,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
   }, [id, selectionKey]);
   const activeRow = table.rows.find(row => row.id === selection?.start.rowId);
   const settings = useCanvasStore(state => state.settings);
+  const zoom = useCanvasStore(state => state.viewport.zoom);
   const viewer = useCanvasStore(state => state.board?.accessRole === "viewer");
   const layerLocked = useCanvasStore(state => state.layers.some(layer => layer.id === data.layerId && layer.locked));
   const presentation = useUIStore(state => state.presentationMode);
@@ -137,9 +139,21 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     state.setNodes(nodes => nodes.map(node => node.id === id ? { ...node, data: { ...node.data, tableMinHeight: 0 }, style: { ...node.style, width: Math.max(240, tableMinimumWidth(next, Number(data.fontSize) || settings.defaultFontSize)), height: 80 } } : node));
   };
   const columnWidth = (columnId: string) => {
-    const header = Array.from(tableElement.current?.querySelectorAll<HTMLElement>(`[data-cell-row="${TABLE_HEADER}"]`) ?? []).find(cell => cell.dataset.cellColumn === columnId);
-    return header?.offsetWidth || (columnId === TABLE_LABEL ? table.labelWidth : table.columns.find(column => column.id === columnId)?.width) || 120;
+    const col = Array.from(tableElement.current?.querySelectorAll<HTMLElement>('col[data-grid-column]') ?? []).find(col => col.dataset.gridColumn === columnId);
+    return col?.offsetWidth || (columnId === TABLE_LABEL ? table.labelWidth : table.columns.find(column => column.id === columnId)?.width) || 120;
   };
+  const renderedRowHeights = () => Object.fromEntries(Array.from(tableElement.current?.querySelectorAll<HTMLTableRowElement>('tr[data-grid-row]') ?? []).map(row => [row.dataset.gridRow!, row.getBoundingClientRect().height / useCanvasStore.getState().viewport.zoom]));
+  const resizeRow = (rowId: string, height: number | undefined, heights: Record<string, number>, history = true) => {
+    const next = current();
+    const clamped = height === undefined ? undefined : Math.max(0, Math.min(10000, height));
+    // Freeze other rendered rows before removing the outer minimum, so resizing
+    // one row does not redistribute spare height throughout the whole table.
+    next.headerMinHeight = rowId === TABLE_HEADER ? clamped : heights[TABLE_HEADER];
+    next.rows = next.rows.map(row => ({ ...row, minHeight: row.id === rowId ? clamped : heights[row.id] ?? row.minHeight }));
+    write(next, history);
+    useCanvasStore.getState().updateNodeData(id, { tableMinHeight: 0 });
+  };
+  const fitRow = (rowId: string) => resizeRow(rowId, undefined, renderedRowHeights());
   const resizeColumn = (columnId: string, width: number, history = true) => {
     if (!Number.isFinite(width)) return;
     const next = current();
@@ -147,7 +161,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     if (next.showRowLabels) next.labelWidth = columnId === TABLE_LABEL ? Math.max(60, Math.min(4000, width)) : columnWidth(TABLE_LABEL);
     write(next, history);
     const total = next.columns.reduce((sum, column) => sum + column.width!, next.showRowLabels ? next.labelWidth! : 0);
-    useCanvasStore.getState().setNodes(nodes => nodes.map(node => node.id === id ? { ...node, style: { ...node.style, width: total + 2 } } : node));
+    useCanvasStore.getState().setNodes(nodes => nodes.map(node => node.id === id ? { ...node, style: { ...node.style, width: total + tableBorderWidth * 2 } } : node));
   };
   const fitColumn = (columnId: string, history = true) => {
     const measurement = document.createElement("div");
@@ -429,19 +443,10 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
           </div>}
         </div>;
       })}
-      {rowId === TABLE_HEADER && selected && editable && <div data-export-ignore role="separator" aria-label={`Resize ${columnId === TABLE_LABEL ? "row labels" : table.columns.find(column => column.id === columnId)?.name}`} aria-orientation="vertical" className="nodrag nopan absolute right-0 top-0 z-20 h-full w-2 translate-x-1/2 cursor-col-resize hover:bg-primary/40" onDoubleClick={event => { event.stopPropagation(); fitColumn(columnId); }} onPointerDown={event => {
-        event.preventDefault(); event.stopPropagation();
-        const start = event.clientX, width = columnWidth(columnId), zoom = useCanvasStore.getState().viewport.zoom;
-        event.currentTarget.setPointerCapture(event.pointerId);
-        const target = event.currentTarget; let history = true;
-        const move = (e: PointerEvent) => { resizeColumn(columnId, width + (e.clientX - start) / zoom, history); history = false; };
-        const end = () => { target.removeEventListener("pointermove", move); target.removeEventListener("pointerup", end); target.removeEventListener("pointercancel", end); };
-        target.addEventListener("pointermove", move); target.addEventListener("pointerup", end); target.addEventListener("pointercancel", end);
-      }} />}
       {rowId === TABLE_HEADER && columnId !== TABLE_LABEL && selected && editable && <button data-export-ignore type="button" title="Delete column" aria-label={`Delete column ${table.columns.findIndex(column => column.id === columnId) + 1}`} disabled={table.columns.length <= 1} className="absolute -top-5 right-1 rounded bg-background p-1 text-muted-foreground hover:text-destructive disabled:opacity-30" onClick={() => write(removeTableColumn(current(), columnId))}><Trash2 size={12} /></button>}
     </Cell>;
   };
-  const renderRow = (rowId: string) => <tr key={rowId} className="relative" style={{ height: table.rows.find(row => row.id === rowId)?.minHeight || undefined }}>
+  const renderRow = (rowId: string) => <tr key={rowId} data-grid-row={rowId} className="relative" style={{ height: (rowId === TABLE_HEADER ? table.headerMinHeight : table.rows.find(row => row.id === rowId)?.minHeight) || undefined }}>
     {columns.map(columnId => renderCell(rowId, columnId))}
     {rowId !== TABLE_HEADER && selected && editable && <td data-export-ignore className="absolute -left-8 top-0 flex h-full w-7 items-center justify-center border-0 p-0">
       <button data-delete-row-id={rowId} type="button" title="Delete row" aria-label={`Delete row ${tableRowOrder(table).filter(id => id !== TABLE_HEADER).indexOf(rowId) + 1}`}
@@ -469,7 +474,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
         <button type="button" disabled={!range || range.rowIds.length * range.columnIds.length < 2} className="hover:text-foreground disabled:opacity-30" onClick={() => { if (selection) write(mergeTableCells(current(), selection.start, selection.end)); }}>Merge cells</button>
         <button type="button" disabled={!selection || !tableMergeAt(table, selection.start)} className="hover:text-foreground disabled:opacity-30" onClick={() => { if (selection) write(splitTableCells(current(), selection.start)); }}>Split cells</button>
         {selection && <div className="flex flex-wrap items-center gap-1"><span>Selected cells</span>{(["left", "center", "right", "justify"] as const).map(align => <button key={align} type="button" aria-label={"Align selected cells " + align} onClick={() => window.dispatchEvent(new CustomEvent("vidya:align-table-cells", { detail: { nodeIds: [id], value: align } }))}>{align}</button>)}<button type="button" onClick={() => useCanvasStore.getState().clearSelectedContent()}>Clear selected content</button></div>}
-        {activeRow && <><label className="flex items-center gap-1">Row minimum height<input aria-label="Row minimum height" type="number" min={0} max={10000} className="w-20 rounded border bg-background p-1" value={activeRow.minHeight ?? 0} onChange={event => write({ ...current(), rows: current().rows.map(row => row.id === activeRow.id ? { ...row, minHeight: Math.max(0, Math.min(10000, Number(event.target.value))) } : row) })} /></label><button type="button" onClick={() => { write({ ...current(), rows: current().rows.map(row => row.id === activeRow.id ? { ...row, minHeight: undefined } : row) }); useCanvasStore.getState().updateNodeData(id, { tableMinHeight: 0 }); }}>Auto-fit row</button></>}
+        {activeRow && <><label className="flex items-center gap-1">Row minimum height<input aria-label="Row minimum height" type="number" min={0} max={10000} className="w-20 rounded border bg-background p-1" value={activeRow.minHeight ?? 0} onChange={event => write({ ...current(), rows: current().rows.map(row => row.id === activeRow.id ? { ...row, minHeight: Math.max(0, Math.min(10000, Number(event.target.value))) } : row) })} /></label><button type="button" onClick={() => fitRow(activeRow.id)}>Auto-fit row</button></>}
         {activeRow && <><label className="flex items-center gap-1"><input type="checkbox" aria-label="Header row" checked={!!activeRow.header} onChange={event => write({ ...current(), rows: current().rows.map(row => row.id === activeRow.id ? { ...row, header: event.target.checked, cellHeaders: undefined } : row) })} />Header row</label>
           <TableOrderControls nodeId={id} axis="row" />
           <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} onClick={() => insertRow(activeRow.id, "above")}>Insert row above</button>
@@ -537,6 +542,15 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     }} onResizeEnd={(event, params) => { resizeStart.current = null; useCanvasStore.getState().updateNodeData(id, { tableMinHeight: params.height }); resizeControls.onResizeEnd(event, params); }} />}
     <NodeHandles nodeId={id} color={color} selected={selected} />
     {editable && <NodeQuickActions nodeId={id} color={color} selected={selected} />}
+    {selected && editable && <TableGridResizeHandles tableRef={tableElement} revision={JSON.stringify(table)} zoom={zoom}
+      onFit={(axis, trackId) => axis === "column" ? fitColumn(trackId) : fitRow(trackId)}
+      onStart={(axis, trackId) => {
+        (document.activeElement as HTMLElement | null)?.blur();
+        setEditingCell(null);
+        const width = columnWidth(trackId);
+        const heights = renderedRowHeights();
+        return (delta, history) => axis === "column" ? resizeColumn(trackId, width + delta, history) : resizeRow(trackId, (heights[trackId] ?? 0) + delta, heights, history);
+      }} />}
     <div className={`flex h-full flex-col rounded-lg border bg-background shadow-sm ${selected ? "ring-2 ring-primary" : ""}`} style={{ borderColor: color, borderWidth: typeof data.borderWidth === "number" ? data.borderWidth : undefined, borderStyle: (data.borderStyle as React.CSSProperties["borderStyle"]) || "solid", ...resolveSurfaceStyle(data) }}>
       <table ref={tableElement} className="w-full shrink-0 border-collapse" style={{ tableLayout: "fixed", height: typeof data.tableMinHeight === "number" && data.tableMinHeight > 0 ? Math.max(0, data.tableMinHeight - tableBorderWidth * 2) : undefined }} aria-label="Editable table" onPasteCapture={event => {
         const text = event.clipboardData.getData("text/plain");
@@ -588,7 +602,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
       }}>
         <colgroup>{columns.map(columnId => {
           const widths = columns.map(id => id === TABLE_LABEL ? table.labelWidth ?? 120 : table.columns.find(column => column.id === id)?.width ?? 120);
-          return <col key={columnId} style={{ width: `${widths[columns.indexOf(columnId)] / widths.reduce((sum, width) => sum + width, 0) * 100}%` }} />;
+          return <col key={columnId} data-grid-column={columnId} style={{ width: `${widths[columns.indexOf(columnId)] / widths.reduce((sum, width) => sum + width, 0) * 100}%` }} />;
         })}</colgroup>
         <thead>{table.rows.filter(row => row.aboveHeader).map(row => renderRow(row.id))}{renderRow(TABLE_HEADER)}</thead>
         <tbody>{table.rows.filter(row => !row.aboveHeader && !row.footer).map(row => renderRow(row.id))}</tbody>
