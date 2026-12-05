@@ -13,3 +13,13 @@ test("hydrates old app preferences with a validated global color palette", () =>
   assert.equal(settings.autosaveEnabled, true);
   assert.deepEqual(settings.customColors, ["#aabbcc", "#123456"]);
 });
+test("meaning preferences default below at 80 percent and validate saved custom meanings", () => {
+  const defaults = normalizeAppSettings({});
+  assert.equal(defaults.sutraMeaningPosition, "below");
+  assert.equal(defaults.sutraMeaningScale, 80);
+  const saved = normalizeAppSettings({ sutraMeaningPosition: "beside", sutraMeaningScale: 70, sutraCustomMeanings: { "1.2.13": "My meaning", bad: "invalid", "1.1.1": 5 } });
+  assert.equal(saved.sutraMeaningPosition, "beside");
+  assert.equal(saved.sutraMeaningScale, 70);
+  assert.deepEqual(saved.sutraCustomMeanings, { "1.2.13": "My meaning" });
+  assert.equal(normalizeAppSettings({ sutraMeaningScale: NaN }).sutraMeaningScale, 80);
+});

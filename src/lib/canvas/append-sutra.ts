@@ -10,10 +10,10 @@ export function linkedFieldHtml(value: { text: string; href?: string; richText?:
 }
 
 /** Append to the current editable value; each result retains its own source link. */
-export function appendSutra(current: CardFieldValues[string] | undefined, next: { text: string; href: string; delimiter?: string; meaning?: string }): CardFieldValues[string] {
-  const { delimiter = ", ", meaning, ...value } = next;
-  const text = meaning ? `${value.text}\n${meaning}\n` : value.text;
-  const html = `${linkedFieldHtml(value)}${meaning ? `<br>${escape(meaning)}<br>` : ""}`;
+export function appendSutra(current: CardFieldValues[string] | undefined, next: { text: string; href: string; delimiter?: string; meaning?: string; meaningPosition?: "below" | "beside"; meaningScale?: number }): CardFieldValues[string] {
+  const { delimiter = ", ", meaning, meaningPosition = "below", meaningScale = 80, ...value } = next;
+  const text = meaning ? `${value.text}${meaningPosition === "beside" ? " — " : "\n"}${meaning}\n` : value.text;
+  const html = `${linkedFieldHtml(value)}${meaning ? `${meaningPosition === "beside" ? " — " : "<br>"}<span style="font-size: ${Math.max(50, Math.min(100, meaningScale))}%">${escape(meaning)}</span><br>` : ""}`;
   if (!current?.text.trim()) return { ...current, ...value, text, richText: html };
   const previous = linkedFieldHtml(current);
   return {
