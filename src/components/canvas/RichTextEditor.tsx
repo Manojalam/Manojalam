@@ -1392,6 +1392,11 @@ export function RichTextEditor({
 
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
+      // Ctrl/Cmd-click on a source link is navigation, not additive text selection.
+      if ((event.target as Element).closest("a[href]")) {
+        suppressAdditiveClickRef.current = false;
+        return;
+      }
       if (event.ctrlKey || event.metaKey) {
         cancelAnimationFrame(suppressAdditiveClickFrameRef.current);
         suppressAdditiveClickFrameRef.current = 0;

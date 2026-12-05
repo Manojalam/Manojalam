@@ -423,7 +423,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
           })()}
           {!card ? <div role="group" tabIndex={editable ? 0 : undefined} data-row={source.rowId} data-column={source.columnId} aria-label={label} style={objectTextDefaults(data)} className={`nodrag nopan min-h-10 px-2 py-2 outline-none [&_p]:m-0 ${OBJECT_TEXT_DEFAULTS_CLASS}`}
             onFocus={event => { if (event.target === event.currentTarget && editable) { selectCell(address); setEditingCell(`${source.rowId}:${source.columnId}`); } }}
-            onPointerDownCapture={event => { if (!editable || (event.target as HTMLElement).closest("[contenteditable=true], [data-universal-text-tools]")) return; selectCell(address); setEditFocusPoint({ clientX: event.clientX, clientY: event.clientY }); setEditingCell(`${source.rowId}:${source.columnId}`); }}
+            onPointerDownCapture={event => { if (!editable || (event.target as HTMLElement).closest("a[href], [contenteditable=true], [data-universal-text-tools]")) return; selectCell(address); setEditFocusPoint({ clientX: event.clientX, clientY: event.clientY }); setEditingCell(`${source.rowId}:${source.columnId}`); }}
             onDoubleClick={event => { if (!editable || (event.target as HTMLElement).closest("[data-universal-text-tools]")) return; event.stopPropagation(); setEditFocusPoint(textEntryPoint(event)); setEditingCell(`${source.rowId}:${source.columnId}`); }}>
             <RichTextEditor tableCellText blockAlign={source.rowId === TABLE_HEADER ? sourceColumn?.textAlign : sourceRow?.cellAlign?.[source.columnId]} nodeId={cellEditing ? id : undefined} initialFocusPoint={editFocusPoint} editable={editable && cellEditing} initialContent={rich && richTextToPlainText(rich) === text ? rich : plainTextToRichText(text)} onBlur={() => { setEditingCell(active => active === `${source.rowId}:${source.columnId}` ? null : active); editingHistory.current = false; }} onChange={html => {
               const next = current(); const target = next.rows.find(row => row.id === source.rowId);
@@ -503,7 +503,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
       </div> : null;
   // Modified clicks select whole objects before cell editors can take focus.
   // Shift within an already selected table still extends its cell range.
-  const selectsWholeTable = (event: React.MouseEvent | React.PointerEvent) => event.ctrlKey || event.metaKey || (event.shiftKey && (!selected || !!(event.target as HTMLElement).closest('[aria-label="Move table"]')));
+  const selectsWholeTable = (event: React.MouseEvent | React.PointerEvent) => !(event.target as HTMLElement).closest("a[href]") && (event.ctrlKey || event.metaKey || (event.shiftKey && (!selected || !!(event.target as HTMLElement).closest('[aria-label="Move table"]'))));
   return <div ref={root} className="relative h-full w-full"
     onPointerDownCapture={event => {
       if (!selectsWholeTable(event)) return;
