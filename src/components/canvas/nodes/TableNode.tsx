@@ -290,6 +290,18 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     setEditFocusPoint(null);
     selectCell({ rowId: nextRowId, columnId: next.showRowLabels ? TABLE_LABEL : next.columns[0].id }, false, false);
   };
+  const deleteColumn = (columnId: string) => {
+    if (!editable) return;
+    (document.activeElement as HTMLElement | null)?.blur();
+    const before = current();
+    const index = before.columns.findIndex(column => column.id === columnId);
+    if (index < 0 || before.columns.length <= 1) return;
+    const next = removeTableColumn(before, columnId);
+    write(next);
+    setEditingCell(null);
+    setEditFocusPoint(null);
+    selectCell({ rowId: selection?.start.rowId ?? tableRowOrder(next)[0], columnId: next.columns[Math.min(index, next.columns.length - 1)].id }, false, false);
+  };
   const updateText = (address: TableAddress, text: string) => {
     beginTyping();
     const next = current();
@@ -443,7 +455,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
           </div>}
         </div>;
       })}
-      {rowId === TABLE_HEADER && columnId !== TABLE_LABEL && selected && editable && <button data-export-ignore type="button" title="Delete column" aria-label={`Delete column ${table.columns.findIndex(column => column.id === columnId) + 1}`} disabled={table.columns.length <= 1} className="absolute -top-5 right-1 rounded bg-background p-1 text-muted-foreground hover:text-destructive disabled:opacity-30" onClick={() => write(removeTableColumn(current(), columnId))}><Trash2 size={12} /></button>}
+      {rowId === TABLE_HEADER && columnId !== TABLE_LABEL && selected && editable && <button data-export-ignore type="button" title="Delete column" aria-label={`Delete column ${table.columns.findIndex(column => column.id === columnId) + 1}`} disabled={table.columns.length <= 1} className="absolute -top-5 right-1 rounded bg-background p-1 text-muted-foreground hover:text-destructive disabled:opacity-30" onClick={() => deleteColumn(columnId)}><Trash2 size={12} /></button>}
     </Cell>;
   };
   const renderRow = (rowId: string) => <tr key={rowId} data-grid-row={rowId} className="relative" style={{ height: (rowId === TABLE_HEADER ? table.headerMinHeight : table.rows.find(row => row.id === rowId)?.minHeight) || undefined }}>
@@ -485,6 +497,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
           <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} onClick={() => insertRow(activeRow.id, "below")}>Insert row below</button>
           <button type="button" disabled={table.rows.length <= 1} className="hover:text-destructive disabled:opacity-30" onClick={() => deleteRow(activeRow.id)}>Delete row</button></>}
         <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} className="flex items-center gap-1 hover:text-foreground disabled:opacity-30" onClick={() => addRow()}><Plus size={14} />Add row</button>
+        <button type="button" disabled={!selection || selection.start.columnId === TABLE_LABEL || table.columns.length <= 1} title={!selection ? "Select a cell in the column to delete" : table.columns.length <= 1 ? "Keep at least one column" : "Delete the selected cell's column"} className="hover:text-destructive disabled:opacity-30" onClick={() => { if (selection) deleteColumn(selection.start.columnId); }}>Delete column</button>
         <button type="button" disabled={table.columns.length >= MAX_TABLE_COLUMNS} className="flex items-center gap-1 hover:text-foreground disabled:opacity-30" onClick={() => write(addTableColumn(current()))}><Plus size={14} />Add column</button>
         <label className="flex items-center gap-1"><input type="checkbox" aria-label="Row labels" checked={!!table.showRowLabels} onChange={event => write({ ...current(), showRowLabels: event.target.checked })} />Row labels</label>
         <details className="relative">
