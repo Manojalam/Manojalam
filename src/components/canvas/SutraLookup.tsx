@@ -21,11 +21,12 @@ export function SutraLookup({ label, onChoose, nextInputId, insertion = false }:
   const [meaningError, setMeaningError] = useState("");
   useEffect(() => {
     if (!includeMeaning) return;
+    setMeaningError("");
     let active = true;
     fetch("/sanskrit/sutra-meanings.json").then(async response => {
       if (!response.ok) throw new Error("Meaning lookup unavailable");
       return (await response.json()).data as Record<string, string>;
-    }).then(data => { if (active) setMeanings(data); }, () => { if (active) setMeaningError("Could not load sūtrārtha. Uncheck and check the option to retry."); });
+    }).then(data => { if (active) { setMeanings(data); setMeaningError(""); } }, () => { if (active) setMeaningError("Could not load sūtrārtha. Uncheck and check the option to retry."); });
     return () => { active = false; };
   }, [includeMeaning]);
   const [query, setQuery] = useState("");
@@ -64,11 +65,7 @@ export function SutraLookup({ label, onChoose, nextInputId, insertion = false }:
   const choose = (entry: SutraEntry) => {
     if (includeMeaning && !meanings) return;
     const meaning = includeMeaning ? meanings?.[entry.number] : undefined;
-    if (includeMeaning && !meaning) {
-      setMeaningError("No concise Sanskrit sūtrārtha is available for this sūtra. Uncheck the option to insert just the sūtra.");
-      return;
-    }
-    setMeaningError("");
+    setMeaningError(includeMeaning && !meaning ? `Inserted ${entry.number} without a meaning: neither sūtrārtha nor Kāśikā is available from the source.` : "");
     onChoose({ ...sutraFieldValue(entry), delimiter, ...(meaning ? { meaning } : {}) });
     setQuery("");
     setActiveIndex(-1);
@@ -87,7 +84,7 @@ export function SutraLookup({ label, onChoose, nextInputId, insertion = false }:
     <Input ref={inputRef} aria-label={`Find sūtra for ${label}`} placeholder="Find sūtra: 3.4.89, ३.४.८९, Sanskrit or Roman words" value={query}
       role="combobox" aria-autocomplete="list" aria-expanded={expanded} aria-controls={expanded ? listId : undefined}
       aria-activedescendant={active ? `${listId}-${active.number}` : undefined}
-      onChange={event => { setQuery(event.target.value); setActiveIndex(-1); setOpen(true); }}
+      onChange={event => { setQuery(event.target.value); if (meanings) setMeaningError(""); setActiveIndex(-1); setOpen(true); }}
       onFocus={() => setOpen(true)}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing) return;
@@ -121,7 +118,7 @@ export function SutraLookup({ label, onChoose, nextInputId, insertion = false }:
         </button>) : <p role="status" className="p-2 text-xs text-muted-foreground">No matching sūtra. Try its number or a shorter phrase.</p>}
       </div>}
     <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={includeMeaning} onChange={event => { setMeaningError(""); useUIStore.getState().updateAppSettings({ sutraIncludeMeaning: event.target.checked }); }} />Include sūtrārtha</label>
-    {includeMeaning && <p role="status" className="text-xs text-muted-foreground">{meaningError || (!meanings ? "Loading sūtrārtha…" : "Adds Ashtadhyayi.com’s concise Sanskrit meaning below the sūtra, when available.")}</p>}
+    {includeMeaning && <p role="status" className="text-xs text-muted-foreground">{meaningError || (!meanings ? "Loading sūtrārtha…" : "Adds Ashtadhyayi.com’s concise Sanskrit meaning, or its Kāśikā explanation labelled काशिका when no concise meaning is available.")}</p>}
     <label className="block text-xs text-muted-foreground">Separator between sūtras
       <Input aria-label={`Separator between sūtras for ${label}`} value={delimiter} maxLength={80} placeholder="No separator" className="mt-1" onChange={event => useUIStore.getState().updateAppSettings({ sutraDelimiter: event.target.value })} />
     </label>

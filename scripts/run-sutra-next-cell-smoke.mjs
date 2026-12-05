@@ -47,6 +47,15 @@ try {
   await open(cell('r1','c1'));
   await page.click(lookup + ' input[type="checkbox"]');
   await page.waitForFunction(() => document.querySelector('section[aria-label="Sūtra lookup"] [role="status"]')?.textContent.includes('concise Sanskrit meaning'));
+  await page.select(lookup+' select', 'stay');
+  await page.focus(input);
+  await page.keyboard.type('1.2.13');
+  await page.waitForSelector(lookup+' [role="option"]');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('[data-id="table"] [data-row="r1"][data-column="c1"]')?.textContent.includes('काशिका — लिङ्सिचावात्मनेपदेषु'));
+  assert.ok(await page.$(cell('r1','c1')+' a[href$="/1/2/13"]'), 'reported sutra retains its source link');
+  assert.equal(await page.$eval(input, e => e === document.activeElement), true, 'fallback meaning keeps lookup focus');
+  console.log('PASS 1.2.13 with attributed Kāśikā fallback');
   await page.focus(input);
   await page.select(lookup+' select', 'across');
   await insert(cell('r1','c1'));
@@ -83,5 +92,14 @@ try {
   await insert('[data-id="empty-matrix"]');
   await insert('[data-id="next-matrix"]');
   console.log('PASS Matrix sibling advance');
+  await page.setRequestInterception(true);
+  page.on('request', request => request.url().endsWith('/sanskrit/sutra-meanings.json')
+    ? request.respond({ status: 200, contentType: 'application/json', body: '{"data":{}}' }) : request.continue());
+  await page.click(lookup + ' input[type="checkbox"]');
+  await page.waitForFunction(() => document.querySelector('section[aria-label="Sūtra lookup"] [role="status"]')?.textContent.includes('concise Sanskrit meaning'));
+  await page.focus(input);
+  await insert('[data-id="next-matrix"]');
+  assert.ok((await page.$eval(lookup+' [role="status"]', e => e.textContent)).includes('without a meaning'), 'missing sources insert the sutra and explain the omission');
+  console.log('PASS absent meanings do not block insertion');
   assert.deepEqual(errors, []);
 } finally { await browser.close(); }
