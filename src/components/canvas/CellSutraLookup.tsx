@@ -6,6 +6,7 @@ import { useUIStore } from "@/store/ui-store";
 import { supportsContentTemplate } from "@/lib/canvas/apply-content-template";
 import { TEXT_TOOL_EVENT, type TextToolAction } from "@/lib/text-tools";
 import { SutraLookup } from "./SutraLookup";
+import { ExistingSutraMeanings } from "./ExistingSutraMeanings";
 import { nextSutraMatrixCell, type SutraAdvance } from "@/lib/canvas/sutra-next-cell";
 
 /** The same entry point for selected objects and table cells, even before editing. */
@@ -51,6 +52,7 @@ export function CellSutraLookup() {
           }
         }
       }} />}
+    {!disabled && target !== null && <ExistingSutraMeanings key={`${node.id}:${target?.rowId ?? ""}:${target?.columnId ?? ""}`} nodeId={node.id} rowId={target?.rowId} columnId={target?.columnId} />}
     {!disabled && !!(target || node.data.matrixCell) && <label className="mt-2 block text-xs text-muted-foreground">After inserting a sūtra
       <select aria-label="After inserting a sūtra" className="mt-1 block w-full rounded-md border bg-background p-2 text-foreground" value={advance}
         onChange={event => useUIStore.getState().updateAppSettings({ sutraAdvance: event.target.value as SutraAdvance })}>

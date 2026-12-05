@@ -39,6 +39,8 @@ export const TEXT_TOOL_EVENT = "vidya:apply-text-tool";
 export const OPEN_TEXT_TOOL_EVENT = "vidya:open-text-tool";
 
 export type TextToolAction =
+  | { type: "sutra-entries"; onResult: (entries: import("./canvas/sutra-occurrences").SutraOccurrence[]) => void }
+  | { type: "set-sutra-meaning"; entry: import("./canvas/sutra-occurrences").SutraOccurrence; meaning: string; meaningPosition: "below" | "beside"; meaningScale: number; allowInactive: true; onResult: (error?: string) => void }
   | { type: "insert-sutra"; value: string; href: string; meaning?: string; meaningPosition?: "below" | "beside"; meaningScale?: number; delimiter?: string; allowInactive?: boolean }
   | {
       type: "insert";
