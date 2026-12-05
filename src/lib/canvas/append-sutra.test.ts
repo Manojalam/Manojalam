@@ -4,6 +4,15 @@ import { appendSutra } from "./append-sutra";
 const first = {text:"१.३.१ भुवादयो धातवः",href:"https://ashtadhyayi.com/sutraani/1/3/1"};
 const second = {text:"३.२.१२३ वर्तमाने लट्",href:"https://ashtadhyayi.com/sutraani/3/2/123"};
 test("empty value receives first result without a comma",()=>assert.deepEqual(appendSutra(undefined,first),{...first,richText:`<a href="${first.href}" target="_blank" rel="noopener noreferrer">${first.text}</a>`}));
+
+test("custom separators preserve whitespace, stay outside links, and escape markup", () => {
+  for (const delimiter of [" ; ", " | ", "", " <&> "]) {
+    const result = appendSutra(first, { ...second, delimiter });
+    assert.equal(result.text, first.text + delimiter + second.text);
+    assert.ok(result.richText?.includes('</a>' + delimiter.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '<a '));
+    assert.equal(appendSutra(undefined, { ...first, delimiter }).text, first.text);
+  }
+});
 test("multiple choices append text and retain distinct links",()=>{
  const result=appendSutra(first,second);
  assert.equal(result.text,first.text+", "+second.text);

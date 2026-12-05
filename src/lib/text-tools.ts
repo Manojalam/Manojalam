@@ -39,7 +39,7 @@ export const TEXT_TOOL_EVENT = "vidya:apply-text-tool";
 export const OPEN_TEXT_TOOL_EVENT = "vidya:open-text-tool";
 
 export type TextToolAction =
-  | { type: "insert-sutra"; value: string; href: string; allowInactive?: boolean }
+  | { type: "insert-sutra"; value: string; href: string; delimiter?: string; allowInactive?: boolean }
   | {
       type: "insert";
       value: string;

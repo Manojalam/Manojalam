@@ -44,6 +44,10 @@ try {
   await page.mouse.click(900, 820); await key('z');
   await page.waitForFunction(() => !document.querySelector('[data-id="empty"] a'));
   await open('[data-id="empty"]'); await insert('[data-id="empty"]');
+  await page.locator(lookup + ' input[aria-label^="Separator between sūtras"]').fill(' ; ');
+  await insert('[data-id="empty"]');
+  assert.deepEqual(await page.$$eval('[data-id="empty"] a', links => links.map(link => link.nextSibling?.textContent ?? '')), [' ; ', '']);
+  console.log('PASS typed delimiter only between linked sūtras');
   console.log('PASS blank shape lookup without editing, visible header, keyboard results and Undo');
 
   await open('[data-id="empty-matrix"]');
@@ -55,6 +59,8 @@ try {
   await page.waitForFunction(() => document.body.innerText.includes('Saved on this device'));
   await page.reload({ waitUntil: 'networkidle0' });
   for (const selector of ['[data-id="empty"]', '[data-id="empty-matrix"]', cell]) await page.waitForSelector(selector + ' a[href*="ashtadhyayi.com"]');
+  await open('[data-id="empty"]');
+  assert.equal(await page.$eval(lookup + ' input[aria-label^="Separator between sūtras"]', e => e.value), ' ; ');
   assert.deepEqual(errors, []);
   console.log('PASS empty Matrix and table cell lookup, independent neighbour content and persisted links');
 } catch (error) {
