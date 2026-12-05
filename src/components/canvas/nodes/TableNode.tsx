@@ -249,6 +249,13 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     if (!selected || !detail?.nodeIds?.includes(id)) return;
     event.preventDefault();
     if (!editable || !selection) return;
+    if (event.type === "vidya:select-sutra-table-cell") {
+      const address = detail.address as TableAddress;
+      if (!current().columns.some(column => column.id === address?.columnId) || !tableRowOrder(current()).includes(address?.rowId)) return;
+      selectCell(address, false, false);
+      setEditingCell(null);
+      return;
+    }
     const next = current();
     const selectedRange = tableRange(next, selection.start, selection.end);
     if (!selectedRange) return;
@@ -265,9 +272,10 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
   useEffect(() => {
     const handle = (event: Event) => handleCellCommand(event);
     window.addEventListener("vidya:clear-table-cells", handle);
+    window.addEventListener("vidya:select-sutra-table-cell", handle);
     window.addEventListener("vidya:align-table-cells", handle);
     window.addEventListener("vidya:vertical-align-table-cells", handle);
-    return () => { window.removeEventListener("vidya:vertical-align-table-cells", handle); window.removeEventListener("vidya:clear-table-cells", handle); window.removeEventListener("vidya:align-table-cells", handle); };
+    return () => { window.removeEventListener("vidya:select-sutra-table-cell", handle); window.removeEventListener("vidya:vertical-align-table-cells", handle); window.removeEventListener("vidya:clear-table-cells", handle); window.removeEventListener("vidya:align-table-cells", handle); };
   }, []);
   const renderCell = (rowId: string, columnId: string) => {
     const address = { rowId, columnId };
