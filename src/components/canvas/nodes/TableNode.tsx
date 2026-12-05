@@ -6,6 +6,7 @@ import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, typ
 import { toast } from "sonner";
 import { advanceSutraTableCell } from "@/lib/canvas/sutra-next-cell";
 import { tableTextTemplate } from "@/lib/canvas/table-text-format";
+import { moveTableRow } from "@/lib/canvas/table";
 import { createPortal } from "react-dom";
 import { NodeResizeControl, type NodeProps } from "@xyflow/react";
 import { GripVertical, Plus, Trash2 } from "lucide-react";
@@ -281,6 +282,14 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     if (!editable) return;
     event.preventDefault();
     if (event.type === "vidya:select-whole-table") { selectWholeTable(); return; }
+    if (event.type === "vidya:move-table-axis") {
+      if ((detail.direction !== -1 && detail.direction !== 1) || !detail.cell || (detail.axis !== "row" && detail.axis !== "column")) return;
+      (document.activeElement as HTMLElement | null)?.blur();
+      const table = current();
+      const next = detail.axis === "row" ? moveTableRow(table, detail.cell.rowId, detail.direction) : moveTableColumn(table, detail.cell.columnId, detail.direction);
+      if (next !== table) { write(next); selectCell(detail.cell, false, false); }
+      return;
+    }
     if (event.type === "vidya:select-sutra-table-cell") {
       if (detail.direction !== "across" && detail.direction !== "down") return;
       const table = current();
@@ -313,10 +322,11 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     const handle = (event: Event) => handleCellCommand(event);
     window.addEventListener("vidya:clear-table-cells", handle);
     window.addEventListener("vidya:select-whole-table", handle);
+    window.addEventListener("vidya:move-table-axis", handle);
     window.addEventListener("vidya:select-sutra-table-cell", handle);
     window.addEventListener("vidya:align-table-cells", handle);
     window.addEventListener("vidya:vertical-align-table-cells", handle);
-    return () => { window.removeEventListener("vidya:select-whole-table", handle); window.removeEventListener("vidya:select-sutra-table-cell", handle); window.removeEventListener("vidya:vertical-align-table-cells", handle); window.removeEventListener("vidya:clear-table-cells", handle); window.removeEventListener("vidya:align-table-cells", handle); };
+    return () => { window.removeEventListener("vidya:move-table-axis", handle); window.removeEventListener("vidya:select-whole-table", handle); window.removeEventListener("vidya:select-sutra-table-cell", handle); window.removeEventListener("vidya:vertical-align-table-cells", handle); window.removeEventListener("vidya:clear-table-cells", handle); window.removeEventListener("vidya:align-table-cells", handle); };
   }, []);
   const renderCell = (rowId: string, columnId: string) => {
     const address = { rowId, columnId };
@@ -435,8 +445,6 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
         {selection && <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Column sizing and order">
           <label>Width <input key={`${selection.start.columnId}:${selectedWidth}`} aria-label="Column width" type="number" min={60} max={4000} className="w-16 rounded border bg-background px-1" defaultValue={selectedWidth} onBlur={event => { if (event.target.value) resizeColumn(selection.start.columnId, Number(event.target.value)); }} onKeyDown={event => { event.stopPropagation(); if (event.key === "Enter") event.currentTarget.blur(); }} /></label>
           <button type="button" onClick={() => fitColumn(selection.start.columnId)}>Fit content</button>
-          <button type="button" disabled={table.columns.findIndex(column => column.id === selection.start.columnId) <= 0} onClick={() => write(moveTableColumn(current(), selection.start.columnId, -1))}>Move column left</button>
-          <button type="button" disabled={selection.start.columnId === TABLE_LABEL || table.columns.at(-1)?.id === selection.start.columnId} onClick={() => write(moveTableColumn(current(), selection.start.columnId, 1))}>Move column right</button>
         </div>}
         <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} className="hover:text-foreground disabled:opacity-30" onClick={() => { const next = addTableHeading(current()); write(next); const heading = next.rows.filter(row => row.aboveHeader).at(-1)!; focus(heading.id, next.showRowLabels ? TABLE_LABEL : next.columns[0].id); }}>Add heading</button>
         <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} onClick={() => { const next = addTableFooter(current()); write(next); const footer = next.rows.at(-1)!; focus(footer.id, next.showRowLabels ? TABLE_LABEL : next.columns[0].id); }}>Add footer</button>

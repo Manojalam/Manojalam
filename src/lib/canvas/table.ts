@@ -285,7 +285,29 @@ export function moveTableColumn(table: CanvasTable, columnId: string, direction:
   if (from < 0 || to < 0 || to >= table.columns.length) return table;
   const order = table.columns.map((_, index) => index);
   [order[from], order[to]] = [order[to], order[from]];
+  if (!keepsMergedCellsTogether(table, order.map(index => table.columns[index].id), "columnIds")) return table;
   return normalizeTable({ ...table, columns: order.map(index => table.columns[index]), rows: table.rows.map(row => ({ ...row, cells: order.map(index => row.cells[index]) })) });
+}
+
+function keepsMergedCellsTogether(table: CanvasTable, order: string[], axis: "rowIds" | "columnIds"): boolean {
+  return (table.merges ?? []).every(merge => {
+    const positions = merge[axis].map(id => order.indexOf(id)).filter(index => index >= 0).sort((a, b) => a - b);
+    return positions.every((position, index) => index === 0 || position === positions[index - 1] + 1);
+  });
+}
+
+/** Move a complete row with its answers, styles and templates, within its table section. */
+export function moveTableRow(table: CanvasTable, rowId: string, direction: -1 | 1): CanvasTable {
+  const row = table.rows.find(row => row.id === rowId);
+  if (!row) return table;
+  const section = table.rows.filter(item => !!item.aboveHeader === !!row.aboveHeader && !!item.footer === !!row.footer);
+  const from = section.findIndex(item => item.id === rowId), to = from + direction;
+  if (to < 0 || to >= section.length) return table;
+  const rows = [...table.rows];
+  const first = rows.indexOf(section[from]), second = rows.indexOf(section[to]);
+  [rows[first], rows[second]] = [rows[second], rows[first]];
+  if (!keepsMergedCellsTogether(table, tableRowOrder({ ...table, rows }), "rowIds")) return table;
+  return normalizeTable({ ...table, rows });
 }
 
 export function addTableFooter(table: CanvasTable): CanvasTable {

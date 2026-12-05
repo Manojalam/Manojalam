@@ -3,6 +3,7 @@
 import { useCallback, useEffect } from "react";
 import { ContentCollapseControls } from "./ContentCollapseControls";
 import { CellSutraLookup } from "./CellSutraLookup";
+import { TableOrderControls } from "./TableOrderControls";
 import { Pin, X, Lock, Unlock, Trash2 } from "lucide-react";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
@@ -162,6 +163,7 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
         <button type="button" disabled={viewer || anyLocked} aria-pressed={ui.wholeTableNodeId === candidate.id} className="rounded border px-2 py-1 text-xs aria-pressed:bg-primary aria-pressed:text-primary-foreground disabled:opacity-50" onClick={() => window.dispatchEvent(new CustomEvent("vidya:select-whole-table", { detail: { nodeIds: [candidate.id] } }))}>Select whole table</button>
         {ui.wholeTableNodeId === candidate.id && <button type="button" disabled={viewer || anyLocked} className="rounded border px-2 py-1 text-xs disabled:opacity-50" onClick={() => useCanvasStore.getState().clearSelectedContent()}>Clear table contents</button>}
       </div>}
+      {candidate?.type === "table" && ui.boardPanel !== "board" && <TableOrderControls nodeId={candidate.id} />}
       {noteImageId && ui.boardPanel !== "board" && <button type="button" disabled={viewer || anyLocked} className="mx-3 mb-2 rounded border px-3 py-1.5 text-sm hover:bg-accent disabled:opacity-50" onClick={() => useCanvasStore.getState().createNodeNote(noteImageId, undefined, noteAttachmentId, true)}>Add note column</button>}
       {ui.boardPanel !== "board" && <div role="tablist" aria-label="Properties tabs" className="grid grid-cols-3 gap-1 px-2 pb-2">{tabs.map(tab => <button key={tab.id} type="button" role="tab" aria-selected={activeTab === tab.id} aria-controls={`properties-${tab.id}`} onMouseDown={event => event.preventDefault()} onClick={() => { ui.setBoardPanel("selection"); useUIStore.setState({ propertiesTab: tab.id }); }} className="rounded-md px-1 py-2 text-xs font-medium aria-selected:bg-primary aria-selected:text-primary-foreground">{tab.label}</button>)}</div>}
       {editing && activeTab === "text" && <CellSutraLookup />}
