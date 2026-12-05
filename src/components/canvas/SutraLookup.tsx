@@ -29,11 +29,11 @@ export function SutraLookup({ label, onChoose, nextInputId, insertion = false }:
   useEffect(() => {
     if (!includeMeaning) return;
     let active = true;
-    fetch("/sanskrit/sutra-meanings.json").then(async response => {
+    fetch("/sanskrit/kashika-openings.json").then(async response => {
       if (!response.ok) throw new Error("Meaning lookup unavailable");
       const payload = await response.json() as { data: Record<string, string>; sources?: Record<string, string> };
       // Reject commentary entries if an older cached dataset is returned.
-      return Object.fromEntries(Object.entries(payload.data).filter(([number]) => !payload.sources?.[number] || payload.sources[number] === "sutrartha"));
+      return Object.fromEntries(Object.entries(payload.data).filter(([number]) => payload.sources?.[number] === "kashika-first-sentence"));
     }).then(data => { if (active) { setMeanings(data); setMeaningError(""); } }, () => { if (active) setMeaningError("Could not load sūtrārtha. Uncheck and check the option to retry."); });
     return () => { active = false; };
   }, [includeMeaning]);
@@ -72,7 +72,7 @@ export function SutraLookup({ label, onChoose, nextInputId, insertion = false }:
   const active = expanded ? results[activeIndex] : undefined;
   const insertEntry = (entry: SutraEntry, custom?: string) => {
     const meaning = includeMeaning ? custom ?? meanings?.[entry.number] : undefined;
-    setMeaningError(includeMeaning && !meaning ? `Inserted ${entry.number} without a meaning: a concise Sanskrit sūtrārtha is not available from the source.` : "");
+    setMeaningError(includeMeaning && !meaning ? `Inserted ${entry.number} without a meaning: a Kāśikā opening sentence is not available from the source.` : "");
     onChoose({ ...sutraFieldValue(entry), delimiter, ...(meaning ? { meaning, meaningPosition, meaningScale } : {}) });
     setPending(null);
     setQuery("");
@@ -153,7 +153,7 @@ export function SutraLookup({ label, onChoose, nextInputId, insertion = false }:
       <div className="flex flex-wrap items-center gap-2"><span>Meaning position</span>{(["below", "beside"] as const).map(position => <button key={position} type="button" aria-label={`Meaning ${position}`} aria-pressed={meaningPosition === position} className={`rounded border px-2 py-1 ${meaningPosition === position ? "bg-primary text-primary-foreground" : ""}`} onClick={() => useUIStore.getState().updateAppSettings({ sutraMeaningPosition: position })}>{position === "below" ? "Below" : "Beside"}</button>)}</div>
       <label className="flex items-center gap-2">Meaning text size <input aria-label="Meaning text size percent" type="number" min={50} max={100} key={meaningScale} defaultValue={meaningScale} className="w-16 rounded border bg-background p-1" onBlur={event => { if (event.target.value) useUIStore.getState().updateAppSettings({ sutraMeaningScale: Math.max(50, Math.min(100, Number(event.target.value))) }); }} />% of sūtra</label>
     </div>}
-    {includeMeaning && !manual && <p role="status" className="text-xs text-muted-foreground">{meaningError || (!meanings ? "Loading sūtrārtha…" : "Adds only Ashtadhyayi.com’s concise Sanskrit meaning below the sūtra. If unavailable, inserts the sūtra alone.")}</p>}
+    {includeMeaning && !manual && <p role="status" className="text-xs text-muted-foreground">{meaningError || (!meanings ? "Loading sūtrārtha…" : "Kāśikā — first sentence, from Ashtadhyayi.com. If unavailable, inserts the sūtra alone.")}</p>}
     <label className="block text-xs text-muted-foreground">Separator between sūtras
       <Input aria-label={`Separator between sūtras for ${label}`} value={delimiter} maxLength={80} placeholder="No separator" className="mt-1" onChange={event => useUIStore.getState().updateAppSettings({ sutraDelimiter: event.target.value })} />
     </label>
