@@ -58,6 +58,32 @@ try {
   assert.ok(await page.$(cell('r1','c1')+' a[href$="/1/2/13"]'), 'reported sutra retains its source link');
   assert.equal(await page.$eval(input, e => e === document.activeElement), true, 'fallback meaning keeps lookup focus');
   console.log('PASS 1.2.13 inserts alone when its concise meaning is missing');
+  assert.equal(await page.$eval('[aria-label="Meaning below"]', e => e.getAttribute('aria-pressed')), 'true');
+  assert.equal(await page.$eval('[aria-label="Meaning text size percent"]', e => e.value), '80');
+  await page.locator('button::-p-text(Write my own)').click();
+  await page.focus(input); await page.keyboard.type('1.2.13'); await page.keyboard.press('Enter');
+  await page.waitForSelector('textarea[aria-label="Your sūtrārtha"]');
+  await page.type('textarea[aria-label="Your sūtrārtha"]', 'My short meaning');
+  await page.click('[aria-label="Meaning beside"]');
+  await page.focus('[aria-label="Meaning text size percent"]'); await key('a'); await page.keyboard.type('70'); await page.keyboard.press('Tab');
+  await page.locator('button::-p-text(Insert sūtra and meaning)').click();
+  await page.waitForFunction(() => document.querySelector('[data-id="table"] [data-row="r1"][data-column="c1"]')?.textContent.includes('My short meaning'));
+  const meaningStyle = await page.$eval(cell('r1','c1'), e => {
+    const span = [...e.querySelectorAll('span')].find(s => s.textContent === 'My short meaning');
+    const link = [...e.querySelectorAll('a')].at(-1);
+    return { ratio: parseFloat(getComputedStyle(span).fontSize) / parseFloat(getComputedStyle(link).fontSize), preceding: span.previousSibling.textContent };
+  });
+  assert.ok(Math.abs(meaningStyle.ratio - 0.7) < 0.02, JSON.stringify(meaningStyle));
+  assert.equal(meaningStyle.preceding, ' — ');
+  await page.click('[aria-label="Meaning below"]');
+  await page.focus(input); await page.keyboard.type('1.2.13'); await page.keyboard.press('Enter');
+  await page.waitForSelector('textarea[aria-label="Your sūtrārtha"]');
+  assert.equal(await page.$eval('textarea[aria-label="Your sūtrārtha"]', e => e.value), 'My short meaning');
+  await page.focus('textarea[aria-label="Your sūtrārtha"]'); await key('a'); await page.keyboard.type('Meaning below');
+  await page.locator('button::-p-text(Insert sūtra and meaning)').click();
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-id="table"] span')].some(s => s.textContent === 'Meaning below' && s.previousSibling?.nodeName === 'BR'));
+  await page.locator('button::-p-text(Source meaning)').click();
+  console.log('PASS custom meaning, remembered draft, below/beside placement and smaller font');
   await page.focus(input);
   await page.select(lookup+' select', 'across');
   await insert(cell('r1','c1'));
@@ -104,5 +130,15 @@ try {
   assert.ok((await page.$eval(lookup+' [role="status"]', e => e.textContent)).includes('without a meaning'), 'missing sources insert the sutra and explain the omission');
   assert.ok(!(await page.$eval('[data-id="next-matrix"]', e => e.textContent)).includes('Unwanted commentary'), 'cached commentary data is rejected');
   console.log('PASS absent meanings do not block insertion');
+  await page.waitForFunction(() => document.body.innerText.includes('Saved on this device'));
+  await page.reload({ waitUntil: 'networkidle0' });
+  await open(cell('r1','c1'));
+  assert.equal(await page.$eval('[aria-label="Meaning text size percent"]', e => e.value), '70');
+  assert.ok(await page.$eval(cell('r1','c1'), e => [...e.querySelectorAll('span')].some(s => s.textContent === 'Meaning below' && !!s.style.fontSize)), 'meaning formatting persists');
+  await page.locator('button::-p-text(Write my own)').click();
+  await page.focus(input); await page.keyboard.type('1.2.13'); await page.keyboard.press('Enter');
+  await page.waitForSelector('textarea[aria-label="Your sūtrārtha"]');
+  assert.equal(await page.$eval('textarea[aria-label="Your sūtrārtha"]', e => e.value), 'Meaning below');
+  console.log('PASS custom meaning and sizing survive reopening');
   assert.deepEqual(errors, []);
-} finally { await browser.close(); }
+} catch (error) { await page.screenshot({ path: ".tmp/custom-meaning-failure.png" }); throw error; } finally { await browser.close(); }

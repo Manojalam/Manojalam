@@ -24,7 +24,7 @@ export function CellSutraLookup() {
     <h3 className="mb-2 text-sm font-semibold">Sūtra lookup</h3>
     {disabled ? <p className="text-xs text-muted-foreground">Select an editable cell or object to insert a sūtra.</p>
       : target === null ? <p className="text-xs text-muted-foreground">Select a table cell, including an empty cell, to insert a sūtra.</p>
-      : <SutraLookup label="selected cell or object" insertion onChoose={({ text, href, delimiter, meaning }) => {
+      : <SutraLookup label="selected cell or object" insertion onChoose={({ text, href, delimiter, meaning, meaningPosition, meaningScale }) => {
         const state = useCanvasStore.getState();
         const current = state.nodes.find(item => item.id === node.id);
         if (!current || state.selectedNodeIds.length !== 1 || state.selectedNodeIds[0] !== node.id || current.data.locked || state.board?.accessRole === "viewer" || state.layers.some(layer => layer.id === current.data.layerId && layer.locked)) return;
@@ -33,7 +33,7 @@ export function CellSutraLookup() {
         const editors = container?.querySelectorAll<HTMLElement>('.tiptap.ProseMirror');
         const editor = editors?.length === 1 ? editors[0] : container?.querySelector<HTMLElement>('.tiptap.ProseMirror[contenteditable="true"]');
         if (!editor) { toast.error("Click inside the field where you want to insert the sūtra."); return; }
-        editor.dispatchEvent(new CustomEvent<TextToolAction>(TEXT_TOOL_EVENT, { bubbles: true, detail: { type: "insert-sutra", value: text, href, delimiter, meaning, allowInactive: true } }));
+        editor.dispatchEvent(new CustomEvent<TextToolAction>(TEXT_TOOL_EVENT, { bubbles: true, detail: { type: "insert-sutra", value: text, href, delimiter, meaning, meaningPosition, meaningScale, allowInactive: true } }));
         if (advance === "stay") return;
         if (target) {
           window.dispatchEvent(new CustomEvent("vidya:select-sutra-table-cell", { detail: { nodeIds: [node.id], from: target, direction: advance } }));

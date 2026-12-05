@@ -1634,12 +1634,18 @@ export function RichTextEditor({
         const after = sutraLink(position.nodeAfter);
         const betweenLinks = range.from === range.to && !(before && before === after);
         const delimiter = detail.delimiter ?? ", ";
+        const textStyle = marks.find(mark => mark.type === "textStyle")?.attrs ?? {};
+        const inheritedSize = parseFloat(getComputedStyle(editor.view.dom).fontSize) || 16;
+        const specifiedSize = String(textStyle.fontSize ?? "");
+        const sutraSize = specifiedSize.endsWith("px") ? parseFloat(specifiedSize) : specifiedSize.endsWith("em") ? parseFloat(specifiedSize) * inheritedSize : specifiedSize.endsWith("%") ? parseFloat(specifiedSize) / 100 * inheritedSize : inheritedSize;
+        const meaningMarks = [...marks.filter(mark => mark.type !== "textStyle"), { type: "textStyle", attrs: { ...textStyle, fontSize: `${sutraSize * Math.max(50, Math.min(100, detail.meaningScale ?? 80)) / 100}px` } }];
         chain.insertContent([
           ...(betweenLinks && before && delimiter ? [{ type: "text", text: delimiter, marks }] : []),
           { type: "text", text: detail.value, marks: [...marks, { type: "link", attrs: { href: detail.href, target: "_blank", rel: "noopener noreferrer" } }] },
-          ...(detail.meaning ? [{ type: "hardBreak" }, { type: "text", text: detail.meaning, marks }, { type: "hardBreak" }] : []),
+          ...(detail.meaning ? [detail.meaningPosition === "beside" ? { type: "text", text: " — ", marks } : { type: "hardBreak" }, { type: "text", text: detail.meaning, marks: meaningMarks }, { type: "hardBreak" }] : []),
           ...(betweenLinks && after && delimiter ? [{ type: "text", text: delimiter, marks }] : []),
         ]);
+        chain.command(({ tr }) => { tr.setStoredMarks(marks.map(mark => editor.schema.mark(mark.type, mark.attrs))); return true; });
       } else if (detail.type === "insert") {
         pendingReportReasonRef.current = "input";
         const appearance = normalizeSymbolAppearance(detail.appearance);

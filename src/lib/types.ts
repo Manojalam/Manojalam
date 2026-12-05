@@ -1139,6 +1139,9 @@ export type VidyaEdge = Edge<VidyaEdgeData>;
 export interface AppSettings {
   sutraDelimiter: string;
   sutraIncludeMeaning: boolean;
+  sutraMeaningPosition: "below" | "beside";
+  sutraMeaningScale: number;
+  sutraCustomMeanings: Record<string, string>;
   sutraAdvance: "stay" | "across" | "down";
   theme: "light" | "dark" | "system";
   defaultScriptMode: ScriptMode;
@@ -1193,6 +1196,9 @@ export const DEFAULT_BOARD_SETTINGS: BoardSettings = {
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   sutraDelimiter: ", ",
   sutraIncludeMeaning: false,
+  sutraMeaningPosition: "below",
+  sutraMeaningScale: 80,
+  sutraCustomMeanings: {},
   sutraAdvance: "stay",
   theme: "system",
   defaultScriptMode: "plain",
