@@ -16,6 +16,7 @@ export function normalizeAppSettings(value: unknown): AppSettings {
   return {
     ...DEFAULT_APP_SETTINGS,
     ...saved,
+    sutraDelimiter: typeof saved.sutraDelimiter === "string" ? saved.sutraDelimiter.slice(0, 80) : DEFAULT_APP_SETTINGS.sutraDelimiter,
     customColors: normalizeCustomColors(saved.customColors),
   } as AppSettings;
 }

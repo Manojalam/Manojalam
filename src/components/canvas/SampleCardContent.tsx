@@ -39,7 +39,7 @@ function SampleInput({ nodeId, entryId, fieldId, label, value, locked }: { nodeI
       }} />
     {label.kind === "sutra" && !locked && <button type="button" data-export-ignore className="block text-[10px] leading-4 underline" onClick={() => setLookup(true)}>Find sūtra</button>}
     {safeCardLink(value.href) && <a data-export-ignore className="block text-[10px] leading-4 underline" href={safeCardLink(value.href)} target="_blank" rel="noopener noreferrer">Open source</a>}
-    {lookup && <Dialog open onOpenChange={setLookup}><DialogContent onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}><DialogHeader><DialogTitle>Find sūtra · {label.name}</DialogTitle><DialogDescription>Choose results to append them, separated by commas. You can edit or remove the text yourself.</DialogDescription></DialogHeader><SutraLookup label={label.name} onChoose={next => { change(appendSutra(value, next)); }} /></DialogContent></Dialog>}
+    {lookup && <Dialog open onOpenChange={setLookup}><DialogContent onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}><DialogHeader><DialogTitle>Find sūtra · {label.name}</DialogTitle><DialogDescription>Choose results to append them with your separator. You can edit or remove the text yourself.</DialogDescription></DialogHeader><SutraLookup label={label.name} onChoose={next => { change(appendSutra(value, next)); }} /></DialogContent></Dialog>}
   </span>;
 }
 

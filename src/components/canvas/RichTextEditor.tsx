@@ -1627,7 +1627,18 @@ export function RichTextEditor({
         pendingReportReasonRef.current = "input";
         const marks = (editor.state.storedMarks ?? editor.state.doc.resolve(selection?.from ?? editor.state.selection.from).marks())
           .filter(mark => mark.type.name !== "link").map(mark => mark.toJSON());
-        chain.insertContent({ type: "text", text: detail.value, marks: [...marks, { type: "link", attrs: { href: detail.href, target: "_blank", rel: "noopener noreferrer" } }] });
+        const range = selection ?? editor.state.selection;
+        const position = editor.state.doc.resolve(range.from);
+        const sutraLink = (node: typeof position.nodeBefore) => node?.marks.find(mark => mark.type.name === "link" && /^https:\/\/ashtadhyayi\.com\/sutraani\//.test(String(mark.attrs.href)))?.attrs.href;
+        const before = sutraLink(position.nodeBefore);
+        const after = sutraLink(position.nodeAfter);
+        const betweenLinks = range.from === range.to && !(before && before === after);
+        const delimiter = detail.delimiter ?? ", ";
+        chain.insertContent([
+          ...(betweenLinks && before && delimiter ? [{ type: "text", text: delimiter, marks }] : []),
+          { type: "text", text: detail.value, marks: [...marks, { type: "link", attrs: { href: detail.href, target: "_blank", rel: "noopener noreferrer" } }] },
+          ...(betweenLinks && after && delimiter ? [{ type: "text", text: delimiter, marks }] : []),
+        ]);
       } else if (detail.type === "insert") {
         pendingReportReasonRef.current = "input";
         const appearance = normalizeSymbolAppearance(detail.appearance);

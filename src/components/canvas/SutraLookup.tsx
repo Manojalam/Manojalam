@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
+import { useUIStore } from "@/store/ui-store";
 import { searchSutras, sutraFieldValue, type SutraEntry } from "@/lib/sanskrit/sutra-search";
 
 let catalog: Promise<SutraEntry[]> | undefined;
@@ -13,7 +14,8 @@ function loadCatalog() {
   return catalog;
 }
 
-export function SutraLookup({ label, onChoose, nextInputId, insertion = false }: { label: string; insertion?: boolean; nextInputId?: string; onChoose: (value: { text: string; href: string }) => void }) {
+export function SutraLookup({ label, onChoose, nextInputId, insertion = false }: { label: string; insertion?: boolean; nextInputId?: string; onChoose: (value: { text: string; href: string; delimiter: string }) => void }) {
+  const delimiter = useUIStore(state => state.appSettings.sutraDelimiter);
   const [query, setQuery] = useState("");
   const [entries, setEntries] = useState<SutraEntry[]>([]);
   const [error, setError] = useState(false);
@@ -48,7 +50,7 @@ export function SutraLookup({ label, onChoose, nextInputId, insertion = false }:
   const expanded = open && !!query.trim() && !!entries.length && !error;
   const active = expanded ? results[activeIndex] : undefined;
   const choose = (entry: SutraEntry) => {
-    onChoose(sutraFieldValue(entry));
+    onChoose({ ...sutraFieldValue(entry), delimiter });
     setQuery("");
     setActiveIndex(-1);
     setOpen(false);
@@ -99,6 +101,9 @@ export function SutraLookup({ label, onChoose, nextInputId, insertion = false }:
           {entry.text}{" "}<span className="ml-2 text-muted-foreground">{entry.number}</span>
         </button>) : <p role="status" className="p-2 text-xs text-muted-foreground">No matching sūtra. Try its number or a shorter phrase.</p>}
       </div>}
-    <p className="text-[10px] text-muted-foreground">{insertion ? "Choose a result to insert at your text cursor." : "Choose results to append them, separated by commas. Edit or remove entries in the text below."} Source: <a href="https://ashtadhyayi.com" target="_blank" rel="noopener noreferrer" className="underline">Ashtadhyayi.com</a></p>
+    <label className="block text-xs text-muted-foreground">Separator between sūtras
+      <Input aria-label={`Separator between sūtras for ${label}`} value={delimiter} maxLength={80} placeholder="No separator" className="mt-1" onChange={event => useUIStore.getState().updateAppSettings({ sutraDelimiter: event.target.value })} />
+    </label>
+    <p className="text-[10px] text-muted-foreground">{insertion ? "Inserts at your cursor; the separator is added between adjacent sūtras." : "Choose results to append them with your separator. Edit or remove entries in the text below."} Source: <a href="https://ashtadhyayi.com" target="_blank" rel="noopener noreferrer" className="underline">Ashtadhyayi.com</a></p>
   </div>;
 }

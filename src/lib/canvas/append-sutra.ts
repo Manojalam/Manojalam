@@ -10,13 +10,14 @@ export function linkedFieldHtml(value: { text: string; href?: string; richText?:
 }
 
 /** Append to the current editable value; each result retains its own source link. */
-export function appendSutra(current: CardFieldValues[string] | undefined, next: { text: string; href: string }): CardFieldValues[string] {
-  if (!current?.text.trim()) return { ...current, ...next, richText: linkedFieldHtml(next) };
+export function appendSutra(current: CardFieldValues[string] | undefined, next: { text: string; href: string; delimiter?: string }): CardFieldValues[string] {
+  const { delimiter = ", ", ...value } = next;
+  if (!current?.text.trim()) return { ...current, ...value, richText: linkedFieldHtml(value) };
   const previous = linkedFieldHtml(current);
   return {
     ...current,
-    text: `${current.text}, ${next.text}`,
+    text: `${current.text}${delimiter}${next.text}`,
     href: undefined,
-    richText: `${previous}, ${linkedFieldHtml(next)}`,
+    richText: `${previous}${escape(delimiter)}${linkedFieldHtml(next)}`,
   };
 }
