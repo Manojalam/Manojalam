@@ -3798,7 +3798,7 @@ for (const childFlow of ["row", "column"] as const) {
 test("final-child sizes determine parent spans despite saved ancestor and table sizes", () => {
   for (const orientation of ["horizontal", "vertical"] as const) {
     const fixture = buildTree([
-      { id: "root", parentId: null, matrixTableHeight: 5000, matrixTableWidth: 4000, childFlow: "column" },
+      { id: "root", parentId: null, matrixTableHeight: 5000, matrixTableWidth: 4000, childFlow: "column", incompleteRowMode: "empty" },
       { id: "parent", parentId: "root", matrixHeight: 1170, matrixWidth: 900, orientation, childFlow: orientation === "horizontal" ? "column" : "row" },
       ...["a", "b", "c", "d"].map(id => ({ id, parentId: "parent", matrixHeight: 288, matrixWidth: 1000 })),
       { id: "shallow", parentId: "root" },
@@ -3823,7 +3823,7 @@ test("final-child sizes determine parent spans despite saved ancestor and table 
 
 test("folded final cells retain exact dimensions and zero gaps", () => {
   for (const childFlow of ["row", "column"] as const) {
-    const fixture = buildTree([{ id: "root", parentId: null, childFlow },
+    const fixture = buildTree([{ id: "root", parentId: null, childFlow, incompleteRowMode: "empty" },
       ...["a", "b", "c", "d", "e"].map(id => ({ id, parentId: "root" }))]);
     const nodes = fixture.nodes.map(node => node.id === "root" ? { ...node, data: { ...node.data,
       matrixSizingMode: "children", matrixLeafWidth: 200, matrixLeafHeight: 80, matrixLeafGap: 0,
@@ -3839,8 +3839,8 @@ test("folded final cells retain exact dimensions and zero gaps", () => {
 });
 
 
-test("explicit Stretch spans missing columns in final-child sizing without increasing heights", () => {
-  for (const mode of ["stretch", "empty"] as const) {
+test("saved default and explicit Stretch span missing columns without increasing heights", () => {
+  for (const mode of [undefined, "stretch", "empty"] as const) {
     for (const folded of [false, true]) {
       const fixture = buildTree([
         { id: "root", parentId: null, childFlow: "column", incompleteRowMode: mode },
@@ -3856,7 +3856,7 @@ test("explicit Stretch spans missing columns in final-child sizing without incre
       } } : node);
       const result = computeMatrixLayout("root", buildHierarchy(nodes, fixture.edges), new Map(nodes.map(node => [node.id, node])));
       const leaf = result.cells.find(cell => cell.nodeId === "shortLeaf")!;
-      assert.equal(leaf.width, mode === "stretch" ? 506 : 320);
+      assert.equal(leaf.width, mode === "empty" ? 320 : 506);
       for (const id of ["shortLeaf", "a", "b"]) assert.equal(result.cells.find(cell => cell.nodeId === id)!.height, 100);
       assertClean(result);
     }

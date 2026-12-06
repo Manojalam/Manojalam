@@ -1750,11 +1750,9 @@ function computeOrientedMatrixLayout(
   const root = byId.get(rootId)!;
   const rootData = (root.data ?? {}) as Record<string, unknown>;
   const sizeFromChildren = rootData.matrixSizingMode === "children";
-  // Exact final-cell sizes remain the default. Explicit Stretch may span
-  // missing columns, but must not reintroduce vertical inflation.
-  const preserveEmptySlots = sizeFromChildren
-    ? rootData.matrixIncompleteRowMode !== "stretch"
-    : rootData.matrixIncompleteRowMode === "empty";
+  // The inspector stores Stretch as an unset value on existing boards.
+  // Only explicit Empty slots should prevent spanning missing columns.
+  const preserveEmptySlots = rootData.matrixIncompleteRowMode === "empty";
   const rootOrientation = storedOrientation(rootData.matrixOrientation) ?? "horizontal";
   const rootChildFlow = matrixChildFlowForNode(
     rootId,
