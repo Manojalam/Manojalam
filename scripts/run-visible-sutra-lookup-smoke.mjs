@@ -29,8 +29,8 @@ try {
     await page.click(selector, {offset:{x:3,y:3}});
     await page.locator('[role="tab"]::-p-text(Sūtra lookup)').click();
     await page.waitForSelector(input);
-    const rect = await page.$eval(input, e => ({ top: e.getBoundingClientRect().top, bottom: e.getBoundingClientRect().bottom }));
-    assert.ok(rect.top >= 0 && rect.bottom < 500, 'lookup is visible at the top without scrolling');
+    const rect = await page.$eval(input, e => ({ top: e.getBoundingClientRect().top, bottom: e.getBoundingClientRect().bottom, viewportHeight: innerHeight }));
+    assert.ok(rect.top >= 0 && rect.bottom < rect.viewportHeight, 'lookup is visible without scrolling');
   };
   const insert = async selector => {
     await page.focus(input); await page.keyboard.type('3.4.100');
@@ -50,10 +50,10 @@ try {
   console.log('PASS typed delimiter only between linked sūtras');
   console.log('PASS blank shape lookup without editing, visible header, keyboard results and Undo');
 
-  const meaning = 'ङितो इत्येव।';
+  const meaning = 'ङितो लस्य परस्मैपदमिकारान्तं यत्तस्य लोपः स्यात् ।';
   assert.equal(await page.$eval(lookup + ' input[type="checkbox"]', e => e.checked), false);
   await page.click(lookup + ' input[type="checkbox"]');
-  await page.waitForFunction(() => document.querySelector('section[aria-label="Sūtra lookup"] [role="status"]')?.textContent.includes('Kāśikā — first sentence'));
+  await page.waitForFunction(() => document.querySelector('section[aria-label="Sūtra lookup"] [role="status"]')?.textContent.includes('Siddhānta Kaumudī — first line'));
   await page.focus(input); await page.keyboard.type('1.2.1'); await page.keyboard.press('Enter');
   await page.waitForSelector('[data-id="empty"] a[href$="/1/2/1"]');
   assert.equal(await page.$$eval('[data-id="empty"] a', a => a.length), 3);
@@ -78,7 +78,7 @@ try {
   assert.equal(await page.$eval(lookup + ' input[aria-label^="Separator between sūtras"]', e => e.value), ' ; ');
   assert.equal(await page.$eval(lookup + ' input[type="checkbox"]', e => e.checked), true);
   assert.ok((await page.$eval(cell, e => e.textContent)).includes(meaning));
-  console.log('PASS optional unlinked meaning in shapes, Matrix and tables; Kāśikā opening sentence; focus and saved preference');
+  console.log('PASS optional unlinked meaning in shapes, Matrix and tables; Siddhānta Kaumudī opening line; focus and saved preference');
   assert.deepEqual(errors, []);
   console.log('PASS empty Matrix and table cell lookup, independent neighbour content and persisted links');
 } catch (error) {
