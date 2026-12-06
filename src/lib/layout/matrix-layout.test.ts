@@ -1403,7 +1403,7 @@ test("long Sanskrit content reaches the width cap and increases row height", () 
   assertClean(result);
 });
 
-test("standard Matrix leaf siblings share one content-safe height within their parent", () => {
+test("standard Matrix stacked siblings use their own content-safe heights", () => {
   const paragraph = "अथातो धर्मजिज्ञासा संस्कृतव्याकरणस्य विस्तीर्णविवरणम् ".repeat(12).trim();
   const { nodes, edges } = buildTree([
     { id: "root", parentId: null, text: "व्याकरणम्" },
@@ -1421,10 +1421,28 @@ test("standard Matrix leaf siblings share one content-safe height within their p
   const category = cells.get("category")!;
   const gap = MATRIX_DENSITY_SETTINGS[result.density].cellGap;
 
-  assert.ok(siblingHeight > MATRIX_DENSITY_SETTINGS.comfortable.minRowHeight * 2);
-  siblings.forEach((cell) => assert.equal(cell.height, siblingHeight));
-  assert.equal(category.height, siblingHeight * siblings.length + gap * (siblings.length - 1));
+  assert.ok(cells.get("long")!.height > siblingHeight * 2);
+  siblings.forEach((cell) => assert.equal(cell.height, cell.requiredHeight));
+  assert.equal(category.height, siblings.reduce((sum, cell) => sum + cell.height, 0) + gap * (siblings.length - 1));
   assertClean(result);
+});
+
+test("an explicit 100px stacked cell is not enlarged by a 288px sibling", () => {
+  for (const compositionMode of [undefined, "oriented"] as const) {
+    const { nodes, edges } = buildTree([
+      { id: "root", parentId: null, compositionMode },
+      { id: "group", parentId: "root" },
+      { id: "short", parentId: "group", matrixHeight: 100 },
+      { id: "tall", parentId: "group", matrixHeight: 288 },
+      { id: "next", parentId: "root" },
+    ]);
+    const result = computeMatrixLayout("root", buildHierarchy(nodes, edges), new Map(nodes.map(node => [node.id, node])));
+    const cells = new Map(result.cells.map(cell => [cell.nodeId, cell]));
+    assert.equal(cells.get("short")!.height, 100);
+    assert.equal(cells.get("tall")!.height, 288);
+    assert.equal(cells.get("group")!.height, 388 + MATRIX_DENSITY_SETTINGS[result.density].cellGap);
+    assertClean(result);
+  }
 });
 
 test("collapsed and hidden descendants do not create table rows", () => {
