@@ -2009,6 +2009,38 @@ export function RichTextEditor({
   const toggleBold = useCallback(() => toggleInlineMark("bold"), [toggleInlineMark]);
   const toggleItalic = useCallback(() => toggleInlineMark("italic"), [toggleInlineMark]);
   const toggleUnderline = useCallback(() => toggleInlineMark("underline"), [toggleInlineMark]);
+
+  useEffect(() => {
+    if (!editor || !editable || !tableCellText) return;
+    const element = editor.view.dom;
+    const handleCellBold = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || !editor.isEditable
+        || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey
+        || event.key.toLowerCase() !== "b") return;
+      const ranges = currentTextSelectionRanges();
+      // Ordinary text selections keep TipTap's native shortcut. A cell caret
+      // and retained selections use the same scope as the cell's Bold button.
+      if (!editor.state.selection.empty && additiveSelectionRangesRef.current.length === 0) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.repeat) return;
+      const state = selectedMarkValue(editor, "bold", undefined,
+        ranges.length ? ranges : [{ from: 0, to: editor.state.doc.content.size }]);
+      const caret = ranges.length === 0 && editor.state.selection.empty
+        ? editor.state.selection.from : null;
+      applySelectionCommand(chain => {
+        const formatted = state === "present" ? chain.unsetMark("bold") : chain.setMark("bold");
+        if (caret === null) return formatted;
+        // Formatting the whole cell must not leave its contents selected:
+        // continue typing at the original caret with the new bold state.
+        const restored = formatted.setTextSelection(caret);
+        return state === "present" ? restored.unsetMark("bold") : restored.setMark("bold");
+      });
+    };
+    element.addEventListener("keydown", handleCellBold, true);
+    return () => element.removeEventListener("keydown", handleCellBold, true);
+  }, [applySelectionCommand, currentTextSelectionRanges, editable, editor, tableCellText]);
+
   const toggleSuperscript = useCallback(() => {
     if (!editor) return;
     const state = selectedMarkValue(
