@@ -4,9 +4,9 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-export function TextToolGroup({ docked, label, children }: { docked: boolean; label: string; children: ReactNode }) {
+export function TextToolGroup({ docked, label, children, first = false }: { docked: boolean; label: string; children: ReactNode; first?: boolean }) {
   if (!docked) return <>{children}</>;
-  return <section aria-label={label} className="w-full min-w-0 border-b border-border/60 pb-3 last:border-0">
+  return <section aria-label={label} style={first ? { order: -1 } : undefined} className="w-full min-w-0 border-b border-border/60 pb-3 last:border-0">
     <h3 className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</h3>
     <div className="flex min-w-0 flex-wrap items-center gap-1">{children}</div>
   </section>;
