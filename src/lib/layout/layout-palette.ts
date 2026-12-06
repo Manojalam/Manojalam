@@ -228,6 +228,11 @@ export function buildLayoutVisualStyles(
   const branchLightness = mode === "matrix"
     ? DEFAULT_LAYOUT_BRANCH_LIGHTNESS
     : scheme.lightness;
+  const singleColor = colorPattern === "single";
+  const singleFill = singleColor
+    ? layoutBranchAnchorColor(scheme, 0, branchCount, layoutStartColor,
+        colorPattern, layoutEndColor, branchLightness)
+    : undefined;
   const borderTreatment = rootData.layoutBorderTreatment;
   const borderLineStyle = layoutBorderLineStyle(rootData.layoutBorderStyle);
   const borderWidthValue = rootData.layoutBorderWidth;
@@ -245,11 +250,12 @@ export function buildLayoutVisualStyles(
     const fillAnchor = fillAnchors.get(nodeId);
     const manualColor = fillAnchor?.depth === depth ? fillAnchor.color : undefined;
     if (nodeId === rootId) {
-      const manualColors = manualColor
-        ? radialSectorColors(scheme, 0, 1, 0, 1, manualColor, manualColor)
+      const rootFill = manualColor ?? singleFill;
+      const rootColors = rootFill
+        ? radialSectorColors(scheme, 0, 1, 0, 1, rootFill, rootFill)
         : null;
-      const fillColor = manualColors?.fill ?? scheme.rootFill;
-      const coordinatedBorder = manualColors?.border ?? scheme.rootBorder;
+      const fillColor = rootColors?.fill ?? scheme.rootFill;
+      const coordinatedBorder = rootColors?.border ?? scheme.rootBorder;
       styles.set(nodeId, {
         rootId,
         mode,
@@ -257,7 +263,10 @@ export function buildLayoutVisualStyles(
         depth,
         branchIndex: -1,
         fillColor,
-        ...(!manualColors && mode === "matrix"
+        ...(singleColor && !manualColor
+          ? layoutMetallicEffect(colorPattern, 0, branchCount, layoutStartColor)
+          : {}),
+        ...(!rootColors && mode === "matrix"
           ? {
               fillGradient: layoutRootPaletteGradient(
                 scheme,
@@ -276,7 +285,7 @@ export function buildLayoutVisualStyles(
           depth
         ),
         textColor: automaticLayoutTextColor(
-          manualColors?.text ?? (mode === "matrix"
+          rootColors?.text ?? (mode === "matrix"
             ? uniformLayoutTextColor(layoutRootPaletteColors(scheme, branchCount,
                 layoutStartColor, colorPattern, layoutEndColor, branchLightness))
             : scheme.rootText),
@@ -322,7 +331,7 @@ export function buildLayoutVisualStyles(
       fillAnchor || matrixDepthBand ? 0 : Math.max(0, info?.siblingIndex ?? 0),
       fillAnchor || matrixDepthBand ? 1 : Math.max(1, parentChildren.length),
       branchBaseColor,
-      manualColor,
+      manualColor ?? (singleColor ? branchBaseColor : undefined),
       !!fillAnchor,
       matrixDepthBand && !fillAnchor
     );
@@ -425,6 +434,12 @@ export function applyScopedLayoutPalette(nodes: Node[], edges: Edge[], hierarchy
   const scopeIds = new Set(getLayoutOwnedSubtree(targetId, hierarchy, nodes));
   const branch = target.rootId !== targetId;
   const inherited = Object.fromEntries(PALETTE_FIELDS.map((field) => [field, target.inheritedData[field]]));
+  // Choosing one color explicitly replaces existing fill exceptions in this
+  // scope, including a custom header. Keep authored text and borders intact.
+  const resetSingleFills = target.mode === "matrix"
+    && layoutColorPattern(patch.layoutColorPattern
+      ?? inherited.layoutColorPattern ?? inherited.matrixRowColorPattern) === "single"
+    && ("layoutColorPattern" in patch || "layoutStartColor" in patch || "layoutColorScheme" in patch);
   const prepared = nodes.map((node) => {
     if (!scopeIds.has(node.id)) return node;
     const data = (node.data ?? {}) as Record<string, unknown>;
@@ -432,6 +447,7 @@ export function applyScopedLayoutPalette(nodes: Node[], edges: Edge[], hierarchy
     return { ...node, data: {
       ...(resetText ? reclaimAutomaticTextColor(data) : data),
       ...(options.resetOverrides ? { layoutAutoFill: undefined, layoutAutoBorder: undefined, layoutAutoText: undefined, ...(node.id !== targetId ? { layoutPaletteScope: undefined } : {}) } : {}),
+      ...(resetSingleFills ? { layoutAutoFill: undefined, ...(node.id !== targetId ? { layoutPaletteScope: undefined } : {}) } : {}),
       ...(options.resetBorderOverrides ? { layoutAutoBorder: undefined } : {}),
       ...(options.resetTextOverrides ? { layoutAutoText: undefined } : {}),
       ...(node.id === targetId ? { ...inherited, ...patch, ...(branch ? { layoutPaletteScope: true } : {}), layoutTextColorVersion: LAYOUT_TEXT_COLOR_VERSION } : {}),
