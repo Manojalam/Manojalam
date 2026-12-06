@@ -88,6 +88,8 @@ import { boardColorCssValue } from "@/lib/canvas/board-colors";
 import { boardTextureStyle } from "@/lib/canvas/board-textures";
 import { addBoardImages, rememberImageInsertionPoint } from "@/lib/canvas/add-board-images";
 import { plainTextToRichText } from "@/lib/canvas/rich-text-paste";
+import { normalizeWholeTextFormat } from "@/lib/canvas/whole-text-format";
+import { selectionNodeTextStylePatch, selectionNodeTextStyleValue, supportsSelectionTextStyle } from "@/lib/canvas/selection-text-style";
 import {
   isExternalNoteNode,
   preserveAttachedExternalNoteOffsets,
@@ -2105,6 +2107,28 @@ function VidyaCanvasInner({
         return;
       }
 
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") {
+        // A selected Matrix cell is an object, not an active text editor.
+        // Use the same whole-object formatting as the toolbar. Table cells
+        // handle their own shortcut inside their active editor.
+        const layersById = canvasLayerById(cs.layers);
+        const targets = cs.nodes.filter(node => cs.selectedNodeIds.includes(node.id)
+          && node.type !== "table" && !node.hidden
+          && !isNodeLocked(node, layersById)
+          && isCanvasItemLayerVisible(node, layersById)
+          && supportsSelectionTextStyle(node));
+        if (!targets.length) return;
+        e.preventDefault();
+        if (e.repeat) return;
+        const value = targets.every(node => selectionNodeTextStyleValue(node, "fontWeight") === "bold")
+          ? "normal" : "bold";
+        cs.pushHistory();
+        for (const node of targets) {
+          cs.updateNodeData(node.id, selectionNodeTextStylePatch(node, "fontWeight", value,
+            normalizeWholeTextFormat(node.data, "fontWeight", value)));
+        }
+        return;
+      }
       if (mod && e.key.toLowerCase() === "a") {
         // Ctrl/Cmd+A belongs to the board only. Text inputs and TipTap
         // editors were filtered above, so their native select-all remains
