@@ -31,8 +31,8 @@ try {
     await page.locator('[role="tab"]::-p-text(Sūtra lookup)').click();
     await page.waitForSelector(input);
     await page.focus(input);
-    const rect = await page.$eval(input, e => ({ top: e.getBoundingClientRect().top, bottom: e.getBoundingClientRect().bottom }));
-    assert.ok(rect.top >= 0 && rect.bottom < 500, 'lookup is visible at the top without scrolling');
+    const rect = await page.$eval(input, e => ({ top: e.getBoundingClientRect().top, bottom: e.getBoundingClientRect().bottom, viewportHeight: window.innerHeight }));
+    assert.ok(rect.top >= 0 && rect.bottom <= rect.viewportHeight, 'lookup remains visible in the inspector');
   };
   const insert = async selector => {
     assert.equal(await page.$eval(input, e => e === document.activeElement), true, 'lookup retains focus before next query');
@@ -46,18 +46,18 @@ try {
   const cell = (r,c) => '[data-id="table"] [role="group"][data-row="'+r+'"][data-column="'+c+'"]';
   await open(cell('r1','c1'));
   await page.click(lookup + ' input[type="checkbox"]');
-  await page.waitForFunction(() => document.querySelector('section[aria-label="Sūtra lookup"] [role="status"]')?.textContent.includes('Kāśikā — first sentence'));
+  await page.waitForFunction(() => document.querySelector('section[aria-label="Sūtra lookup"] [role="status"]')?.textContent.includes('Siddhānta Kaumudī — first line'));
   await page.select(lookup+' select', 'stay');
   await page.focus(input);
   await page.keyboard.type('1.2.13');
   await page.waitForSelector(lookup+' [role="option"]');
   await page.keyboard.press('Enter');
   await page.waitForSelector(cell('r1','c1')+' a[href$="/1/2/13"]');
-  assert.equal(await page.$eval(cell('r1','c1')+' [data-sutra-meaning]', e => e.textContent), 'लिङ्सिचावात्मनेपदेषु इति वर्तते।');
+  assert.equal(await page.$eval(cell('r1','c1')+' [data-sutra-meaning]', e => e.textContent), 'गमः परौ झलादी लिङ्सिचौ वा कितौ स्तः ।');
 
   assert.ok(await page.$(cell('r1','c1')+' a[href$="/1/2/13"]'), 'reported sutra retains its source link');
   assert.equal(await page.$eval(input, e => e === document.activeElement), true, 'fallback meaning keeps lookup focus');
-  console.log('PASS 1.2.13 inserts exactly the first Kāśikā sentence');
+  console.log('PASS 1.2.13 inserts exactly the first Siddhānta Kaumudī line');
   assert.equal(await page.$eval('[aria-label="Meaning below"]', e => e.getAttribute('aria-pressed')), 'true');
   assert.equal(await page.$eval('[aria-label="Meaning text size percent"]', e => e.value), '80');
   await page.locator('button::-p-text(Write my own)').click();
@@ -96,7 +96,7 @@ try {
   assert.ok(newRow, 'a new row is created after the last cell');
   await insert(cell(newRow,'c1'));
   for (const target of [cell('r1','c1'), cell('r1','c2'), cell('r2','c1'), cell('r2','c2'), cell(newRow,'c1')]) {
-    assert.ok((await page.$eval(target, e => e.textContent)).includes('ङितो इत्येव।'), 'meaning stays in the same cell before advancing');
+    assert.ok((await page.$eval(target, e => e.textContent)).includes('ङितो लस्य परस्मैपदमिकारान्तं यत्तस्य लोपः स्यात् ।'), 'meaning stays in the same cell before advancing');
   }
   await page.click(lookup + ' input[type="checkbox"]');
   console.log('PASS across traversal, new row creation and uninterrupted lookup focus');
@@ -122,19 +122,20 @@ try {
   await insert('[data-id="next-matrix"]');
   console.log('PASS Matrix sibling advance');
   await page.setRequestInterception(true);
-  page.on('request', request => request.url().endsWith('/sanskrit/kashika-openings.json')
-    ? request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { '3.4.100': 'Unwanted commentary' }, sources: { '3.4.100': 'kashika' } }) }) : request.continue());
+  page.on('request', request => request.url().endsWith('/sanskrit/siddhanta-kaumudi-openings.json')
+    ? request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { '3.4.100': 'Unwanted old source meaning' }, sources: { '3.4.100': 'kashika-first-sentence' } }) }) : request.continue());
   await page.click(lookup + ' input[type="checkbox"]');
-  await page.waitForFunction(() => document.querySelector('section[aria-label="Sūtra lookup"] [role="status"]')?.textContent.includes('Kāśikā — first sentence'));
+  await page.waitForFunction(() => document.querySelector('section[aria-label="Sūtra lookup"] [role="status"]')?.textContent.includes('Siddhānta Kaumudī — first line'));
   await page.focus(input);
   await insert('[data-id="next-matrix"]');
   assert.ok((await page.$eval(lookup+' [role="status"]', e => e.textContent)).includes('without a meaning'), 'missing sources insert the sutra and explain the omission');
-  assert.ok(!(await page.$eval('[data-id="next-matrix"]', e => e.textContent)).includes('Unwanted commentary'), 'cached commentary data is rejected');
+  assert.ok(!(await page.$eval('[data-id="next-matrix"]', e => e.textContent)).includes('Unwanted old source meaning'), 'cached Kāśikā data is not inserted as Siddhānta Kaumudī');
   console.log('PASS absent meanings do not block insertion');
   await page.waitForFunction(() => document.body.innerText.includes('Saved on this device'));
   await page.reload({ waitUntil: 'networkidle0' });
   await open(cell('r1','c1'));
   assert.equal(await page.$eval('[aria-label="Meaning text size percent"]', e => e.value), '70');
+  assert.ok((await page.$eval(cell('r1','c1'), e => e.textContent)).includes('My short meaning'), 'source loading and reload preserve previously inserted custom text');
   assert.ok(await page.$eval(cell('r1','c1'), e => [...e.querySelectorAll('span')].some(s => s.textContent === 'Meaning below' && !!s.style.fontSize)), 'meaning formatting persists');
   await page.locator('button::-p-text(Write my own)').click();
   await page.focus(input); await page.keyboard.type('1.2.13'); await page.keyboard.press('Enter');
