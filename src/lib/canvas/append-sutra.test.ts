@@ -6,7 +6,7 @@ const second = {text:"३.२.१२३ वर्तमाने लट्",href
 test("optional meaning stays outside the source link and escapes markup", () => {
   const result = appendSutra(undefined, { ...first, meaning: "अर्थः <test> & text" });
   assert.equal(result.text, `${first.text}\nअर्थः <test> & text`);
-  assert.ok(result.richText?.includes('</a><br><span style="font-size: 80%">अर्थः &lt;test&gt; &amp; text</span>'));
+  assert.ok(result.richText?.includes('</a><br><span data-sutra-meaning="true" data-sutra-meaning-scale="80" style="font-size: 80%">अर्थः &lt;test&gt; &amp; text</span>'));
   assert.ok(!result.richText?.endsWith("<br>"));
   assert.equal((result.richText?.match(/<a /g) ?? []).length, 1);
   const next = appendSutra(result, second);
@@ -16,7 +16,7 @@ test("optional meaning stays outside the source link and escapes markup", () => 
 test("meaning can sit beside the sutra with its own smaller size", () => {
   const result = appendSutra(undefined, { ...first, meaning: "My meaning", meaningPosition: "beside", meaningScale: 70 });
   assert.equal(result.text, `${first.text} — My meaning`);
-  assert.ok(result.richText?.includes('</a> — <span style="font-size: 70%">My meaning</span>'));
+  assert.ok(result.richText?.includes('</a> — <span data-sutra-meaning="true" data-sutra-meaning-scale="70" style="font-size: 70%">My meaning</span>'));
 });
 test("empty value receives first result without a comma",()=>assert.deepEqual(appendSutra(undefined,first),{...first,richText:`<a href="${first.href}" target="_blank" rel="noopener noreferrer">${first.text}</a>`}));
 

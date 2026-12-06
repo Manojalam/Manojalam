@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useId, useRef, useState, useCallback, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useEditor, EditorContent } from "@tiptap/react";
+import { sutraMeaningFontSize } from "@/lib/canvas/sutra-meaning-size";
 import { sutraOccurrences } from "@/lib/canvas/sutra-occurrences";
 import { Extension, Mark, mergeAttributes, type Editor, type Command } from "@tiptap/core";
 import { ParagraphLayout, PARAGRAPH_FIELDS, PARAGRAPH_KEYS, paragraphValue, adjustParagraphIndent } from "@/lib/canvas/paragraph-layout";
@@ -1645,11 +1646,8 @@ export function RichTextEditor({
         if (!entry) { detail.onResult("The text changed. Reopen Add/edit sūtrārtha to select it again."); return; }
         const marks = editor.state.doc.resolve(entry.to).nodeBefore?.marks.filter(mark => mark.type.name !== "link").map(mark => mark.toJSON()) ?? [];
         const textStyle = marks.find(mark => mark.type === "textStyle")?.attrs ?? {};
-        const base = parseFloat(getComputedStyle(element).fontSize) || 16;
-        const size = String(textStyle.fontSize ?? "");
-        const sutraSize = size.endsWith("px") ? parseFloat(size) : size.endsWith("%") ? base * parseFloat(size) / 100 : base;
         const scale = Math.max(50, Math.min(100, detail.meaningScale));
-        const meaningMarks = [...marks.filter(mark => mark.type !== "textStyle"), { type: "textStyle", attrs: { ...textStyle, fontSize: `${sutraSize * scale / 100}px`, sutraMeaning: true, sutraMeaningScale: scale } }];
+        const meaningMarks = [...marks.filter(mark => mark.type !== "textStyle"), { type: "textStyle", attrs: { ...textStyle, fontSize: sutraMeaningFontSize(textStyle.fontSize, scale), sutraMeaning: true, sutraMeaningScale: scale } }];
         const meaning = detail.meaning.trim();
         const wasEditable = editor.isEditable;
         state.pushHistory();
@@ -1690,10 +1688,7 @@ export function RichTextEditor({
         const betweenLinks = range.from === range.to && !(before && before === after);
         const delimiter = detail.delimiter ?? ", ";
         const textStyle = marks.find(mark => mark.type === "textStyle")?.attrs ?? {};
-        const inheritedSize = parseFloat(getComputedStyle(editor.view.dom).fontSize) || 16;
-        const specifiedSize = String(textStyle.fontSize ?? "");
-        const sutraSize = specifiedSize.endsWith("px") ? parseFloat(specifiedSize) : specifiedSize.endsWith("em") ? parseFloat(specifiedSize) * inheritedSize : specifiedSize.endsWith("%") ? parseFloat(specifiedSize) / 100 * inheritedSize : inheritedSize;
-        const meaningMarks = [...marks.filter(mark => mark.type !== "textStyle"), { type: "textStyle", attrs: { ...textStyle, fontSize: `${sutraSize * Math.max(50, Math.min(100, detail.meaningScale ?? 80)) / 100}px`, sutraMeaning: true, sutraMeaningScale: detail.meaningScale ?? 80 } }];
+        const meaningMarks = [...marks.filter(mark => mark.type !== "textStyle"), { type: "textStyle", attrs: { ...textStyle, fontSize: sutraMeaningFontSize(textStyle.fontSize, detail.meaningScale ?? 80), sutraMeaning: true, sutraMeaningScale: detail.meaningScale ?? 80 } }];
         chain.insertContent([
           ...(betweenLinks && (before || precedingMeaning) && delimiter ? [{ type: "text", text: delimiter, marks }] : []),
           { type: "text", text: detail.value, marks: [...marks, { type: "link", attrs: { href: detail.href, target: "_blank", rel: "noopener noreferrer" } }] },

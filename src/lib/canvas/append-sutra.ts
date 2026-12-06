@@ -13,7 +13,7 @@ export function linkedFieldHtml(value: { text: string; href?: string; richText?:
 export function appendSutra(current: CardFieldValues[string] | undefined, next: { text: string; href: string; delimiter?: string; meaning?: string; meaningPosition?: "below" | "beside"; meaningScale?: number }): CardFieldValues[string] {
   const { delimiter = ", ", meaning, meaningPosition = "below", meaningScale = 80, ...value } = next;
   const text = meaning ? `${value.text}${meaningPosition === "beside" ? " — " : "\n"}${meaning}` : value.text;
-  const html = `${linkedFieldHtml(value)}${meaning ? `${meaningPosition === "beside" ? " — " : "<br>"}<span style="font-size: ${Math.max(50, Math.min(100, meaningScale))}%">${escape(meaning)}</span>` : ""}`;
+  const html = `${linkedFieldHtml(value)}${meaning ? `${meaningPosition === "beside" ? " — " : "<br>"}<span data-sutra-meaning="true" data-sutra-meaning-scale="${Math.max(50, Math.min(100, meaningScale))}" style="font-size: ${Math.max(50, Math.min(100, meaningScale))}%">${escape(meaning)}</span>` : ""}`;
   if (!current?.text.trim()) return { ...current, ...value, text, richText: html };
   const previous = linkedFieldHtml(current);
   return {
