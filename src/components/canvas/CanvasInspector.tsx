@@ -209,6 +209,7 @@ import {
   normalizeTextCalloutAnchor,
   normalizeTextCalloutDirection,
   normalizeTextFrameStyle,
+  textCalloutBorderColorPatch,
 } from "@/lib/canvas/text-callout";
 import { normalizeTextCalloutOwnerAnchor } from "@/lib/canvas/node-note";
 import { supportsShapeTransform } from "@/lib/canvas/shape-transform";
@@ -1078,6 +1079,14 @@ export function fieldPatch(data: Record<string, unknown>, key: string, value: un
   }
   let patch: Record<string, unknown>;
   if (isParagraphField(key)) patch = paragraphFormatPatch(data, key, value);
+  else if (key === "borderColor") patch = {
+    borderColor: value,
+    ...textCalloutBorderColorPatch(
+      data.matrixCell === true ? undefined : data.textFrameStyle,
+      resolveBorderWidth(data),
+      value
+    ),
+  };
   else if (key === "fontSize") patch = normalizeWholeBoxFontSize(data, Number(value));
   else if (key === "textHighlightColor") patch = normalizeWholeTextHighlight(data, value);
   else if (key === "textVerticalAlign") patch = {

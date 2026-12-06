@@ -65,13 +65,8 @@ export function TextCalloutSurface({
     strokeLinejoin: "round" as const,
     strokeLinecap: "round" as const,
   };
-  const selectionOutline = {
-    fill: "none",
-    stroke: "#4262ff",
-    strokeWidth: 2,
-    strokeDasharray: "4 3",
-    vectorEffect: "non-scaling-stroke" as const,
-  };
+  // TextBlockNode's resize box and pointer handle show selection. A second
+  // stroke on this same path would cover the border while its color is edited.
   const thoughtBody = textFrameBodyBox("thought", direction);
   const dots = thoughtDots(direction);
   const speechPath = speechBubblePath(direction, size, tailTip);
@@ -113,7 +108,6 @@ export function TextCalloutSurface({
               d={speechPath}
               {...outline}
             />
-            {selected && <path data-export-ignore d={speechPath} {...selectionOutline} />}
           </>
         ) : (
           <>
@@ -128,16 +122,6 @@ export function TextCalloutSurface({
             {dots.map((dot, index) => (
               <circle key={index} {...dot} {...outline} />
             ))}
-            {selected && (
-              <rect
-                x={thoughtBody.x}
-                y={thoughtBody.y}
-                width={thoughtBody.width}
-                height={thoughtBody.height}
-                rx="14"
-                {...selectionOutline}
-              />
-            )}
           </>
         )}
       </svg>
