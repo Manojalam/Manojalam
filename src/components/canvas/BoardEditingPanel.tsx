@@ -3,6 +3,7 @@
 import { useCallback, useEffect } from "react";
 import { ContentCollapseControls } from "./ContentCollapseControls";
 import { CellSutraLookup } from "./CellSutraLookup";
+import { BoardSutraMeaningSize } from "./BoardSutraMeaningSize";
 import { Pin, X, Lock, Unlock, Trash2 } from "lucide-react";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
@@ -166,7 +167,7 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
     </header>
     {auxiliary && <div className="min-h-0 flex-1 overflow-y-auto"><LayoutPanel /><CanvasLayersPanel /></div>}
     {ui.boardPanel === "board" && !auxiliary && <div className="min-h-0 flex-1 overflow-y-auto"><CanvasInspector boardOnly /></div>}
-    {editing && activeTab === "sutra" && <div id="properties-sutra" role="tabpanel" aria-label="Sūtra lookup" className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><CellSutraLookup /></div>}
+    {editing && activeTab === "sutra" && <div id="properties-sutra" role="tabpanel" aria-label="Sūtra lookup" className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><BoardSutraMeaningSize /><CellSutraLookup /></div>}
     <div id="properties-template" role="tabpanel" aria-label="Template" className={editing && activeTab === "template" ? "min-h-0 flex-1 overflow-y-auto" : "hidden"}>
       <TemplateLauncher />
       {card && !cell && <button className="m-2 flex shrink-0 items-center gap-1 text-xs" aria-label="Keep this template open" aria-pressed={!!ui.pinnedCardNodeId} onClick={() => useUIStore.setState({ pinnedCardNodeId: ui.pinnedCardNodeId ? null : card.id })}><Pin size={12} />Keep open while copying</button>}
