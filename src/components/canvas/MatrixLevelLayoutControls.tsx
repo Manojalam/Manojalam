@@ -91,7 +91,7 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
         Size from final children
       </label>
       {leafSizing && <div className="space-y-2 rounded border border-primary p-2 text-[10px]">
-        <p>Final cells use these exact sizes. Parents span their children plus gaps. Overall size follows automatically.</p>
+        <p>Final cells use these sizes. Parents span their children plus gaps. Stretch can extend the last cell across missing columns; heights stay exact.</p>
         {(["Width", "Height", "Gap"] as const).map(name => {
           const key = `matrixLeaf${name}`;
           const value = root?.data[key];
@@ -103,7 +103,7 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
               onCommit={value => setLeafSizing({ [key]: value })} />
           </label>;
         })}
-        <p>Applies to final children at every depth, including new cells. Unequal branches keep their natural sizes.</p>
+        <p>Applies to final children at every depth, including new cells. Use Stretch to fill missing columns, or Empty slots to keep exact widths.</p>
       </div>}
       {selectedDepth !== undefined && <p className="text-[10px] font-medium text-primary">Selected cell: {selectedDepth === 0 ? "Parent / root" : label(String(selectedDepth - 1))}</p>}
       <button type="button" className="w-full rounded border border-primary bg-primary/10 p-2 text-[10px] text-primary"

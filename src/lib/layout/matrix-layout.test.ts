@@ -3837,3 +3837,28 @@ test("folded final cells retain exact dimensions and zero gaps", () => {
     assertClean(result);
   }
 });
+
+
+test("explicit Stretch spans missing columns in final-child sizing without increasing heights", () => {
+  for (const mode of ["stretch", "empty"] as const) {
+    for (const folded of [false, true]) {
+      const fixture = buildTree([
+        { id: "root", parentId: null, childFlow: "column", incompleteRowMode: mode },
+        { id: "short", parentId: "root", matrixWidth: 180 },
+        { id: "shortLeaf", parentId: "short" },
+        { id: "deep", parentId: "root", matrixWidth: 180 },
+        { id: "middle", parentId: "deep", matrixWidth: 180 },
+        { id: "a", parentId: "middle" }, { id: "b", parentId: "middle" },
+      ]);
+      const nodes = fixture.nodes.map(node => node.id === "root" ? { ...node, data: { ...node.data,
+        matrixSizingMode: "children", matrixLeafWidth: 320, matrixLeafHeight: 100, matrixLeafGap: 6,
+        ...(folded ? { layoutFoldCount: 2 } : {}),
+      } } : node);
+      const result = computeMatrixLayout("root", buildHierarchy(nodes, fixture.edges), new Map(nodes.map(node => [node.id, node])));
+      const leaf = result.cells.find(cell => cell.nodeId === "shortLeaf")!;
+      assert.equal(leaf.width, mode === "stretch" ? 506 : 320);
+      for (const id of ["shortLeaf", "a", "b"]) assert.equal(result.cells.find(cell => cell.nodeId === id)!.height, 100);
+      assertClean(result);
+    }
+  }
+});
