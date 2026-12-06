@@ -57,6 +57,17 @@ export interface LayoutPaletteResult {
   edges: Edge[];
 }
 
+/** Matrix level colors are local fill overrides, indexed from the chart root. */
+export function matrixLevelFillColors(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).flatMap(([key, color]) => {
+    const depth = Number(key);
+    return /^\d+$/.test(key) && Number.isSafeInteger(depth)
+      && typeof color === "string" && color.trim()
+      ? [[String(depth), color.trim()]] : [];
+  }));
+}
+
 export interface DescendantFillOverrideReset {
   nodes: Node[];
   resetNodeIds: string[];
@@ -166,6 +177,11 @@ type ManualFillAnchor = {
   depth: number;
 };
 
+type MatrixLevelFillContext = {
+  rootDepth: number;
+  colors: Record<string, string>;
+};
+
 function layoutAnchorColor(value: unknown): string | null {
   const color = typeof value === "string" ? value.trim() : "";
   if (/^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(color)) return color;
@@ -197,7 +213,8 @@ function manualFillAnchors(
   rootId: string,
   hierarchy: Hierarchy,
   nodes: readonly Node[],
-  mode: LayoutMode
+  mode: LayoutMode,
+  levelFills?: MatrixLevelFillContext
 ): { anchors: Map<string, ManualFillAnchor>; localBaselineAnchors: Map<string, ManualFillAnchor | null> } {
   const dataById = new Map(nodes.map((node) => [
     node.id,
@@ -213,11 +230,15 @@ function manualFillAnchors(
     visited.add(nodeId);
     const depth = Math.max(0, (hierarchy.get(nodeId)?.depth ?? rootDepth) - rootDepth);
     const data = dataById.get(nodeId) ?? {};
-    const manualColor = manualLayoutFillColor(data);
-    const anchor = manualColor ? { color: manualColor, depth } : inherited;
-    if (anchor) anchors.set(nodeId, anchor);
     const cellOnly = mode === "matrix" && data.layoutFillScope === "cell";
     const previousColor = cellOnly ? layoutAnchorColor(data.layoutDescendantFillColor) : null;
+    const manualColor = manualLayoutFillColor(data);
+    const levelDepth = (hierarchy.get(nodeId)?.depth ?? rootDepth) - (levelFills?.rootDepth ?? rootDepth);
+    // Reclaiming a manual parent for a level fill changes only its fill. Its
+    // previous anchor still supplies the border/backdrop and descendant shades.
+    const baselineColor = previousColor && levelFills?.colors[String(levelDepth)] ? previousColor : null;
+    const anchor = manualColor || baselineColor ? { color: (manualColor ?? baselineColor)!, depth } : inherited;
+    if (anchor) anchors.set(nodeId, anchor);
     const descendantAnchor = cellOnly
       ? previousColor ? { color: previousColor, depth } : inherited
       : anchor;
@@ -238,13 +259,18 @@ export function buildLayoutVisualStyles(
   hierarchy: Hierarchy,
   mode: LayoutMode,
   schemeId: RadialColorScheme,
-  nodes: readonly Node[] = []
+  nodes: readonly Node[] = [],
+  inheritedLevelFills?: MatrixLevelFillContext
 ): Map<string, LayoutVisualStyle> {
   const scheme = radialColorScheme(schemeId);
   const rootDepth = hierarchy.get(rootId)?.depth ?? 0;
   const branches = branchIndexes(rootId, hierarchy);
   const branchCount = Math.max(1, hierarchy.get(rootId)?.childIds.length ?? 0);
   const rootData = (nodes.find((node) => node.id === rootId)?.data ?? {}) as Record<string, unknown>;
+  const levelFills = mode === "matrix" ? inheritedLevelFills ?? {
+    rootDepth,
+    colors: matrixLevelFillColors(rootData.matrixLevelFillColors),
+  } : undefined;
   const layoutStartColor = typeof rootData.layoutStartColor === "string"
     ? rootData.layoutStartColor
     : undefined;
@@ -268,7 +294,7 @@ export function buildLayoutVisualStyles(
   const borderLineStyle = layoutBorderLineStyle(rootData.layoutBorderStyle);
   const borderWidthValue = rootData.layoutBorderWidth;
   const textTreatment = layoutTextTreatment(rootData.layoutTextTreatment);
-  const { anchors: fillAnchors, localBaselineAnchors } = manualFillAnchors(rootId, hierarchy, nodes, mode);
+  const { anchors: fillAnchors, localBaselineAnchors } = manualFillAnchors(rootId, hierarchy, nodes, mode, levelFills);
   const localBaselineFills = new Map<string, string>();
   const styles = new Map<string, LayoutVisualStyle>();
   const layoutNodeIds = nodes.length
@@ -439,12 +465,32 @@ export function buildLayoutVisualStyles(
       }
       if (nested) continue;
       const data = nodes.find((node) => node.id === id)?.data as Record<string, unknown>;
-      const scoped = buildLayoutVisualStyles(id, hierarchy, mode, selectedLayoutColorScheme(data.layoutColorScheme ?? schemeId), nodes);
+      const scoped = buildLayoutVisualStyles(id, hierarchy, mode, selectedLayoutColorScheme(data.layoutColorScheme ?? schemeId), nodes, levelFills);
       for (const [nodeId, style] of scoped) {
         const original = styles.get(nodeId);
         if (!original) continue;
         styles.set(nodeId, { ...style, rootId, depth: original.depth, fontSize: original.fontSize });
       }
+    }
+
+    // Apply level fills last so scoped palettes cannot replace a chart-level
+    // choice. They never become branch anchors or recolor the shared borders.
+    const dataById = new Map(nodes.map(node => [node.id, node.data]));
+    for (const [nodeId, style] of inheritedLevelFills ? [] : styles) {
+      const color = levelFills?.colors[String(style.depth)];
+      if (!color || dataById.get(nodeId)?.layoutAutoFill === false) continue;
+      styles.set(nodeId, {
+        ...style,
+        paletteFillColor: style.fillColor,
+        fillColor: color,
+        fillGradient: undefined,
+        textColor: automaticLayoutTextColor(
+          uniformLayoutTextColor([color], style.textColor),
+          color,
+          textTreatment,
+          style.depth
+        ),
+      });
     }
   }
 
@@ -621,7 +667,7 @@ export function applyLayoutPalette(
       data: {
         ...data,
         color: borderColor,
-        background: fillMatrixGaps ? "transparent" : `color-mix(in srgb, ${rootStyle.fillColor} 8%, transparent)`,
+        background: fillMatrixGaps ? "transparent" : `color-mix(in srgb, ${rootStyle.paletteFillColor ?? rootStyle.fillColor} 8%, transparent)`,
         ...(uniformBorder ? {
           matrixGridLines: recolorLines(data.matrixGridLines as FrameNodeData["matrixGridLines"]),
           matrixHierarchyLines: recolorLines(data.matrixHierarchyLines as FrameNodeData["matrixHierarchyLines"]),
