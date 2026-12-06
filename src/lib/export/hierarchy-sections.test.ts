@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Edge, Node } from "@xyflow/react";
+import { buildMatrixFrameNodes } from "../layout/matrix-frames";
 
 import {
   compactHierarchyPlacement,
@@ -363,6 +364,122 @@ test("plans divided Matrix folds with their selectable native root frames", () =
     { x: 0, y: 0, width: 240, height: 248 },
     { x: 300, y: 0, width: 240, height: 248 },
   ]);
+});
+
+test("exports combined Matrix header and body frames without duplicating headers or spanning folds", () => {
+  for (const fillGaps of [false, true]) {
+    const { nodes: legacyNodes, edges } = exactMatrixFoldFixture("divided");
+    const nodes = legacyNodes.filter((node) => node.type !== "frame");
+    Object.assign(nodes[0].data, {
+      matrixBorderFillGaps: fillGaps,
+      matrixCellRole: "header",
+      matrixFoldSections: [
+        { x: 0, y: 48, width: 240, height: 200, repeatedCells: [] },
+        {
+          x: 300, y: 48, width: 240, height: 200,
+          repeatedCells: [{ sourceNodeId: "root", role: "header", x: 300, y: 0, width: 240, height: 48 }],
+        },
+      ],
+    });
+    const frames = buildMatrixFrameNodes(nodes, "root");
+    assert.equal(frames.length, 2, "each fold uses one frame for its header and body");
+    const board = [...nodes, ...frames];
+    const before = structuredClone(board);
+    const plan = resolveHierarchySectionExportPlan("root", board, edges);
+    assert.ok(plan);
+    assert.equal(plan.folds.length, 2);
+    assert.deepEqual(plan.folds[0].nodeIds, ["root", "branch-a", "matrix-frame-root-0"]);
+    assert.deepEqual(plan.folds[1].nodeIds, ["branch-b", "matrix-frame-root-1"]);
+    for (const [index, fold] of plan.folds.entries()) {
+      assert.equal(fold.headerOverlay, undefined, "the native header must not be painted twice");
+      assert.ok(fold.bounds.y <= 0, "the header is included in the exported bounds");
+      assert.ok(fold.bounds.y + fold.bounds.height >= 248, "the whole body is included");
+      assert.ok(fold.bounds.width < 300, "the neighboring fold is outside this export");
+      assert.equal(fold.nodeIds.some((id) => id === `matrix-frame-root-${1 - index}`), false);
+    }
+    assert.deepEqual(board, before, "export planning does not change saved Matrix geometry");
+  }
+});
+
+test("continuous Matrix fold exports keep the shared header frame out of individual sections", () => {
+  for (const fillGaps of [false, true]) {
+    const { nodes: legacyNodes, edges } = exactMatrixFoldFixture("continuous");
+    const nodes = legacyNodes.filter((node) => node.type !== "frame");
+    Object.assign(nodes[0].data, { matrixBorderFillGaps: fillGaps, matrixCellRole: "header" });
+    const frames = buildMatrixFrameNodes(nodes, "root");
+    const headerFrames = frames.filter((frame) => typeof frame.data.matrixFoldSectionIndex !== "number");
+    assert.equal(headerFrames.length, 1, "one separate frame outlines the continuous shared header");
+    const plan = resolveHierarchySectionExportPlan("root", [...nodes, ...frames], edges);
+    assert.ok(plan);
+    assert.equal(plan.folds.length, 2);
+    for (const fold of plan.folds) {
+      assert.ok(fold.headerOverlay, "each fold receives its own localized header");
+      assert.equal(fold.headerOverlay.bounds.width, 240);
+      assert.equal(fold.nodeIds.includes(headerFrames[0].id), false);
+      assert.equal(fold.nodeIds.includes("root"), false);
+      assert.ok(fold.bounds.width < 300, "shared header geometry does not widen the exported fold");
+    }
+  }
+});
+
+test("localized continuous headers retain shared border paint, toggles, and transparent fills", () => {
+  const cases = [
+    { gaps: true, outer: true, color: "#e02424", density: "compact", width: 3, style: "solid" },
+    { gaps: true, outer: true, color: "transparent", density: "presentation", width: 6, style: "solid" },
+    { gaps: true, outer: false, color: "#e02424", density: "comfortable", width: 0, style: "dashed" },
+    { gaps: false, outer: true, color: "#e02424", density: "comfortable", width: 2.5, style: "dashed" },
+    { gaps: false, outer: false, color: "#e02424", density: "comfortable", width: 9, style: "dashed" },
+  ];
+  for (const scenario of cases) {
+    const { nodes: legacyNodes, edges } = exactMatrixFoldFixture("continuous");
+    const nodes = legacyNodes.filter((node) => node.type !== "frame");
+    Object.assign(nodes[0].data, {
+      matrixCellRole: "header",
+      matrixBorderFillGaps: scenario.gaps,
+      matrixOuterBorderVisible: scenario.outer,
+      matrixBorderColor: scenario.color,
+      matrixDensity: scenario.density,
+      layoutAutoBorder: false,
+      borderColor: "#000000",
+      borderWidth: 9,
+      borderStyle: "dashed",
+      layoutBorderWidth: 2.5,
+      fillColor: "transparent",
+      surfaceEffect: undefined,
+    });
+    const frames = buildMatrixFrameNodes(nodes, "root");
+    const plan = resolveHierarchySectionExportPlan("root", [...nodes, ...frames], edges);
+    assert.ok(plan);
+    for (const [index, fold] of plan.folds.entries()) {
+      const overlay = fold.headerOverlay!;
+      assert.equal(overlay.borderWidth, scenario.width);
+      assert.equal(overlay.borderStyle, scenario.style);
+      if (scenario.outer) assert.equal(overlay.borderColor, scenario.color);
+      else if (!scenario.gaps) assert.equal(overlay.borderColor, "#000000", "manual border resumes outside shared gap mode");
+      assert.equal(overlay.backgroundColor, "transparent", "shared decoration must not make the header opaque");
+      assert.deepEqual(overlay.bounds, { x: index * 300, y: 0, width: 240, height: 48 });
+      assert.equal(overlay.fontSize, 20, "border paint leaves the requested text size unchanged");
+    }
+  }
+});
+
+test("legacy continuous folds use shared border defaults before their header frame is rebuilt", () => {
+  const { nodes, edges } = exactMatrixFoldFixture("continuous");
+  Object.assign(nodes[0].data, {
+    matrixBorderFillGaps: true,
+    matrixBorderColor: "#135724",
+    matrixDensity: "compact",
+    borderWidth: 9,
+    fillOpacity: 0,
+  });
+  const plan = resolveHierarchySectionExportPlan("root", nodes, edges);
+  assert.ok(plan);
+  for (const fold of plan.folds) {
+    assert.equal(fold.headerOverlay?.borderColor, "#135724");
+    assert.equal(fold.headerOverlay?.borderWidth, 3);
+    assert.equal(fold.headerOverlay?.borderStyle, "solid");
+    assert.equal(fold.headerOverlay?.backgroundColor, "rgba(30, 58, 95, 0)");
+  }
 });
 
 test("plans folds for List, horizontal, and other hierarchy layouts", () => {

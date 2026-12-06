@@ -136,9 +136,9 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
       <label className="flex items-center gap-2 text-[10px]">
         <input type="checkbox" checked={root?.data.matrixHierarchyBorders === true} disabled={root?.data.matrixBorderFillGaps === true}
           onChange={(event) => { const state = useCanvasStore.getState(); state.pushHistory(); useCanvasStore.setState({ nodes: setMatrixHierarchyBorders(state.nodes, rootId, event.target.checked), saveStatus: "unsaved" }); }} />
-        Border around every children group
+        Border around every group
       </label>
-      <p className="text-[10px] text-muted-foreground">{root?.data.matrixBorderFillGaps === true ? "Hidden while Fill gaps with border is on." : "Optional group enclosures, included in exports. Individual cell borders stay unchanged."}</p>
+      <p className="text-[10px] text-muted-foreground">{root?.data.matrixBorderFillGaps === true ? "Hidden while Fill gaps with border is on." : "Each border includes the parent and its descendants. Included in exports."}</p>
       <button type="button" className="w-full rounded border border-primary bg-primary/10 p-2 text-[10px] text-primary"
         onClick={() => {
           const state = useCanvasStore.getState();
