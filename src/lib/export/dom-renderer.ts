@@ -181,6 +181,8 @@ export interface SanitizedViewportClone {
 }
 
 export interface PrepareDomExportSvgOptions extends CloneReactFlowViewportOptions, ExportAssetOptions {
+  /** Capture searchable words from the final export layout for PDF composition. */
+  capturePdfText?: boolean;
   /** The React Flow root or its .react-flow__viewport element. */
   viewport: HTMLElement;
   bounds: ExportBounds;
@@ -197,6 +199,7 @@ export interface PrepareDomExportSvgOptions extends CloneReactFlowViewportOption
 }
 
 export interface PreparedDomExportSvg {
+  sourceWords?: import("./pdf-source-text").PdfSourceWord[];
   source: string;
   width: number;
   height: number;
@@ -1513,7 +1516,11 @@ export async function prepareReactFlowDomSvg(
       assets.fontFaceCss
     );
     const serialized = new XMLSerializer().serializeToString(svg);
+    const sourceWords = options.capturePdfText
+      ? await (await import("./pdf-dom-text")).collectSvgPdfSourceText(svg, width, height, options.signal)
+      : undefined;
     return {
+      ...(sourceWords ? { sourceWords } : {}),
       source: `<?xml version="1.0" encoding="UTF-8"?>\n${serialized}`,
       width,
       height,

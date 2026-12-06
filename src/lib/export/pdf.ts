@@ -5,6 +5,7 @@ import {
   type ExportViewportTransform,
 } from "./bounds";
 import type { ExportBounds } from "./types";
+import type { PdfSourceWord } from "./pdf-source-text";
 
 const CSS_PIXEL_TO_POINT = 0.75;
 const PDF_MAX_PAGE_POINTS = 14_400;
@@ -21,6 +22,8 @@ export interface PdfPageSize {
 }
 
 export interface CreateBoardPdfOptions {
+  /** Words in image-local CSS pixels, before raster scaling. */
+  sourceWords?: readonly PdfSourceWord[];
   png: Blob | Uint8Array;
   sourceWidth: number;
   sourceHeight: number;
@@ -50,6 +53,8 @@ export interface PrintPdfPagePlacement {
 }
 
 export interface BoardPdfPage {
+  /** Words in image-local CSS pixels, before raster scaling. */
+  sourceWords?: readonly PdfSourceWord[];
   png: Blob | Uint8Array;
   sourceWidth: number;
   sourceHeight: number;
@@ -293,8 +298,22 @@ export async function createBoardPdf(options: CreateBoardPdfOptions): Promise<Cr
     linkAnnotationCount += 1;
   }
 
-  const blob = document.output("blob");
+  let blob = document.output("blob");
   if (!blob || blob.size === 0) throw new Error("jsPDF returned an empty PDF Blob.");
+  if (options.sourceWords?.length) {
+    const { addPdfSourceTextPages } = await import("./pdf-source-text");
+    const bytes = await addPdfSourceTextPages(new Uint8Array(await blob.arrayBuffer()), [{
+      pageIndex: 0,
+      words: options.sourceWords.map(word => ({
+        text: word.text,
+        x: word.x * actualPage.pointsPerPixel,
+        y: word.y * pageHeight / sourceHeight,
+        width: word.width * actualPage.pointsPerPixel,
+        height: word.height * pageHeight / sourceHeight,
+      })),
+    }]);
+    blob = new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
+  }
   return { blob, pageWidth, pageHeight, linkAnnotationCount };
 }
 
@@ -339,6 +358,7 @@ export async function createMultiPageBoardPdf(
   let firstPageWidth = 0;
   let firstPageHeight = 0;
   let linkAnnotationCount = 0;
+  const textPages: { pageIndex: number; words: PdfSourceWord[] }[] = [];
   for (const [index, page] of options.pages.entries()) {
     const requestedPlacement = resolvePrintPdfPagePlacement(
       page.sourceWidth,
@@ -382,6 +402,19 @@ export async function createMultiPageBoardPdf(
       undefined,
       "FAST"
     );
+    if (page.sourceWords?.length) {
+      const { imageX, imageY, pointsPerPixel } = actualPlacement;
+      textPages.push({
+        pageIndex: index,
+        words: page.sourceWords.map(word => ({
+          text: word.text,
+          x: imageX + word.x * pointsPerPixel,
+          y: imageY + word.y * pointsPerPixel,
+          width: word.width * pointsPerPixel,
+          height: word.height * pointsPerPixel,
+        })),
+      });
+    }
     for (const link of page.links ?? []) {
       const rect = pdfRectForPlacedExportLink(
         link.bounds,
@@ -394,8 +427,13 @@ export async function createMultiPageBoardPdf(
     }
   }
 
-  const blob = document.output("blob");
+  let blob = document.output("blob");
   if (!blob || blob.size === 0) throw new Error("jsPDF returned an empty PDF Blob.");
+  if (textPages.length) {
+    const { addPdfSourceTextPages } = await import("./pdf-source-text");
+    const bytes = await addPdfSourceTextPages(new Uint8Array(await blob.arrayBuffer()), textPages);
+    blob = new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
+  }
   return {
     blob,
     pageWidth: firstPageWidth,
