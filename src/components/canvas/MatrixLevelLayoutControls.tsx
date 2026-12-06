@@ -21,13 +21,13 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
   const dimensions = matrixLevelDimensions(root?.data.matrixLevelDimensions);
   const depths = matrixLevelDepths(rootId, hierarchy);
   const resolved = matrixEffectiveLayoutChoices(rootId, hierarchy, new Map(nodes.map((node) => [node.id, node])));
-  const lastDepth = Math.max(2, ...depths.values());
-  const levels = [...new Set([
-    ...Array.from({ length: lastDepth + 1 }, (_, index) => String(index)),
-    ...Object.keys(rules).filter((key) => key !== "all"),
-  ])].sort((a, b) => Number(a) - Number(b));
+  // A row targets cells one level below its stored parent-layout rule. Only
+  // show levels that contain cells, not a phantom row below the deepest leaf.
+  const levels = [...new Set([...depths.values()].filter(depth => depth > 0).map(depth => String(depth - 1)))]
+    .sort((a, b) => Number(a) - Number(b));
   // Rules are stored on parents; name the level of cells those rules arrange.
   const label = (key: string) => ["Children", "Grandchildren", "Great-grandchildren"][Number(key)] ?? `Level ${Number(key) + 1}`;
+  const selectedDepth = depths.get(nodes.find(node => node.selected && depths.has(node.id))?.id ?? "");
   const value = (key: string, field: keyof MatrixLevelLayout) => {
     const values = new Set([...depths].filter(([, depth]) => String(depth) === key)
       .map(([id]) => resolved.get(id)?.[field]).filter(Boolean));
@@ -43,7 +43,7 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
   };
   const sizedNodes = withMatrixLevelDefaults(rootId, hierarchy, new Map(nodes.map(node => [node.id, node])));
   const sizeControls = (depth: number, name: string) => (
-    <div className="col-span-3 mb-2 grid grid-cols-2 gap-1 border-b border-border/50 pb-2">
+    <div className={`col-span-3 mb-2 grid grid-cols-2 gap-1 border-b border-border/50 pb-2 ${selectedDepth === depth ? "rounded bg-primary/10 p-1" : ""}`}>
       {(["width", "height"] as const).map(axis => {
         const values = new Set([...depths].filter(([, level]) => level === depth).map(([id]) => {
           const value = sizedNodes.get(id)?.data[axis === "width" ? "matrixWidthOverride" : "matrixHeightOverride"];
@@ -71,7 +71,9 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
   const selectClass = "min-w-0 rounded border border-border bg-background p-1";
   return (
     <div className="mb-2 space-y-2 rounded-md border border-border/70 bg-muted/35 p-2">
-      <p className="text-[10px] font-medium">Matrix arrangement</p>
+      <details open className="space-y-2 rounded border border-border p-2">
+      <summary className="cursor-pointer text-[10px] font-medium">Sizes by level</summary>
+      {selectedDepth !== undefined && <p className="text-[10px] font-medium text-primary">Selected cell: {selectedDepth === 0 ? "Parent / root" : label(String(selectedDepth - 1))}</p>}
       <button type="button" className="w-full rounded border border-primary bg-primary/10 p-2 text-[10px] text-primary"
         onClick={() => {
           const state = useCanvasStore.getState();
@@ -87,6 +89,18 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
         Compact to content
       </button>
       <p className="text-[9px] leading-snug text-muted-foreground">Fits this Matrix to its text with small padding. Clears saved cell and overall sizes; keeps your arrangement and font sizes.</p>
+      <div className="space-y-1 text-[9px]">
+        <p className="font-medium">Parent / root</p>
+        {sizeControls(0, "Parent / root")}
+        {levels.map(key => <div key={key}>
+          <p className="font-medium">{label(key)}</p>
+          {sizeControls(Number(key) + 1, label(key))}
+        </div>)}
+      </div>
+      <p className="text-[9px] text-muted-foreground">Sizes apply to existing and new cells at that level. Auto fits content. A parent spanning rows must cover their combined height; cells sharing a row must align. Setting a level size releases the overall size lock.</p>
+      </details>
+      <details open className="space-y-2 rounded border border-border p-2">
+      <summary className="cursor-pointer text-[10px] font-medium">Arrangement by level</summary>
       <label className="flex items-center gap-2 text-[10px]">
         <input type="checkbox" checked={root?.data.matrixHierarchyBorders === true}
           onChange={(event) => { const state = useCanvasStore.getState(); state.pushHistory(); useCanvasStore.setState({ nodes: setMatrixHierarchyBorders(state.nodes, rootId, event.target.checked), saveStatus: "unsaved" }); }} />
@@ -128,12 +142,9 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
         </button>
         <p className="text-muted-foreground">Applies these choices to existing and new cells at every level.</p>
       </div>
-      <p className="text-[10px] font-medium">Arrangement and size by level</p>
       <p className="text-[9px] leading-snug text-muted-foreground">Each setting arranges the cells at that level. Folds can wrap side-by-side cells onto multiple lines.</p>
       <div className="grid grid-cols-[1fr_1fr_1fr] items-center gap-1 text-[9px]">
         <span>Level</span><span>Position</span><span>Arrangement</span>
-        <span className="font-medium">Parent / root</span><span>—</span><span>—</span>
-        {sizeControls(0, "Parent / root")}
         {levels.map((key) => (
           <div key={key} className="contents">
             <span className="font-medium">{label(key)}</span>
@@ -149,12 +160,11 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
               <option value="mixed" disabled>Mixed</option>
               <option value="row">Side by side</option><option value="column">Stacked</option>
             </select>
-            {sizeControls(Number(key) + 1, label(key))}
           </div>
         ))}
       </div>
       <p className="text-[9px] text-muted-foreground">Applies to every group at that level. Mixed means some groups use different arrangements.</p>
-      <p className="text-[9px] text-muted-foreground">Sizes apply to existing and new cells at that level. Auto fits content. A parent spanning rows must cover their combined height; cells sharing a row must align. Setting a level size releases the overall size lock.</p>
+      </details>
     </div>
   );
 }
