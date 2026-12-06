@@ -193,6 +193,7 @@ import {
 import {
   matrixMeasurementNeedsReflow,
   patchNeedsListReflow,
+  patchNeedsMatrixPresentationRefresh,
   patchNeedsMatrixReflow,
   patchUsesOrientedMatrixComposition,
 } from "@/lib/canvas/layout-reflow";
@@ -4179,11 +4180,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         }
         return changed ? { ...node, data: nextData } : node;
       });
-      // Border paint updates only the generated presentation, never cell geometry.
-      const presentationOnly = matrixRootId && (
-        Object.prototype.hasOwnProperty.call(data, "matrixBorderFillGaps")
-        || Object.prototype.hasOwnProperty.call(data, "matrixBorderColor")
-      );
+      // Border and effect edits refresh Fold copies immediately without changing geometry.
+      const presentationOnly = matrixRootId && patchNeedsMatrixPresentationRefresh(data);
       const presentedNodes = presentationOnly
         ? refreshMatrixFramePresentation(nodes, matrixRootId)
         : nodes;

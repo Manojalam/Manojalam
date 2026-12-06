@@ -4,6 +4,8 @@ import type { Node } from "@xyflow/react";
 import type { FrameNodeData } from "../types";
 import { buildMatrixFrameNodes, refreshMatrixFramePresentation } from "./matrix-frames";
 import { matrixGapFillPath } from "./matrix-presentation";
+import { patchNeedsMatrixPresentationRefresh, patchNeedsMatrixReflow } from "../canvas/layout-reflow";
+import { surfaceEffectLayerPatch } from "../canvas/surface-effects";
 
 function cell(
   id: string,
@@ -318,4 +320,49 @@ test("presentation refresh preserves nested and unrelated frames and all authore
   assert.equal(paths(frames[0]).length, 5, "nested and hidden nodes do not enter outer frame geometry");
   assert.deepEqual(frames[0].position, staleRootFrame.position);
   assert.deepEqual(frames[0].style, staleRootFrame.style);
+});
+
+test("turning off effects clears repeated header and category paint immediately without moving cells", () => {
+  const authored = foldedFixture().map(node => node.id === "root" || node.id === "category"
+    ? { ...node, data: { ...node.data, surfaceEffect: "glass", surfaceEffectDepth: 8, surfaceEffectStrength: 70 } }
+    : node);
+  let nodes = [...authored, ...buildMatrixFrameNodes(authored, "root")];
+  const original = structuredClone(nodes);
+  const geometry = (items: Node[]) => items.map(node => ({ id: node.id, position: node.position, style: node.style }));
+  const repeated = (sourceId: string) => nodes
+    .flatMap(node => data(node).matrixRepeatedCells ?? [])
+    .filter(cell => cell.sourceNodeId === sourceId);
+
+  for (const sourceId of ["root", "category"]) {
+    assert.equal(repeated(sourceId).length, 1);
+    assert.ok(repeated(sourceId)[0].boxShadow);
+    assert.ok(repeated(sourceId)[0].backdropFilter);
+    assert.ok(repeated(sourceId)[0].exportSurfaceEffectShadowLayers);
+  }
+
+  for (const sourceId of ["root", "category"]) {
+    const source = nodes.find(node => node.id === sourceId)!;
+    const patch = surfaceEffectLayerPatch(source.data, "flat", true);
+    assert.equal(patchNeedsMatrixPresentationRefresh(patch), true);
+    assert.equal(patchNeedsMatrixReflow(patch), false);
+    const patched = nodes.map(node => node.id === sourceId
+      ? { ...node, data: { ...node.data, ...patch } } : node);
+    nodes = patchNeedsMatrixPresentationRefresh(patch)
+      ? refreshMatrixFramePresentation(patched, "root") : patched;
+
+    for (const copy of repeated(sourceId)) {
+      assert.equal(copy.boxShadow, undefined);
+      assert.equal(copy.backdropFilter, undefined);
+      assert.equal(copy.backgroundImage, undefined);
+      assert.equal(copy.exportSurfaceEffectShadowLayers, undefined);
+      assert.equal(copy.exportSurfaceEffectShadow, undefined);
+    }
+    assert.deepEqual(geometry(nodes), geometry(original));
+    if (sourceId === "root") {
+      assert.ok(repeated("category")[0].exportSurfaceEffectShadowLayers,
+        "changing the header preserves the continued category's effect");
+    }
+  }
+  assert.ok(original.flatMap(node => data(node).matrixRepeatedCells ?? [])
+    .every(copy => copy.exportSurfaceEffectShadowLayers), "the previous history snapshot retains its effects");
 });
