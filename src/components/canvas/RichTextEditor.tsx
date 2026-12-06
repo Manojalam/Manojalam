@@ -47,6 +47,7 @@ import {
   type ShapeTextVerticalAlign,
 } from "@/lib/canvas/rich-text-guide-fit";
 import { getRichTextScaleStyle } from "@/lib/canvas/rich-text-scale";
+import { fontFamilyLabel, renderedSelectionFont } from "@/lib/canvas/rich-text-font";
 import { renderedSelectionTextColor } from "@/lib/canvas/rich-text-color";
 import { normalizeLinkDisplayText, normalizeLinkHref } from "@/lib/canvas/rich-text-link";
 import {
@@ -1245,7 +1246,8 @@ export function RichTextEditor({
 
   const publishTextSelection = useCallback(() => {
     if (!editor || !nodeId) return;
-    const fontSizeValue = editor.getAttributes("textStyle").fontSize;
+    const visibleFont = renderedSelectionFont(editor, additiveSelectionRangesRef.current);
+    const fontSizeValue = visibleFont.size;
     const parsedFontSize = typeof fontSizeValue === "string" ? Number.parseFloat(fontSizeValue) : undefined;
     const visibleColor = renderedSelectionTextColor(editor, additiveSelectionRangesRef.current);
     setActiveTextSelection({
@@ -1260,7 +1262,7 @@ export function RichTextEditor({
       superscript: editor.isActive("superscript"),
       subscript: editor.isActive("subscript"),
       fontSize: Number.isFinite(parsedFontSize) ? parsedFontSize : undefined,
-      fontFamily: editor.getAttributes("textStyle").fontFamily as string | undefined,
+      fontFamily: visibleFont.family && visibleFont.family !== "mixed" ? visibleFont.family : undefined,
       textColor: visibleColor && visibleColor !== "mixed" ? visibleColor : undefined,
       textColorMixed: visibleColor === "mixed",
       highlightColor: editor.getAttributes("highlight").color as string | undefined,
@@ -2374,12 +2376,9 @@ export function RichTextEditor({
   const effectiveSelectionRanges = additiveSelectionRanges.length
     ? additiveSelectionRanges
     : undefined;
-  const selectedFontSize = editor
-    ? selectedMarkValue(editor, "textStyle", "fontSize", effectiveSelectionRanges)
-    : null;
-  const selectedFamily = editor
-    ? selectedMarkValue(editor, "textStyle", "fontFamily", effectiveSelectionRanges)
-    : null;
+  const visibleFont = editor ? renderedSelectionFont(editor, effectiveSelectionRanges) : null;
+  const selectedFontSize = visibleFont?.size ?? null;
+  const selectedFamily = visibleFont?.family ?? null;
   const selectedColor = editor
     ? renderedSelectionTextColor(editor, effectiveSelectionRanges)
     : null;
@@ -2388,7 +2387,7 @@ export function RichTextEditor({
     : null;
   const currentFontSize = selectedFontSize === "mixed"
     ? null
-    : selectedFontSize ? parseInt(selectedFontSize) : editor?.getAttributes("textStyle").fontSize
+    : selectedFontSize ? parseFloat(selectedFontSize) : editor?.getAttributes("textStyle").fontSize
       ? parseInt(String(editor.getAttributes("textStyle").fontSize)) : null;
   const currentFamily = selectedFamily === "mixed"
     ? null
@@ -2601,13 +2600,14 @@ export function RichTextEditor({
               onBlur={event => { const value = paragraphValue(key, event.currentTarget.value); if (value !== paragraphValue(key, editor.state.selection.$from.parent.attrs[key])) applySelectionCommand(chain => chain.updateAttributes("paragraph", { [key]: value }).updateAttributes("heading", { [key]: value })); }} /></label>;
           })}</div>}
           </TextToolGroup>
-          <TextToolGroup docked={!!dockedToolbar} label="Font & size">
+          <TextToolGroup docked={!!dockedToolbar} label="Font & size" first>
+          {dockedToolbar && <p className="w-full text-xs" aria-label="Current text font">{selectedFamily === "mixed" ? "Mixed fonts" : currentFamily ? fontFamilyLabel(currentFamily) : "Font unavailable"} · {selectedFontSize === "mixed" ? "Mixed sizes" : currentFontSize != null ? `${currentFontSize} px` : "Size unavailable"}</p>}
           {/* Font family */}
           <div className={dockedToolbar ? "contents" : "relative"}>
-            <button aria-label="Font family" aria-expanded={showFonts} onMouseDown={(e) => { e.preventDefault(); setShowFonts((v) => !v); setTextColorPickerOpen(false); setHighlightPickerOpen(false); setShowSizes(false); setShowLink(false); }}
+            <button aria-label="Font family" title={currentFamily ?? "Font family"} aria-expanded={showFonts} onMouseDown={(e) => { e.preventDefault(); setShowFonts((v) => !v); setTextColorPickerOpen(false); setHighlightPickerOpen(false); setShowSizes(false); setShowLink(false); }}
               className="flex h-8 max-w-[140px] items-center gap-1 rounded-md border border-border px-2.5 text-[11px] hover:bg-muted">
               <span className="truncate" style={{ fontFamily: currentFamily ?? undefined }}>
-                {selectedFamily === "mixed" ? "Mixed" : currentFamily ? FONT_OPTIONS.find((f) => f.value === currentFamily)?.label ?? "Custom" : "Font"}
+                {selectedFamily === "mixed" ? "Mixed" : currentFamily ? fontFamilyLabel(currentFamily) : "Font"}
               </span>
               <span className="text-muted-foreground">▾</span>
             </button>
@@ -2640,7 +2640,7 @@ export function RichTextEditor({
           </div>
 
           {/* Font size */}
-          <Input type="number" aria-label="Font size" title="Font size" min={8} max={200} step="any" className="h-8 w-16 px-1 text-xs" key={String(currentFontSize)} defaultValue={currentFontSize ?? ""} placeholder={selectedFontSize === "mixed" ? "Mixed" : "Size"} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} onBlur={event => { const value = Number(event.currentTarget.value); if (event.currentTarget.value && Number.isFinite(value)) applySelectionCommand(chain => chain.setMark("textStyle", { fontSize: String(Math.max(8, Math.min(200, value))) + "px" })); }} />
+          <Input type="number" aria-label="Font size" title="Font size" min={8} max={200} step="any" className="h-8 w-16 px-1 text-xs" key={String(currentFontSize)} defaultValue={currentFontSize ?? ""} placeholder={selectedFontSize === "mixed" ? "Mixed" : "Size"} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} onBlur={event => { const value = Number(event.currentTarget.value); if (event.currentTarget.value && Number.isFinite(value) && value !== currentFontSize) applySelectionCommand(chain => chain.setMark("textStyle", { fontSize: String(Math.max(8, Math.min(200, value))) + "px" })); }} />
           <button onMouseDown={(e) => {
             e.preventDefault();
             const cur = currentFontSize ?? 14;

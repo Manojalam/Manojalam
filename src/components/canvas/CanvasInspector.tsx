@@ -5822,6 +5822,41 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
               <p className="mt-1 text-[10px] text-muted-foreground">{selectedTextEditor ? "These controls format your selection or the text you type next." : "These controls set the object’s text style. Edit inside it to format individual words."}</p>
             </div>
             {selectedTextEditor ? <InlineTextControls nodeId={selectedNode.id} /> : <>
+            {/* Font family */}
+            <div>
+              <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Font family</p>
+              <Select
+                value={activeFontFamily || "__default_font__"}
+                onValueChange={(value) => setField("fontFamily", value === "__default_font__" ? undefined : value)}
+              >
+                <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Default" /></SelectTrigger>
+                <SelectContent className="max-h-72">
+                  <SelectItem value="__default_font__">Default</SelectItem>
+                  {[...fontGroups.entries()].map(([cat, fonts]) => (
+                    <div key={cat}>
+                      <div className="px-2 py-1 text-[9px] font-semibold uppercase tracking-wider text-muted-foreground bg-muted">{cat}</div>
+                      {fonts.map((f) => (
+                        <SelectItem key={f.value} value={f.value}>
+                          <span style={{ fontFamily: f.value }}>{f.label}</span>
+                        </SelectItem>
+                      ))}
+                    </div>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* Font size */}
+            <div>
+              <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Size</p>
+              <ThicknessControl
+                value={activeFontSize}
+                onChange={(v) => setField("fontSize", v)}
+                max={96}
+              />
+            </div>
+
+
             {capabilities.paragraphs && !isRadialLayoutSector && !radialChart?.enabled && (
               <div className="grid grid-cols-2 gap-2">
                 {PARAGRAPH_KEYS.map(key => {
@@ -5878,16 +5913,6 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
               </IconBtn>
             </Row>
 
-            {/* Font size */}
-            <div>
-              <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Size</p>
-              <ThicknessControl
-                value={activeFontSize}
-                onChange={(v) => setField("fontSize", v)}
-                max={96}
-              />
-            </div>
-
             {!selectedTextRange && !matrixRootNode && !isEditableFrame && nodeType !== "table" && (
               <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-muted/25 p-2">
                 <div>
@@ -5933,30 +5958,6 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                 </p>
               </div>
             )}
-
-            {/* Font family */}
-            <div>
-              <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Font family</p>
-              <Select
-                value={activeFontFamily || "__default_font__"}
-                onValueChange={(value) => setField("fontFamily", value === "__default_font__" ? undefined : value)}
-              >
-                <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Default" /></SelectTrigger>
-                <SelectContent className="max-h-72">
-                  <SelectItem value="__default_font__">Default</SelectItem>
-                  {[...fontGroups.entries()].map(([cat, fonts]) => (
-                    <div key={cat}>
-                      <div className="px-2 py-1 text-[9px] font-semibold uppercase tracking-wider text-muted-foreground bg-muted">{cat}</div>
-                      {fonts.map((f) => (
-                        <SelectItem key={f.value} value={f.value}>
-                          <span style={{ fontFamily: f.value }}>{f.label}</span>
-                        </SelectItem>
-                      ))}
-                    </div>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
 
             {/* Text color */}
             <div>

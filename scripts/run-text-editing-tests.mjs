@@ -12,6 +12,7 @@ const sources = [
   "src/lib/canvas/text-editing-session.ts",
   "src/lib/canvas/text-editing-session.test.ts",
   "src/lib/canvas/paragraph-layout.test.ts",
+  "src/lib/canvas/rich-text-font.test.ts",
 ];
 
 await rm(output, { recursive: true, force: true });
@@ -39,7 +40,7 @@ let status = spawnSync(
 if (status === 0) {
   status = spawnSync(
     process.execPath,
-    ["--test", join(output, "canvas", "text-editing-session.test.js"), join(output, "canvas", "paragraph-layout.test.js")],
+    ["--test", join(output, "canvas", "text-editing-session.test.js"), join(output, "canvas", "paragraph-layout.test.js"), join(output, "canvas", "rich-text-font.test.js")],
     { cwd: workspace, stdio: "inherit" }
   ).status ?? 1;
 }
