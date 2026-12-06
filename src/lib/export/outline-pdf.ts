@@ -11,6 +11,7 @@ import {
   type OutlineNode,
 } from "./outline";
 import { createMultiPageBoardPdf } from "./pdf";
+import type { PdfSourceWord } from "./pdf-source-text";
 import { initiateBlobDownload } from "./pipeline";
 
 const PAGE_WIDTH = 816;
@@ -186,7 +187,7 @@ function splitLongToken(
 ): string[] {
   const parts: string[] = [];
   let current = "";
-  for (const character of Array.from(token)) {
+  for (const { segment: character } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(token)) {
     const candidate = `${current}${character}`;
     if (current && context.measureText(candidate).width > maxWidth) {
       parts.push(current);
@@ -298,7 +299,7 @@ async function renderPdfPage(
   pageNumber: number,
   pageCount: number,
   fontStack: string
-): Promise<Blob> {
+): Promise<{ png: Blob; sourceWords: PdfSourceWord[] }> {
   const canvas = document.createElement("canvas");
   canvas.width = PAGE_WIDTH * RENDER_SCALE;
   canvas.height = PAGE_HEIGHT * RENDER_SCALE;
@@ -308,12 +309,28 @@ async function renderPdfPage(
   context.fillStyle = "#ffffff";
   context.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT);
   context.textBaseline = "top";
+  const sourceWords: PdfSourceWord[] = [];
+  const retainText = (text: string, x: number, y: number, fallbackHeight: number) => {
+    for (const token of text.matchAll(/\S+\s*/gu)) {
+      const metrics = context.measureText(token[0]);
+      const inkHeight = metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent;
+      const measuredInk = Number.isFinite(inkHeight) && inkHeight > 0;
+      sourceWords.push({
+        text: token[0],
+        x: x + context.measureText(text.slice(0, token.index)).width,
+        y: measuredInk ? y - metrics.actualBoundingBoxAscent : y,
+        width: metrics.width,
+        height: measuredInk ? inkHeight : fallbackHeight,
+      });
+    }
+  };
 
   for (const line of lines) {
     const metrics = LINE_METRICS[line.style];
     applyFont(context, line.style, fontStack);
     context.fillStyle = metrics.color;
     context.fillText(line.text, line.x, line.y);
+    retainText(line.text, line.x, line.y, metrics.size);
     if (line.style === "section") {
       context.fillStyle = "#dbeafe";
       context.fillRect(line.x, line.y + metrics.lineHeight - 3, PAGE_WIDTH - PAGE_RIGHT - line.x, 2);
@@ -325,10 +342,11 @@ async function renderPdfPage(
   context.fillRect(PAGE_LEFT, footerY - 12, PAGE_WIDTH - PAGE_LEFT - PAGE_RIGHT, 1);
   context.font = `400 9px ${fontStack}`;
   context.fillStyle = "#64748b";
-  context.textAlign = "right";
-  context.fillText(`Page ${pageNumber} of ${pageCount}`, PAGE_WIDTH - PAGE_RIGHT, footerY);
-  context.textAlign = "left";
-  return canvasPngBlob(canvas);
+  const footer = `Page ${pageNumber} of ${pageCount}`;
+  const footerX = PAGE_WIDTH - PAGE_RIGHT - context.measureText(footer).width;
+  context.fillText(footer, footerX, footerY);
+  retainText(footer, footerX, footerY, 9);
+  return { png: await canvasPngBlob(canvas), sourceWords };
 }
 
 export interface DownloadedOutlinePdf {
@@ -343,6 +361,14 @@ export async function downloadPdfOutline(board: VidyaBoard): Promise<DownloadedO
   await document.fonts?.ready;
   const outline = buildOutlineDocument(board);
   const fontStack = resolvedFontStack();
+  const blocks = outlinePdfBlocks(outline);
+  // Canvas does not automatically wait when a font is first used. Load each
+  // used face before measuring so the artwork and searchable words agree.
+  await Promise.all(Object.entries(LINE_METRICS).map(([style, metrics]) => {
+    const text = blocks.flatMap(block => block.lines)
+      .filter(line => line.style === style).map(line => line.text).join(" ");
+    return text ? document.fonts.load(`${metrics.weight} ${metrics.size}px ${fontStack}`, text) : undefined;
+  }));
   const measurementCanvas = document.createElement("canvas");
   const measurementContext = measurementCanvas.getContext("2d");
   if (!measurementContext) {
@@ -350,21 +376,23 @@ export async function downloadPdfOutline(board: VidyaBoard): Promise<DownloadedO
   }
   const pages = layoutPdfPages(
     measurementContext,
-    outlinePdfBlocks(outline),
+    blocks,
     fontStack
   );
   const renderedPages = [];
   for (const [index, lines] of pages.entries()) {
-    const png = await renderPdfPage(lines, index + 1, pages.length, fontStack);
+    const { png, sourceWords } = await renderPdfPage(lines, index + 1, pages.length, fontStack);
     renderedPages.push({
       png,
-      sourceWidth: PAGE_WIDTH * RENDER_SCALE,
-      sourceHeight: PAGE_HEIGHT * RENDER_SCALE,
+      sourceWords,
+      // Positions use logical canvas pixels; the PNG remains at 2x resolution.
+      sourceWidth: PAGE_WIDTH,
+      sourceHeight: PAGE_HEIGHT,
       exportBounds: {
         x: 0,
         y: 0,
-        width: PAGE_WIDTH * RENDER_SCALE,
-        height: PAGE_HEIGHT * RENDER_SCALE,
+        width: PAGE_WIDTH,
+        height: PAGE_HEIGHT,
       },
     });
   }
