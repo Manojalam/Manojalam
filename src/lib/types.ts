@@ -144,6 +144,8 @@ export interface LayoutVisualStyle {
   depth: number;
   branchIndex: number;
   fillColor: string;
+  /** Palette fill before a local Matrix level color; keeps shared backdrops stable. */
+  paletteFillColor?: string;
   /** Optional generated CSS gradient layered over the automatic fill. */
   fillGradient?: string;
   /** Optional generated surface treatment paired with an automatic fill. */
@@ -823,6 +825,8 @@ export interface BaseNodeData extends Record<string, unknown> {
   matrixLevelLayouts?: MatrixLevelLayouts;
   /** Root-owned cell dimensions keyed by the cell's own relative depth (root = 0). */
   matrixLevelDimensions?: MatrixLevelDimensions;
+  /** Root-owned exact fill colors keyed by cell depth: parent/root = 0, children = 1. */
+  matrixLevelFillColors?: Record<string, string>;
   matrixSizingMode?: "children";
   matrixLeafWidth?: number;
   matrixLeafHeight?: number;

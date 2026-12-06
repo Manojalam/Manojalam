@@ -55,6 +55,7 @@ import {
 } from "@/lib/layout";
 import { buildHierarchy, getSubtree } from "@/lib/layout/hierarchy";
 import { MatrixLevelLayoutControls } from "./MatrixLevelLayoutControls";
+import { MatrixLevelColorControls } from "./MatrixLevelColorControls";
 import { MatrixGroupControls } from "./MatrixGroupControls";
 import { MatrixBorderControls } from "./MatrixBorderControls";
 import { buildMatrixLeafRows, matrixEffectiveLayoutChoices } from "@/lib/layout/matrix-layout";
@@ -5685,6 +5686,12 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
           </Section>
         )}
 
+        {matrixRootNode && (
+          <Section label="Colors by level" visible={singleNodeTab === "style"} defaultOpen>
+            <MatrixLevelColorControls rootId={matrixRootNode.id} />
+          </Section>
+        )}
+
         {structuredLayoutRootNode && supportsAutomaticLayoutColors(structuredLayoutMode) && !isRadialLayoutSector && (
           <Section label="Automatic colors" visible={singleNodeTab === "style"}>
             {canColorSelectedBranch && <label className="block space-y-1 text-[10px]">
@@ -7087,7 +7094,11 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                   <option value="cell">This cell only</option>
                   <option value="branch">This cell and children</option>
                 </select>
+                <p className="mt-1 text-[9px] text-muted-foreground">Choose This cell only to color the selected parent independently.</p>
               </div>
+            )}
+            {matrixRootNode && selectedNode.id === matrixRootNode.id && (
+              <p className="text-[9px] text-muted-foreground">This fill changes only the parent / root cell.</p>
             )}
             <ColorSwatchPicker
               value={resolveFillSourceColor(d) ?? ""}

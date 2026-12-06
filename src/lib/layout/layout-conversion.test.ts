@@ -138,6 +138,30 @@ test("Matrix reset clears branch and root layout overrides but keeps authored pr
   assert.equal(source.matrixTableSizeLocked, true);
 });
 
+test("leaving Matrix clears level fill rules while arrangement reset preserves them", () => {
+  const colors = { "0": "#fff7ed", "1": "#dbeafe", "2": "#dcfce7" };
+  const source = {
+    text: "Parent",
+    parentId: null,
+    childOrder: ["child"],
+    layoutMode: "matrix",
+    matrixLevelFillColors: colors,
+    fillColor: "#123456",
+    textColor: "#654321",
+  };
+
+  assert.deepEqual(clearLayoutNodeGeometry(source), {
+    text: "Parent",
+    parentId: null,
+    childOrder: ["child"],
+    fillColor: "#123456",
+    textColor: "#654321",
+  });
+  assert.equal(source.matrixLevelFillColors, colors, "conversion does not mutate the original board");
+  assert.equal(clearMatrixLayoutOverrides(source, true).matrixLevelFillColors, colors,
+    "resetting arrangement does not discard level colors");
+});
+
 test("Matrix reset only removes root settings from the root and preserves automatic density", () => {
   const automaticRoot = {
     matrixDensity: "comfortable",

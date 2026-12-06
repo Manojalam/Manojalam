@@ -87,12 +87,14 @@ function visualColors(node: Node | undefined): {
   depth?: number;
 } {
   const data = (node?.data ?? {}) as Record<string, unknown>;
-  return (data.layoutVisualStyle ?? {}) as {
+  const style = (data.layoutVisualStyle ?? {}) as {
     fillColor?: string;
+    paletteFillColor?: string;
     borderColor?: string;
     borderStyle?: "solid" | "dashed" | "dotted";
     depth?: number;
   };
+  return { ...style, fillColor: style.paletteFillColor ?? style.fillColor };
 }
 
 function generatedEmptySlotNodes(

@@ -963,7 +963,7 @@ function applyPersistedLayoutPalettes(
       data.layoutColorScheme ?? data.radialColorScheme,
       { resetTextOverrides }
     );
-    nextNodes = styled.nodes;
+    nextNodes = mode === "matrix" ? refreshMatrixFramePresentation(styled.nodes, node.id) : styled.nodes;
     nextEdges = styled.edges;
     if (textVersionMissing) migrationRequired = true;
   }
