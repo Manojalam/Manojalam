@@ -869,6 +869,10 @@ export interface BaseNodeData extends Record<string, unknown> {
   /** Draws one border around the outside of the generated Matrix table. */
   matrixOuterBorderVisible?: boolean;
   matrixGridVisible?: boolean;
+  /** Paint the full space between Matrix cells with the shared border color. */
+  matrixBorderFillGaps?: boolean;
+  /** Optional uniform color for Matrix divisions and the overall border. */
+  matrixBorderColor?: string;
   groupId?: string;
   /** Optional membership in one named canvas layer. */
   layerId?: string;
@@ -986,6 +990,8 @@ export interface FrameNodeData extends BaseNodeData {
   matrixFoldSectionSelectorOffset?: { x: number; y: number };
   /** Straight separator segments rendered inside one generated Matrix grid. */
   matrixHierarchyLines?: FrameNodeData["matrixGridLines"];
+  /** SVG even-odd path that paints gutters while leaving cell interiors clear. */
+  matrixGapFillPath?: string;
   matrixGridLines?: Array<{
     strokeWidth?: number;
     branchId?: string;

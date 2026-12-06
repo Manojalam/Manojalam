@@ -3,7 +3,9 @@ import { matrixBranchBorders } from "./matrix-branch-borders";
 import { createNodeRect, getNodeRect, type NodeRect } from "./geometry";
 import {
   MATRIX_GRID_STROKE_WIDTH,
+  matrixCellBorderRadius,
   matrixCellDivisionPadding,
+  matrixGapFillPath,
   matrixGridStrokeWidth,
 } from "./matrix-presentation";
 import {
@@ -497,7 +499,10 @@ function buildMatrixFrameNode(
 ): Node | null {
   const rootColors = visualColors(root);
   const rootData = (root.data ?? {}) as Record<string, unknown>;
-  const gridBorderColor = resolveBorderColor(rootData)
+  const customGridColor = typeof rootData.matrixBorderColor === "string" && rootData.matrixBorderColor.trim()
+    ? rootData.matrixBorderColor.trim() : undefined;
+  const fillGaps = rootData.matrixBorderFillGaps === true;
+  const gridBorderColor = customGridColor ?? resolveBorderColor(rootData)
     ?? rootColors.borderColor
     ?? "#334155";
   const gridBorderStyle = rootData.layoutAutoBorder !== false && rootColors.borderStyle
@@ -510,8 +515,25 @@ function buildMatrixFrameNode(
   const gridVisible = rootData.matrixGridVisible !== false;
   const outerBorderVisible = rootData.matrixOuterBorderVisible !== false;
   const lines = gridVisible
-    ? matrixGridLines(presentationNodes, outerBounds, gridPadding)
+    ? matrixGridLines(presentationNodes, outerBounds, gridPadding).map((line) =>
+        customGridColor || fillGaps ? { ...line, color: gridBorderColor } : line)
     : [];
+  const gapFillPath = fillGaps ? matrixGapFillPath(
+    { width: outerBounds.width, height: outerBounds.height },
+    presentationNodes.map((node) => {
+      const rect = matrixPresentationRect(node);
+      return {
+        x: rect.left - outerBounds.left,
+        y: rect.top - outerBounds.top,
+        width: rect.width,
+        height: rect.height,
+        radius: node.data.matrixEmptySlot === true
+          ? 0 : matrixCellBorderRadius(node.data.matrixCellRole as string | undefined),
+      };
+    }),
+    gridVisible,
+    outerBorderVisible
+  ) : undefined;
   let hierarchyLines: MatrixGridLine[] = [];
   if (rootData.matrixHierarchyBorders === true || hierarchyNodes.some(node => node.data.matrixChildrenGroupBorder === true)) {
     const rects = presentationNodes.map(matrixPresentationRect);
@@ -532,7 +554,7 @@ function buildMatrixFrameNode(
     data: {
       title: "",
       color: gridBorderColor,
-      background: rootColors.fillColor
+      background: fillGaps ? "transparent" : rootColors.fillColor
         ? `color-mix(in srgb, ${rootColors.fillColor} 2%, transparent)`
         : "rgba(15, 23, 42, 0.01)",
       borderStyle: gridBorderStyle,
@@ -544,6 +566,7 @@ function buildMatrixFrameNode(
       matrixOuterBorderVisible: outerBorderVisible,
       matrixGridVisible: gridVisible,
       matrixGridLines: lines,
+      ...(gapFillPath ? { matrixGapFillPath: gapFillPath } : {}),
       matrixHierarchyLines: hierarchyLines,
       matrixEmptyCells: presentationNodes.filter((node) =>
         rootData.matrixEmptySlotFill !== false && node.data.matrixEmptySlot === true
@@ -683,11 +706,17 @@ export function buildMatrixFrameNodes(
   });
 }
 
-/** Refresh only presentation frames; toggling borders must never run a layout pass. */
-export function setMatrixHierarchyBorders(nodes: Node[], rootId: string, enabled: boolean): Node[] {
-  const updated = nodes.filter((node) => node.data.matrixFrameFor !== rootId)
-    .map((node) => node.id === rootId ? { ...node, data: { ...node.data, matrixHierarchyBorders: enabled } } : node);
+/** Rebuild this Matrix's decoration without changing layout or nested Matrix frames. */
+export function refreshMatrixFramePresentation(nodes: Node[], rootId: string): Node[] {
+  const updated = nodes.filter((node) => node.data.matrixFrameFor !== rootId);
   const scoped = updated.filter((node) => !node.hidden && node.type !== "frame"
     && (node.id === rootId || node.data.matrixRootId === rootId));
   return [...updated, ...buildMatrixFrameNodes(scoped, rootId)];
+}
+
+/** Refresh only presentation frames; toggling borders must never run a layout pass. */
+export function setMatrixHierarchyBorders(nodes: Node[], rootId: string, enabled: boolean): Node[] {
+  const updated = nodes.map((node) => node.id === rootId
+    ? { ...node, data: { ...node.data, matrixHierarchyBorders: enabled } } : node);
+  return refreshMatrixFramePresentation(updated, rootId);
 }

@@ -1,12 +1,14 @@
 import type { Edge, Node } from "@xyflow/react";
 import type {
   LayoutColorPattern,
+  FrameNodeData,
   LayoutMode,
   LayoutVisualStyle,
   RadialColorScheme,
   VidyaEdgeData,
 } from "../types";
 import { isMetallicColor } from "../canvas/custom-colors";
+import { resolveBorderColor } from "../canvas/node-border-color";
 import { reclaimAutomaticTextColor } from "../canvas/sticker-text-protection";
 import {
   normalizeSurfaceEffect,
@@ -563,6 +565,10 @@ export function applyLayoutPalette(
     scheme,
     resetOverrides ? [] : nodes
   );
+  const rootData = (nodes.find((node) => node.id === rootId)?.data ?? {}) as Record<string, unknown>;
+  const matrixBorderColor = typeof rootData.matrixBorderColor === "string" && rootData.matrixBorderColor.trim()
+    ? rootData.matrixBorderColor.trim() : undefined;
+  const fillMatrixGaps = rootData.matrixBorderFillGaps === true;
   const nextNodes = nodes.map((node) => {
     const visualStyle = visualStyles.get(node.id);
     if (visualStyle) {
@@ -602,12 +608,24 @@ export function applyLayoutPalette(
     if (data.matrixFrameFor !== rootId) return clearedNode;
     const rootStyle = visualStyles.get(rootId);
     if (!rootStyle) return node;
+    const borderColor = matrixBorderColor ?? resolveBorderColor({
+      ...rootData,
+      ...(resetOverrides || resetBorderOverrides ? { layoutAutoBorder: undefined } : {}),
+      layoutVisualStyle: rootStyle,
+    }) ?? rootStyle.borderColor;
+    const uniformBorder = matrixBorderColor !== undefined || fillMatrixGaps;
+    const recolorLines = (lines: FrameNodeData["matrixGridLines"]) =>
+      uniformBorder && lines ? lines.map((line) => ({ ...line, color: borderColor })) : lines;
     return {
       ...clearedNode,
       data: {
         ...data,
-        color: rootStyle.borderColor,
-        background: `color-mix(in srgb, ${rootStyle.fillColor} 8%, transparent)`,
+        color: borderColor,
+        background: fillMatrixGaps ? "transparent" : `color-mix(in srgb, ${rootStyle.fillColor} 8%, transparent)`,
+        ...(uniformBorder ? {
+          matrixGridLines: recolorLines(data.matrixGridLines as FrameNodeData["matrixGridLines"]),
+          matrixHierarchyLines: recolorLines(data.matrixHierarchyLines as FrameNodeData["matrixHierarchyLines"]),
+        } : {}),
       },
     };
   });

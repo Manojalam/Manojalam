@@ -56,6 +56,7 @@ import {
 import { buildHierarchy, getSubtree } from "@/lib/layout/hierarchy";
 import { MatrixLevelLayoutControls } from "./MatrixLevelLayoutControls";
 import { MatrixGroupControls } from "./MatrixGroupControls";
+import { MatrixBorderControls } from "./MatrixBorderControls";
 import { buildMatrixLeafRows, matrixEffectiveLayoutChoices } from "@/lib/layout/matrix-layout";
 import {
   layoutBorderWidthFor,
@@ -6029,6 +6030,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
           <Section label="Matrix controls · cell and overall size" visible={singleNodeTab === hierarchyTab} defaultOpen>
             <MatrixGroupControls rootId={matrixRootNode.id} parentId={selectedNode.id} />
             <MatrixLevelLayoutControls rootId={matrixRootNode.id} />
+            <MatrixBorderControls rootId={matrixRootNode.id} />
             <div className="mb-2 flex items-center justify-between gap-3 rounded-md border border-border/70 bg-muted/35 p-2">
               <div>
                 <p className="text-[10px] font-medium text-foreground">Overall border</p>
@@ -7952,13 +7954,17 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
         )}
 
         {/* ── Border ── */}
+        {matrixRootNode && (
+          <Section label="Matrix borders" visible={singleNodeTab === "style"} defaultOpen>
+            <MatrixBorderControls rootId={matrixRootNode.id} />
+          </Section>
+        )}
         {capabilities.surface && !isEditableFrame && !isRadialLayoutSector && (
           <Section label="Border" visible={singleNodeTab === "style"}>
             {matrixRootNode && (
               <p className="rounded-md border border-border bg-muted/20 p-2 text-[9px] leading-snug text-muted-foreground">
-                Matrix uses one continuous chart grid. Changing this item&apos;s
-                thickness creates a separate local outline; use Chart borders
-                for coordinated color and line pattern.
+                These controls outline this cell. Use Matrix borders above to
+                color the space between cells.
               </p>
             )}
             <div>
