@@ -4182,10 +4182,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       return { nodes: data.mediaAttachments !== undefined || data.objectRotation !== undefined
         ? preserveAttachedExternalNoteOffsets(state.nodes, nodes) : nodes, saveStatus: "unsaved" };
     });
-    // Most direct formatting remains local. Matrix fill edits are the
-    // exception: a manual parent fill anchors the automatic shades of its
-    // descendants, so refresh that Matrix immediately. Explicit descendant
-    // overrides remain untouched by applyLayoutPalette.
+    // Matrix fill edits refresh the palette immediately. Cell-only overrides
+    // preserve descendant colors; branch fills anchor their automatic shades.
     if (patchNeedsListReflow(data)) get().scheduleListReflow(nodeId);
     if (patchNeedsMatrixReflow(data, reflowSourceData)) get().scheduleMatrixReflow(nodeId);
     if (

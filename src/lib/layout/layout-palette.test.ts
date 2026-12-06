@@ -10,6 +10,7 @@ import {
   applyScopedLayoutPalette,
   buildLayoutVisualStyles,
   layoutBorderWidthFor,
+  layoutFillScopePatch,
   resetDescendantLayoutFillOverrides,
   supportsAutomaticLayoutColors,
 } from "./layout-palette";
@@ -1261,4 +1262,176 @@ test("switching Single color back to Flow restores row variation and column fadi
   assert.notEqual(resolveFillColor(dataFor("branch-a")), resolveFillColor(dataFor("a-1")));
   assert.notEqual(resolveFillColor(dataFor("a-1")), resolveFillColor(dataFor("a-1-child")));
   assert.match(resolveLayoutFillGradient(dataFor("root"))!, /^linear-gradient/);
+});
+
+test("Matrix cell-only fills leave parents, descendants, siblings, and their typography unchanged", () => {
+  for (const targetId of ["branch-a", "a-1", "a-1-child"]) {
+    const { nodes, edges } = hierarchyFixture();
+    nodes[0].data.layoutMode = "matrix";
+    const hierarchy = buildHierarchy(nodes, edges);
+    const before = buildLayoutVisualStyles("root", hierarchy, "matrix", "spectrum", nodes);
+    const changed = nodes.map((node) => node.id === targetId ? { ...node, data: {
+      ...node.data, ...layoutFillScopePatch(node.data, "cell"),
+      layoutAutoFill: false, fillColor: "#000000", fillOpacity: 1,
+    } } : node);
+    const after = buildLayoutVisualStyles("root", hierarchy, "matrix", "spectrum", changed);
+    assert.equal(after.get(targetId)!.fillColor, "#000000");
+    assert.equal(after.get(targetId)!.textColor, "#ffffff");
+    for (const node of nodes.filter((node) => node.id !== targetId)) {
+      assert.deepEqual(after.get(node.id), before.get(node.id), `${targetId} must not restyle ${node.id}`);
+    }
+    assert.deepEqual(changed.map((node) => node.position), nodes.map((node) => node.position));
+  }
+});
+
+test("a cell-only child passes an earlier manual ancestor shade through to its own children", () => {
+  const { nodes, edges } = hierarchyFixture();
+  nodes[0].data.layoutMode = "matrix";
+  Object.assign(nodes.find((node) => node.id === "branch-a")!.data, {
+    layoutAutoFill: false, fillColor: "#fef3c7",
+  });
+  const hierarchy = buildHierarchy(nodes, edges);
+  const before = buildLayoutVisualStyles("root", hierarchy, "matrix", "forest", nodes);
+  const changed = nodes.map((node) => node.id === "a-1" ? { ...node, data: {
+    ...node.data, ...layoutFillScopePatch(node.data, "cell"),
+    layoutAutoFill: false, fillColor: "#0000ff",
+  } } : node);
+  const after = buildLayoutVisualStyles("root", hierarchy, "matrix", "forest", changed);
+  assert.equal(after.get("a-1")!.fillColor, "#0000ff");
+  for (const node of nodes.filter((node) => node.id !== "a-1")) {
+    assert.deepEqual(after.get(node.id), before.get(node.id), node.id);
+  }
+});
+
+test("changing an existing manual parent to cell-only keeps its previous descendant colors", () => {
+  const { nodes, edges } = hierarchyFixture();
+  nodes[0].data.layoutMode = "matrix";
+  const originalParent = nodes.find((node) => node.id === "branch-a")!;
+  Object.assign(originalParent.data, { layoutAutoFill: false, fillColor: "#000000" });
+  const hierarchy = buildHierarchy(nodes, edges);
+  const before = buildLayoutVisualStyles("root", hierarchy, "matrix", "spectrum", nodes);
+  const scopePatch = layoutFillScopePatch(originalParent.data, "cell");
+  assert.deepEqual(scopePatch, { layoutFillScope: "cell", layoutDescendantFillColor: "#000000" });
+  const cellOnly = nodes.map((node) => node.id === originalParent.id
+    ? { ...node, data: { ...node.data, ...scopePatch } } : node);
+  const selectedScope = buildLayoutVisualStyles("root", hierarchy, "matrix", "spectrum", cellOnly);
+  for (const node of nodes.filter((node) => node.id !== originalParent.id)) {
+    assert.deepEqual(selectedScope.get(node.id), before.get(node.id), `scope switch: ${node.id}`);
+  }
+  for (const fillColor of ["#ffffff", "#8cffff", "#8000ff"]) {
+    const recolored = cellOnly.map((node) => node.id === originalParent.id ? {
+      ...node, data: { ...node.data, ...layoutFillScopePatch(node.data, "cell"), fillColor },
+    } : node);
+    const after = buildLayoutVisualStyles("root", hierarchy, "matrix", "spectrum", recolored);
+    assert.equal(after.get(originalParent.id)!.fillColor, fillColor);
+    assert.equal(recolored.find((node) => node.id === originalParent.id)!.data.layoutDescendantFillColor, "#000000");
+    for (const node of nodes.filter((node) => node.id !== originalParent.id)) {
+      assert.deepEqual(after.get(node.id), before.get(node.id), `${fillColor}: ${node.id}`);
+    }
+  }
+});
+
+test("cell-only fills and frozen descendant shades survive a saved-board reload", () => {
+  const { nodes, edges } = hierarchyFixture();
+  nodes[0].data.layoutMode = "matrix";
+  const parent = nodes.find((node) => node.id === "branch-a")!;
+  Object.assign(parent.data, { layoutAutoFill: false, fillColor: "#fef3c7" });
+  Object.assign(parent.data, layoutFillScopePatch(parent.data, "cell"), { fillColor: "#000000" });
+  const hierarchy = buildHierarchy(nodes, edges);
+  const before = applyLayoutPalette(nodes, edges, hierarchy, "root", "matrix", "ocean");
+  const saved = JSON.parse(JSON.stringify(before.nodes)) as Node[];
+  const after = applyLayoutPalette(saved, before.edges, buildHierarchy(saved, before.edges), "root", "matrix", "ocean");
+  for (const node of after.nodes) {
+    assert.deepEqual(node.data.layoutVisualStyle,
+      before.nodes.find((candidate) => candidate.id === node.id)!.data.layoutVisualStyle, node.id);
+  }
+  assert.equal(after.nodes.find((node) => node.id === parent.id)!.data.layoutDescendantFillColor, "#fef3c7");
+});
+
+test("switching a local fill back to branch coloring applies its current shade to descendants", () => {
+  const { nodes, edges } = hierarchyFixture();
+  nodes[0].data.layoutMode = "matrix";
+  const parent = nodes.find((node) => node.id === "branch-a")!;
+  Object.assign(parent.data, {
+    layoutAutoFill: false, fillColor: "#0000ff", layoutFillScope: "cell",
+    layoutDescendantFillColor: "#ff0000",
+  });
+  const hierarchy = buildHierarchy(nodes, edges);
+  const before = buildLayoutVisualStyles("root", hierarchy, "matrix", "ocean", nodes);
+  const patch = layoutFillScopePatch(parent.data, "branch");
+  assert.deepEqual(patch, { layoutFillScope: "branch", layoutDescendantFillColor: undefined });
+  const branchNodes = nodes.map((node) => node.id === parent.id ? { ...node, data: { ...node.data, ...patch } } : node);
+  const after = buildLayoutVisualStyles("root", hierarchy, "matrix", "ocean", branchNodes);
+  assert.equal(after.get(parent.id)!.fillColor, "#0000ff");
+  for (const id of ["a-1", "a-1-child", "a-2"]) {
+    assert.notEqual(after.get(id)!.fillColor, before.get(id)!.fillColor);
+    assert.equal(hueFromHsl(after.get(id)!.fillColor), 240);
+  }
+  for (const id of ["root", "branch-b", "b-1"]) {
+    assert.equal(after.get(id)!.fillColor, before.get(id)!.fillColor);
+  }
+});
+
+test("clearing only a local cell override keeps its saved descendant shade until reset", () => {
+  const { nodes, edges } = hierarchyFixture();
+  nodes[0].data.layoutMode = "matrix";
+  Object.assign(nodes.find((node) => node.id === "branch-a")!.data, {
+    layoutAutoFill: false, fillColor: "#fef3c7", layoutFillScope: "cell",
+    layoutDescendantFillColor: "#000000",
+  });
+  const hierarchy = buildHierarchy(nodes, edges);
+  const before = buildLayoutVisualStyles("root", hierarchy, "matrix", "ocean", nodes);
+  const cleared = nodes.map((node) => node.id === "branch-a"
+    ? { ...node, data: { ...node.data, layoutAutoFill: undefined, fillColor: undefined } } : node);
+  const after = buildLayoutVisualStyles("root", hierarchy, "matrix", "ocean", cleared);
+  assert.notEqual(after.get("branch-a")!.fillColor, before.get("branch-a")!.fillColor);
+  for (const node of nodes.filter((node) => node.id !== "branch-a")) {
+    assert.deepEqual(after.get(node.id), before.get(node.id), node.id);
+  }
+  const reset = resetDescendantLayoutFillOverrides(cleared, hierarchy, "root");
+  assert.deepEqual(reset.resetNodeIds, ["branch-a"]);
+  assert.equal(reset.nodes.find((node) => node.id === "branch-a")!.data.layoutDescendantFillColor, undefined);
+  const resetStyles = buildLayoutVisualStyles("root", hierarchy, "matrix", "ocean", reset.nodes);
+  assert.notEqual(resetStyles.get("a-1")!.fillColor, before.get("a-1")!.fillColor);
+});
+
+test("explicit automatic palette resets remove frozen descendant colors", () => {
+  const { nodes, edges } = hierarchyFixture();
+  nodes[0].data.layoutMode = "matrix";
+  Object.assign(nodes.find((node) => node.id === "branch-a")!.data, {
+    layoutAutoFill: false, fillColor: "#000000", layoutFillScope: "cell",
+    layoutDescendantFillColor: "#fef3c7",
+  });
+  const hierarchy = buildHierarchy(nodes, edges);
+  const single = applyScopedLayoutPalette(nodes, edges, hierarchy, "root", {
+    layoutColorPattern: "single", layoutStartColor: "#8cffff",
+  })!;
+  for (const node of single.nodes) {
+    assert.equal(node.data.layoutDescendantFillColor, undefined);
+    assert.equal(resolveFillColor(node.data), "#8cffff");
+  }
+  const scopedReset = applyScopedLayoutPalette(nodes, edges, hierarchy, "root", {
+    layoutColorScheme: "forest",
+  }, { resetOverrides: true })!;
+  const reset = applyLayoutPalette(nodes, edges, hierarchy, "root", "matrix", "forest", { resetOverrides: true });
+  for (const result of [scopedReset, reset]) {
+    assert.equal(result.nodes.find((node) => node.id === "branch-a")!.data.layoutAutoFill, undefined);
+    assert.equal(result.nodes.find((node) => node.id === "branch-a")!.data.layoutDescendantFillColor, undefined);
+  }
+});
+
+test("cell-only Matrix settings do not change legacy manual fills in other layouts", () => {
+  for (const mode of ["list", "mindMap", "horizontal"] as const) {
+    const { nodes, edges } = hierarchyFixture();
+    Object.assign(nodes.find((node) => node.id === "branch-a")!.data, {
+      layoutAutoFill: false, fillColor: "#fef3c7",
+    });
+    const hierarchy = buildHierarchy(nodes, edges);
+    const before = buildLayoutVisualStyles("root", hierarchy, mode, "forest", nodes);
+    const changed = nodes.map((node) => node.id === "branch-a" ? { ...node, data: {
+      ...node.data, layoutFillScope: "cell", layoutDescendantFillColor: "#000000",
+    } } : node);
+    const after = buildLayoutVisualStyles("root", hierarchy, mode, "forest", changed);
+    assert.deepEqual(after, before);
+  }
 });

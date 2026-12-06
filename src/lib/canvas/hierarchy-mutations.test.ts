@@ -32,6 +32,8 @@ test("Matrix fill-anchor edits refresh automatic descendants immediately", () =>
     layoutAutoFill: false,
   }), true);
   assert.equal(patchNeedsMatrixReflow({ fillOpacity: 0.7 }), true);
+  assert.equal(patchNeedsMatrixReflow({ layoutFillScope: "cell" }), true);
+  assert.equal(patchNeedsMatrixReflow({ layoutDescendantFillColor: "#fef3c7" }), true);
   assert.equal(patchNeedsMatrixReflow({ matrixOuterBorderVisible: false }), true);
   assert.equal(patchNeedsMatrixReflow({ matrixFoldRootMode: "divided" }), true);
   assert.equal(patchNeedsListReflow({ listFoldRootMode: "divided" }), true);
