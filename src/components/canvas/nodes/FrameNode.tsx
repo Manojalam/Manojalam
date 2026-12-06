@@ -215,7 +215,7 @@ function FrameNodeComponent({
                 vectorEffect="non-scaling-stroke"
               />
             )}
-            {[...(d.matrixGapFillPath ? [] : matrixGridLines ?? []), ...(d.matrixHierarchyLines ?? [])].map((line, index) => (
+            {(d.matrixGapFillPath ? [] : [...(matrixGridLines ?? []), ...(d.matrixHierarchyLines ?? [])]).map((line, index) => (
               <line
                 key={`${line.x1}-${line.y1}-${line.x2}-${line.y2}-${index}`}
                 data-matrix-branch-border={line.branchId}

@@ -135,7 +135,7 @@ test("custom shared color also applies to ordinary grid and hierarchy strokes", 
   assert.ok(data(frame).matrixHierarchyLines?.every(line => line.color === "#ed8213"));
 });
 
-test("fold frames cut out repeated categories and headers without filling between sections", () => {
+function foldedFixture(): Node[] {
   const nodes = [
     cell("root", 0, 0, 90, 20, "header"),
     cell("category", 0, 30, 40, 80, "category"),
@@ -159,6 +159,11 @@ test("fold frames cut out repeated categories and headers without filling betwee
       },
     ],
   };
+  return nodes;
+}
+
+test("fold frames cut out repeated categories and headers without filling between sections", () => {
+  const nodes = foldedFixture();
   const before = structuredClone(nodes);
   const frames = buildMatrixFrameNodes(nodes, "root");
   assert.deepEqual(nodes, before);
@@ -177,6 +182,33 @@ test("fold frames cut out repeated categories and headers without filling betwee
   assert.equal(paths(repeatedHeader).length, 2);
   assert.ok(paths(repeatedHeader)[1].startsWith("M8 0H82A8 8"));
   assert.ok(frames.every(frame => data(frame).background === "transparent"));
+});
+
+test("shared gap borders suppress and restore folded manual borders and child group outlines", () => {
+  const nodes: Node[] = foldedFixture().map(node => ({
+    ...node,
+    data: { ...node.data, layoutAutoBorder: false, borderWidth: 4, borderColor: "#000000" },
+  }));
+  nodes[0].data = { ...nodes[0].data, matrixHierarchyBorders: true };
+  nodes[1].data = { ...nodes[1].data, matrixChildrenGroupBorder: true, matrixChildrenBorderWidth: 8 };
+  const before = structuredClone(nodes);
+  const sharedFrames = buildMatrixFrameNodes(nodes, "root");
+  assert.ok(sharedFrames.every(frame => data(frame).matrixGapFillPath));
+  assert.ok(sharedFrames.every(frame => data(frame).matrixHierarchyLines?.length === 0));
+  const sharedCopies = sharedFrames.flatMap(frame => data(frame).matrixRepeatedCells ?? []);
+  assert.equal(sharedCopies.length, 2, "both a continued category and header are rendered");
+  assert.ok(sharedCopies.every(cell => cell.borderWidth === 0), "copies cannot add black borders over the shared fill");
+  assert.deepEqual(nodes, before, "manual cell and group settings remain authored for later use");
+
+  const disabled = structuredClone(nodes);
+  disabled[0].data.matrixBorderFillGaps = false;
+  const separateFrames = buildMatrixFrameNodes(disabled, "root");
+  assert.ok(separateFrames.every(frame => data(frame).matrixGapFillPath === undefined));
+  assert.ok(separateFrames.some(frame => (data(frame).matrixHierarchyLines?.length ?? 0) > 0));
+  const restoredCopies = separateFrames.flatMap(frame => data(frame).matrixRepeatedCells ?? []);
+  assert.ok(restoredCopies.every(cell => cell.borderWidth === 4 && cell.borderColor === "#000000"));
+  assert.deepEqual(separateFrames.map(frame => [frame.id, frame.position, frame.style]),
+    sharedFrames.map(frame => [frame.id, frame.position, frame.style]));
 });
 
 test("gap paths reject empty and invalid rectangles", () => {

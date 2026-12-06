@@ -29,7 +29,7 @@ export function MatrixBorderControls({ rootId }: { rootId: string }) {
         />
       </label>
       <p className="text-[9px] leading-snug text-muted-foreground">
-        Replaces the empty space between cells with a solid border. Cell sizes and positions stay the same.
+        Uses one shared border between cells. Separate cell and group outlines are hidden while this is on.
       </p>
       <details className="rounded border border-border p-2">
         <summary className="flex cursor-pointer items-center gap-2 text-[10px] font-medium">

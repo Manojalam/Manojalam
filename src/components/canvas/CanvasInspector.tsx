@@ -7963,10 +7963,12 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
           <Section label="Border" visible={singleNodeTab === "style"}>
             {matrixRootNode && (
               <p className="rounded-md border border-border bg-muted/20 p-2 text-[9px] leading-snug text-muted-foreground">
-                These controls outline this cell. Use Matrix borders above to
-                color the space between cells.
+                {matrixRootData.matrixBorderFillGaps === true
+                  ? "Cell outlines are hidden while Fill gaps with border is on. Choose the shared color under Matrix borders above."
+                  : "These controls outline this cell. Use Matrix borders above to color the space between cells."}
               </p>
             )}
+            {(!matrixRootNode || matrixRootData.matrixBorderFillGaps !== true) && <>
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
@@ -8010,6 +8012,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                 Restore automatic border
               </Button>
             )}
+            </>}
 
             {supportsRadius && (
               <div>

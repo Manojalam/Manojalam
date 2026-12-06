@@ -12,6 +12,7 @@ export function MatrixGroupControls({ rootId, parentId }: { rootId: string; pare
   const root = nodes.find(node => node.id === rootId);
   const children = buildHierarchy(nodes, edges).get(parentId)?.childIds ?? [];
   if (!parent) return null;
+  const sharedBorder = root?.data.matrixBorderFillGaps === true;
   const enabled = parent.data.matrixChildrenGroupBorder === true || (root?.data.matrixHierarchyBorders === true && parent.data.matrixChildrenGroupBorder !== false);
   const border = (patch: Record<string, unknown>) => {
     const state = useCanvasStore.getState();
@@ -27,9 +28,9 @@ export function MatrixGroupControls({ rootId, parentId }: { rootId: string; pare
           onCommit={value => { const state = useCanvasStore.getState(); state.pushHistory(); state.updateNodeData(parentId, { matrixSiblingGap: value }); state.scheduleMatrixReflow(rootId); }} />
       </label>
       <p className="text-[9px] text-muted-foreground">Horizontal for a row; vertical for a column. Type a value and press Enter. Clear it to use automatic spacing.</p>
-      <label className="flex items-center gap-2 text-[10px]"><input type="checkbox" checked={enabled} onChange={event => border({ matrixChildrenGroupBorder: event.target.checked })} />Border around this children group</label>
-      <p className="text-[9px] text-muted-foreground">One enclosure around the children and their descendants, excluding the selected parent. Included in exports.</p>
-      {enabled && <label className="block space-y-1 text-[10px]">Group border width (px)
+      <label className="flex items-center gap-2 text-[10px]"><input type="checkbox" checked={enabled} disabled={sharedBorder} onChange={event => border({ matrixChildrenGroupBorder: event.target.checked })} />Border around this children group</label>
+      <p className="text-[9px] text-muted-foreground">{sharedBorder ? "Hidden while Fill gaps with border is on." : "One enclosure around the children and their descendants, excluding the selected parent. Included in exports."}</p>
+      {enabled && !sharedBorder && <label className="block space-y-1 text-[10px]">Group border width (px)
         <ExactNumberField label="Children group border width" value={typeof parent.data.matrixChildrenBorderWidth === "number" ? parent.data.matrixChildrenBorderWidth : 2} min={.5} max={12} onCommit={value => border({ matrixChildrenBorderWidth: value })} />
       </label>}
     </> : <p className="text-[10px] text-muted-foreground">Select a parent with children to adjust their gap or apply a group border.</p>}
