@@ -1590,9 +1590,38 @@ function layoutOrientedChildSections(
   preserveEmptySlots: boolean,
   minimumWidth = 0,
   minimumHeight = 0,
-  automaticMaximumSectionSize = 0
+  automaticMaximumSectionSize = 0,
+  sizeFromChildren = false
 ): OrientedBranchLayout {
   if (!children.length) return { width: minimumWidth, height: minimumHeight, cells: [] };
+  if (sizeFromChildren) {
+    const sections = orientedChildSections(parentData, children, hierarchy, automaticMaximumSectionSize);
+    const cells: OrientedBranchCell[] = [];
+    let width = 0;
+    let height = 0;
+    let sectionOffset = 0;
+    for (const section of sections) {
+      let offset = 0;
+      let cross = 0;
+      for (const child of section) {
+        const column = childFlow === "column";
+        cells.push(...translateOrientedCells(child.layout.cells,
+          column ? sectionOffset : offset, column ? offset : sectionOffset));
+        offset += (column ? child.layout.height : child.layout.width) + siblingGap;
+        cross = Math.max(cross, column ? child.layout.width : child.layout.height);
+      }
+      offset = Math.max(0, offset - siblingGap);
+      if (childFlow === "column") {
+        width = sectionOffset + cross;
+        height = Math.max(height, offset);
+      } else {
+        width = Math.max(width, offset);
+        height = sectionOffset + cross;
+      }
+      sectionOffset += cross + siblingGap;
+    }
+    return { width, height, cells };
+  }
   // Stacked cells own separate row heights. Equalizing them to the tallest
   // sibling wastes space and overrides an explicitly smaller cell height.
   const hasFoldedSections = orientedChildSections(parentData, children, hierarchy, automaticMaximumSectionSize).length > 1;
@@ -1720,7 +1749,8 @@ function computeOrientedMatrixLayout(
 ): MatrixLayoutResult {
   const root = byId.get(rootId)!;
   const rootData = (root.data ?? {}) as Record<string, unknown>;
-  const preserveEmptySlots = rootData.matrixIncompleteRowMode === "empty";
+  const sizeFromChildren = rootData.matrixSizingMode === "children";
+  const preserveEmptySlots = sizeFromChildren || rootData.matrixIncompleteRowMode === "empty";
   const rootOrientation = storedOrientation(rootData.matrixOrientation) ?? "horizontal";
   const rootChildFlow = matrixChildFlowForNode(
     rootId,
@@ -1737,8 +1767,14 @@ function computeOrientedMatrixLayout(
     parentChildFlow: MatrixChildFlow,
     ancestors: Set<string>
   ): OrientedBranchLayout => {
-    const node = byId.get(nodeId);
+    let node = byId.get(nodeId);
     if (!node || ancestors.has(nodeId)) return { width: 0, height: 0, cells: [] };
+    if (sizeFromChildren && !visibleChildren(nodeId, hierarchy, byId).length) {
+      node = { ...node, data: { ...node.data,
+        matrixWidthOverride: positiveNumber(rootData.matrixLeafWidth) ?? node.data.matrixWidthOverride,
+        matrixHeightOverride: positiveNumber(rootData.matrixLeafHeight) ?? node.data.matrixHeightOverride,
+      } };
+    }
     const data = (node.data ?? {}) as Record<string, unknown>;
     const orientation = matrixOrientationForNode(nodeId, inherited, byId);
     const childFlow = matrixChildFlowForNode(
@@ -1786,7 +1822,7 @@ function computeOrientedMatrixLayout(
       };
     }
 
-    const siblingGap = matrixSiblingGapForNode(nodeId, settings.cellGap, byId);
+    const siblingGap = sizeFromChildren ? settings.cellGap : matrixSiblingGapForNode(nodeId, settings.cellGap, byId);
     const automaticMaximumSectionSize = packCompactGroups
       && isCompactLeafSiblingGroup(nodeId, hierarchy, byId)
       ? MATRIX_AUTO_ROW_MAX_COLUMNS
@@ -1801,7 +1837,8 @@ function computeOrientedMatrixLayout(
       preserveEmptySlots,
       orientation === "vertical" ? width : 0,
       orientation === "horizontal" ? ownRequiredHeight : 0,
-      automaticMaximumSectionSize
+      automaticMaximumSectionSize,
+      sizeFromChildren
     );
 
     if (orientation === "vertical") {
@@ -1837,7 +1874,7 @@ function computeOrientedMatrixLayout(
           y: 0,
           width,
           height: childArea.height,
-          requiredHeight: ownRequiredHeight,
+          requiredHeight: sizeFromChildren ? childArea.height : ownRequiredHeight,
           terminal: false,
           horizontalTerminal: false,
           verticalTerminal: true,
@@ -1870,13 +1907,14 @@ function computeOrientedMatrixLayout(
     hierarchy,
     rootChildFlow,
     settings,
-    matrixSiblingGapForNode(rootId, settings.cellGap, byId),
+    sizeFromChildren ? settings.cellGap : matrixSiblingGapForNode(rootId, settings.cellGap, byId),
     preserveEmptySlots,
     preferredHeaderWidth,
     0,
-    automaticRootSectionSize
+    automaticRootSectionSize,
+    sizeFromChildren
   );
-  const tableWidth = body.width;
+  const tableWidth = builtRootChildren.length ? body.width : preferredHeaderWidth;
   const bodyHeight = body.height;
   const headerHeight = requiredCellHeight(root, tableWidth, settings, settings.minHeaderHeight);
   const bodyY = tableY + headerHeight + (builtRootChildren.length ? settings.cellGap : 0);
@@ -1982,6 +2020,7 @@ function applyMatrixTableSizeOverrides(
   byId: Map<string, Node>
 ): MatrixLayoutResult {
   const data = (root.data ?? {}) as Record<string, unknown>;
+  if (data.matrixSizingMode === "children") return result;
   const requestedWidth = positiveNumber(data.matrixTableWidthOverride);
   const requestedHeight = positiveNumber(data.matrixTableHeightOverride);
   if (!requestedWidth && !requestedHeight) return result;
@@ -2664,7 +2703,10 @@ export function computeMatrixLayout(
     ?? (userSelectedDensity ? savedDensity : null)
     ?? (rows.length >= 24 ? "compact" : savedDensity)
     ?? "comfortable";
-  const settings = MATRIX_DENSITY_SETTINGS[density];
+  const settings = { ...MATRIX_DENSITY_SETTINGS[density] };
+  if (rootData.matrixSizingMode === "children" && typeof rootData.matrixLeafGap === "number" && Number.isFinite(rootData.matrixLeafGap)) {
+    settings.cellGap = clamp(rootData.matrixLeafGap, 0, 100);
+  }
   const rootRect = getNodeRect(root);
   const tableX = rootRect.left;
   const tableY = rootRect.top;
@@ -2733,7 +2775,8 @@ export function computeMatrixLayout(
   const packCompactGroups = rootData.matrixPackCompactGroups === true
     && hasCompactLeafSiblingGroups(rootId, hierarchy, byId);
   if (
-    preservesOrientedComposition
+    rootData.matrixSizingMode === "children"
+    || preservesOrientedComposition
     || hasVerticalMatrixBranch(rootId, hierarchy, byId)
     || hasFoldedBranch
     || hasExplicitMatrixChildFlow(rootId, hierarchy, byId)

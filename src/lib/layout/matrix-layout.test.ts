@@ -3793,3 +3793,47 @@ for (const childFlow of ["row", "column"] as const) {
     assert.deepEqual(ordered.map(c => c.nodeId), nodes.slice(1).map(n => n.id));
   });
 }
+
+
+test("final-child sizes determine parent spans despite saved ancestor and table sizes", () => {
+  for (const orientation of ["horizontal", "vertical"] as const) {
+    const fixture = buildTree([
+      { id: "root", parentId: null, matrixTableHeight: 5000, matrixTableWidth: 4000, childFlow: "column" },
+      { id: "parent", parentId: "root", matrixHeight: 1170, matrixWidth: 900, orientation, childFlow: orientation === "horizontal" ? "column" : "row" },
+      ...["a", "b", "c", "d"].map(id => ({ id, parentId: "parent", matrixHeight: 288, matrixWidth: 1000 })),
+      { id: "shallow", parentId: "root" },
+    ]);
+    const nodes = fixture.nodes.map(node => node.id === "root" ? { ...node, data: { ...node.data,
+      matrixSizingMode: "children", matrixLeafWidth: 320, matrixLeafHeight: 100, matrixLeafGap: 6,
+    } } : node);
+    const hierarchy = buildHierarchy(nodes, fixture.edges);
+    const result = computeMatrixLayout("root", hierarchy, new Map(nodes.map(node => [node.id, node])));
+    for (const id of ["a", "b", "c", "d", "shallow"]) {
+      const cell = result.cells.find(cell => cell.nodeId === id)!;
+      assert.equal(cell.width, 320);
+      assert.equal(cell.height, 100);
+    }
+    const parent = result.cells.find(cell => cell.nodeId === "parent")!;
+    assert.equal(orientation === "horizontal" ? parent.height : parent.width, orientation === "horizontal" ? 418 : 1298);
+    assert.notEqual(result.bounds.height, 5000);
+    assertClean(result);
+  }
+});
+
+
+test("folded final cells retain exact dimensions and zero gaps", () => {
+  for (const childFlow of ["row", "column"] as const) {
+    const fixture = buildTree([{ id: "root", parentId: null, childFlow },
+      ...["a", "b", "c", "d", "e"].map(id => ({ id, parentId: "root" }))]);
+    const nodes = fixture.nodes.map(node => node.id === "root" ? { ...node, data: { ...node.data,
+      matrixSizingMode: "children", matrixLeafWidth: 200, matrixLeafHeight: 80, matrixLeafGap: 0,
+      layoutFoldCount: 2,
+    } } : node);
+    const result = computeMatrixLayout("root", buildHierarchy(nodes, fixture.edges), new Map(nodes.map(node => [node.id, node])));
+    for (const cell of result.cells) {
+      assert.equal(cell.width, 200);
+      assert.equal(cell.height, 80);
+    }
+    assertClean(result);
+  }
+});
