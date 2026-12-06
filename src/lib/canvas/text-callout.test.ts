@@ -9,6 +9,7 @@ import {
   normalizeTextFrameStyle,
   relativeTextCalloutTip,
   speechBubblePath,
+  textCalloutBorderColorPatch,
   textCalloutDirectionForTip,
   textFrameBodyBox,
   textFrameContentSize,
@@ -21,6 +22,37 @@ test("keeps existing text objects plain by default", () => {
   assert.equal(normalizeTextFrameStyle("speech"), "speech");
   assert.equal(normalizeTextFrameStyle("thought"), "thought");
   assert.equal(normalizeTextFrameStyle("unknown"), "plain");
+});
+
+test("choosing a border color enables borderless speech and thought callouts", () => {
+  for (const style of ["speech", "thought"]) {
+    for (const width of [0, -1]) {
+      assert.deepEqual(textCalloutBorderColorPatch(style, width, "#14532d"), { borderWidth: 2 });
+    }
+  }
+});
+
+test("changing a callout border color preserves an existing positive thickness", () => {
+  for (const style of ["speech", "thought"]) {
+    for (const borderWidth of [0.5, 1, 2, 6]) {
+      const updated = { borderWidth, ...textCalloutBorderColorPatch(style, borderWidth, "#14532d") };
+      assert.equal(updated.borderWidth, borderWidth);
+    }
+  }
+});
+
+test("clearing a callout border color never enables its hidden border", () => {
+  for (const style of ["speech", "thought"]) {
+    for (const color of [undefined, null, "", "  ", "transparent", " Transparent "]) {
+      assert.deepEqual(textCalloutBorderColorPatch(style, 0, color), {});
+    }
+  }
+});
+
+test("choosing a border color does not change plain text or other object widths", () => {
+  for (const style of [undefined, null, "plain", "unknown"]) {
+    assert.deepEqual(textCalloutBorderColorPatch(style, 0, "#14532d"), {});
+  }
 });
 
 test("normalizes callout direction with a bottom-facing default", () => {

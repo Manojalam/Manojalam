@@ -22,6 +22,17 @@ export function normalizeTextFrameStyle(value: unknown): TextFrameStyle {
   return value === "speech" || value === "thought" ? value : "plain";
 }
 
+/** Choosing a visible color also enables a previously hidden callout border. */
+export function textCalloutBorderColorPatch(
+  frameStyle: unknown,
+  resolvedWidth: number,
+  color: unknown
+): { borderWidth?: number } {
+  if (normalizeTextFrameStyle(frameStyle) === "plain" || !(resolvedWidth <= 0)) return {};
+  const chosenColor = typeof color === "string" ? color.trim().toLowerCase() : "";
+  return chosenColor && chosenColor !== "transparent" ? { borderWidth: 2 } : {};
+}
+
 export function normalizeTextCalloutDirection(value: unknown): TextCalloutDirection {
   return value === "top" || value === "right" || value === "left" ? value : "bottom";
 }
