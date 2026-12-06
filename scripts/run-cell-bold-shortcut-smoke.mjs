@@ -33,6 +33,17 @@ async function settled() {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
+async function caretPosition(selector) {
+  return page.$eval(selector, editor => {
+    const selection = getSelection();
+    if (!selection?.isCollapsed || !editor.contains(selection.anchorNode)) return null;
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.setEnd(selection.anchorNode, selection.anchorOffset);
+    return range.toString().length;
+  });
+}
+
 async function assertBold(selector, bold, text) {
   await page.waitForFunction(({ selector, bold, text }) => {
     const editor = document.querySelector(selector);
@@ -161,16 +172,35 @@ try {
   await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, tableEditor);
   await settled();
   assert.equal(await page.evaluate(() => getSelection().isCollapsed), true);
+  const initialCaret = await caretPosition(tableEditor);
+  assert.notEqual(initialCaret, null);
   await shortcut("b");
   await assertBold(tableEditor, true);
+  assert.equal(await caretPosition(tableEditor), initialCaret, "whole-cell bold preserves the collapsed caret position");
   await assertBold(tableOther, false);
   await shortcut("z");
   await assertBold(tableEditor, false);
   await shortcut("z", true);
   await assertBold(tableEditor, true);
+  const beforeTyping = await page.$eval(tableEditor, editor => editor.textContent);
+  const insertionPoint = await caretPosition(tableEditor);
+  assert.notEqual(insertionPoint, null, "redo retains a caret rather than selecting all cell contents");
+  await page.keyboard.type("X");
+  assert.equal(await page.$eval(tableEditor, editor => editor.textContent),
+    beforeTyping.slice(0, insertionPoint) + "X" + beforeTyping.slice(insertionPoint),
+    "typing after bold inserts at the caret without replacing the cell text");
+  await assertBold(tableEditor, true, "X");
+  await shortcut("z");
+  await page.waitForFunction(({ selector, text }) => document.querySelector(selector)?.textContent === text,
+    {}, { selector: tableEditor, text: beforeTyping });
+  await assertBold(tableEditor, true);
+  await page.click(`${cell} p`);
+  await settled();
+  assert.notEqual(await caretPosition(tableEditor), null, "clicking the bold cell collapses the caret before toggling off");
   await shortcut("b");
   await assertBold(tableEditor, false);
-  console.log("PASS table single-click bold toggle, Undo/redo, neighboring cell unchanged");
+  assert.notEqual(await caretPosition(tableEditor), null, "toggling bold off also keeps the caret collapsed");
+  console.log("PASS table single-click bold toggle, caret/typing preservation, Undo/redo, neighboring cell unchanged");
 
   // A real text range continues to format only those highlighted characters.
   await selectText(tableEditor, "Alpha");

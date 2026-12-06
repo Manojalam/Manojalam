@@ -2026,9 +2026,16 @@ export function RichTextEditor({
       if (event.repeat) return;
       const state = selectedMarkValue(editor, "bold", undefined,
         ranges.length ? ranges : [{ from: 0, to: editor.state.doc.content.size }]);
-      applySelectionCommand(chain => state === "present"
-        ? chain.unsetMark("bold")
-        : chain.setMark("bold"));
+      const caret = ranges.length === 0 && editor.state.selection.empty
+        ? editor.state.selection.from : null;
+      applySelectionCommand(chain => {
+        const formatted = state === "present" ? chain.unsetMark("bold") : chain.setMark("bold");
+        if (caret === null) return formatted;
+        // Formatting the whole cell must not leave its contents selected:
+        // continue typing at the original caret with the new bold state.
+        const restored = formatted.setTextSelection(caret);
+        return state === "present" ? restored.unsetMark("bold") : restored.setMark("bold");
+      });
     };
     element.addEventListener("keydown", handleCellBold, true);
     return () => element.removeEventListener("keydown", handleCellBold, true);
