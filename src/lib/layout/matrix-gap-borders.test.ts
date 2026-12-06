@@ -167,21 +167,92 @@ test("fold frames cut out repeated categories and headers without filling betwee
   const before = structuredClone(nodes);
   const frames = buildMatrixFrameNodes(nodes, "root");
   assert.deepEqual(nodes, before);
+  assert.equal(frames.length, 2, "each Fold has one frame around its header and body");
+  const [firstBody, secondBody] = frames;
+  assert.deepEqual(firstBody.position, { x: -4, y: -4 });
+  assert.deepEqual(secondBody.position, { x: 146, y: -4 });
+  assert.deepEqual(firstBody.style, { width: 98, height: 118 });
+  assert.deepEqual(secondBody.style, firstBody.style);
+  assert.equal(paths(firstBody).length, 5);
+  assert.equal(paths(secondBody).length, 4);
+  assert.ok(paths(secondBody).some(path => path.startsWith("M10 34H38A6 6")),
+    "continued category hole uses its repeated position");
+  for (const frame of frames) {
+    assert.ok(paths(frame).some(path => path.startsWith("M12 4H86A8 8")), "header is cut out inside the same frame");
+  }
+  const repeatedHeader = data(secondBody).matrixRepeatedCells?.find(cell => cell.role === "header");
+  assert.ok(repeatedHeader);
+  assert.equal(repeatedHeader.sourceNodeId, "root");
+  assert.deepEqual({ x: secondBody.position.x + repeatedHeader.x, y: secondBody.position.y + repeatedHeader.y }, { x: 150, y: 0 });
+  assert.deepEqual(data(firstBody).matrixFoldSectionNodeIds, ["root", "category", "a", "b"]);
+  assert.deepEqual(data(secondBody).matrixFoldSectionNodeIds, ["c"]);
+  assert.ok(frames.every(frame => data(frame).background === "transparent"));
+});
+
+test("a shared Fold header gets its own border without filling between body sections", () => {
+  const nodes = foldedFixture();
+  nodes[0].data.matrixFoldRootMode = "continuous";
+  nodes[0].style = { width: 240, height: 20 };
+  const frames = buildMatrixFrameNodes(nodes, "root");
   assert.equal(frames.length, 3);
-  const [firstBody, secondBody, repeatedHeader] = frames;
+  const [firstBody, secondBody, header] = frames;
   assert.deepEqual(firstBody.position, { x: -4, y: 26 });
   assert.deepEqual(secondBody.position, { x: 146, y: 26 });
   assert.deepEqual(firstBody.style, { width: 98, height: 88 });
   assert.deepEqual(secondBody.style, firstBody.style);
-  assert.equal(paths(firstBody).length, 4);
-  assert.equal(paths(secondBody).length, 3);
-  assert.ok(paths(secondBody).some(path => path.startsWith("M10 4H38A6 6")),
-    "continued category hole uses its repeated position");
-  assert.deepEqual(repeatedHeader.position, { x: 150, y: 0 });
-  assert.deepEqual(repeatedHeader.style, { width: 90, height: 20 });
-  assert.equal(paths(repeatedHeader).length, 2);
-  assert.ok(paths(repeatedHeader)[1].startsWith("M8 0H82A8 8"));
-  assert.ok(frames.every(frame => data(frame).background === "transparent"));
+  assert.equal(header.id, "matrix-shared-root-root");
+  assert.deepEqual(header.position, { x: -4, y: -4 });
+  assert.deepEqual(header.style, { width: 248, height: 28 });
+  assert.equal(data(header).matrixFoldSectionIndex, undefined);
+  assert.equal(data(header).matrixFoldSectionNodeIds, undefined);
+  assert.equal(data(header).matrixFoldSectionSelectorOffset, undefined);
+  assert.deepEqual(data(header).matrixRepeatedCells, []);
+  assert.equal(paths(header).length, 2);
+  assert.ok(frames.every(frame => data(frame).matrixRepeatedCells?.every(cell => cell.role !== "header")));
+  assert.ok(firstBody.position.x + Number(firstBody.style?.width) < secondBody.position.x,
+    "no frame covers the vertical space between body sections");
+});
+
+test("folded header borders respect the overall and division switches", () => {
+  const nodes = foldedFixture();
+  nodes[0].data.matrixOuterBorderVisible = false;
+  const divisionsOnly = buildMatrixFrameNodes(nodes, "root");
+  assert.ok(divisionsOnly.every(frame => paths(frame)[0] === "M4 4H94V114H4Z"));
+  nodes[0].data.matrixOuterBorderVisible = true;
+  nodes[0].data.matrixGridVisible = false;
+  const outerOnly = buildMatrixFrameNodes(nodes, "root");
+  assert.ok(outerOnly.every(frame => paths(frame).length === 2));
+  assert.ok(outerOnly.every(frame => paths(frame)[0] === "M0 0H98V118H0Z"));
+  nodes[0].data.matrixOuterBorderVisible = false;
+  assert.ok(buildMatrixFrameNodes(nodes, "root").every(frame => data(frame).matrixGapFillPath === undefined));
+});
+
+test("shared Fold header and body border bands do not overlap at narrow or zero gaps", () => {
+  for (const gap of [0, 6]) {
+    const nodes = foldedFixture();
+    nodes[0].data.matrixFoldRootMode = "continuous";
+    nodes[0].style = { width: 240, height: 20 };
+    nodes[0].data.matrixBorderColor = "rgba(100, 100, 100, 0.5)";
+    const shift = gap - 10;
+    for (const node of nodes.slice(1)) node.position.y += shift;
+    const sections = nodes[0].data.matrixFoldSections as Array<{
+      y: number; repeatedCells: Array<{ y: number; role: string }>;
+    }>;
+    for (const section of sections) {
+      section.y += shift;
+      for (const cell of section.repeatedCells) if (cell.role !== "header") cell.y += shift;
+    }
+    const before = structuredClone(nodes);
+    const frames = buildMatrixFrameNodes(nodes, "root");
+    assert.deepEqual(nodes, before);
+    const header = frames.find(frame => frame.id === "matrix-shared-root-root")!;
+    const bodyFrames = frames.filter(frame => typeof frame.data.matrixFoldSectionIndex === "number");
+    const headerBottom = header.position.y + Number(header.style?.height);
+    assert.equal(headerBottom, 20 + gap / 2);
+    assert.ok(bodyFrames.every(frame => frame.position.y === headerBottom), "translucent bands meet without double paint");
+    assert.ok(bodyFrames.every(frame => frame.position.y >= 20), "body frame cannot tint the header interior");
+    assert.ok(bodyFrames.every(frame => frame.position.y <= 20 + gap), "body cells keep their full cutouts");
+  }
 });
 
 test("shared gap borders suppress and restore folded manual borders and child group outlines", () => {

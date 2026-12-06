@@ -495,7 +495,7 @@ function buildMatrixFrameNode(
   repeatedNodes: readonly RepeatedPresentationNode[],
   frameId: string,
   hierarchyNodes: readonly Node[],
-  paddingOverride?: number
+  verticalLimits?: { top?: number; bottom?: number }
 ): Node | null {
   const rootColors = visualColors(root);
   const rootData = (root.data ?? {}) as Record<string, unknown>;
@@ -508,10 +508,13 @@ function buildMatrixFrameNode(
   const gridBorderStyle = rootData.layoutAutoBorder !== false && rootColors.borderStyle
     ? rootColors.borderStyle
     : resolveBorderStyle(rootData);
-  const gridPadding = paddingOverride
-    ?? matrixCellDivisionPadding(rootData.matrixDensity);
-  const outerBounds = enclosingRect(presentationNodes, gridPadding);
-  if (!outerBounds) return null;
+  const gridPadding = matrixCellDivisionPadding(rootData.matrixDensity);
+  const paddedBounds = enclosingRect(presentationNodes, gridPadding);
+  if (!paddedBounds) return null;
+  const frameTop = Math.max(paddedBounds.top, verticalLimits?.top ?? paddedBounds.top);
+  const frameBottom = Math.min(paddedBounds.bottom, verticalLimits?.bottom ?? paddedBounds.bottom);
+  const outerBounds = createNodeRect(paddedBounds.id, paddedBounds.left, frameTop, paddedBounds.width, frameBottom - frameTop);
+  if (outerBounds.height <= 0) return null;
   const gridVisible = rootData.matrixGridVisible !== false;
   const outerBorderVisible = rootData.matrixOuterBorderVisible !== false;
   const lines = gridVisible
@@ -628,7 +631,7 @@ export function buildMatrixFrameNodes(
 
   const rootRect = matrixPresentationRect(root);
   const dividedRoot = rootData.matrixFoldRootMode === "divided";
-  return storedFoldSections.flatMap((section, sectionIndex) => {
+  const sectionFrames = storedFoldSections.flatMap((section, sectionIndex) => {
     if (
       ![section.x, section.y, section.width, section.height].every(Number.isFinite)
       || section.width <= 0
@@ -649,23 +652,25 @@ export function buildMatrixFrameNodes(
         && rect.centerY <= sectionBounds.bottom + GRID_ALIGNMENT_TOLERANCE;
     };
     const repeatedNodes = generatedRepeatedCellNodes(root, section, byId, sectionIndex);
-    const repeatedRootNodes = repeatedNodes.filter((repeated) =>
-      repeated.cell.role === "header");
-    const repeatedBodyNodes = repeatedNodes.filter((repeated) =>
+    const sectionRepeatedNodes = dividedRoot ? repeatedNodes : repeatedNodes.filter((repeated) =>
       repeated.cell.role !== "header");
-    const authoredSectionNodes = scopedNodes.filter(insideSection);
+    const authoredSectionNodes = scopedNodes.filter((node) => node.id !== rootId && insideSection(node));
     const presentationNodes = [
+      ...(dividedRoot && sectionIndex === 0 ? [root] : []),
       ...authoredSectionNodes,
       ...emptySlotNodes.filter(insideSection),
-      ...repeatedBodyNodes.map((repeated) => repeated.node),
+      ...sectionRepeatedNodes.map((repeated) => repeated.node),
     ];
     const bodyFrame = buildMatrixFrameNode(
       root,
       rootId,
       presentationNodes,
-      repeatedBodyNodes,
+      sectionRepeatedNodes,
       `matrix-frame-${rootId}-${sectionIndex}`,
-      scopedNodes
+      scopedNodes,
+      !dividedRoot && sectionBounds.top >= rootRect.bottom
+        ? { top: (rootRect.bottom + sectionBounds.top) / 2 }
+        : undefined
     );
     const sectionNodeIds = authoredSectionNodes
       .filter((node) => node.id !== rootId)
@@ -682,30 +687,21 @@ export function buildMatrixFrameNodes(
         },
       };
     }
-    const rootFrames = dividedRoot
-      ? repeatedRootNodes.flatMap((repeated, repeatedIndex) => {
-          const frame = buildMatrixFrameNode(
-            root,
-            rootId,
-            [repeated.node],
-            [repeated],
-            `matrix-fold-root-${rootId}-${sectionIndex}-${repeatedIndex}`,
-            scopedNodes,
-            0
-          );
-          if (!frame) return [];
-          frame.data = {
-            ...(frame.data ?? {}),
-            matrixFoldSectionIndex: sectionIndex,
-          };
-          return [frame];
-        })
-      : [];
-    return [
-      ...(bodyFrame ? [bodyFrame] : []),
-      ...rootFrames,
-    ];
+    return bodyFrame ? [bodyFrame] : [];
   });
+  if (dividedRoot) return sectionFrames;
+  // A shared header spans the folds, but its border must not enclose the empty
+  // space between their bodies. Keep it separate from every section's frame.
+  const headerFrame = buildMatrixFrameNode(
+    root,
+    rootId,
+    [root],
+    [],
+    `matrix-shared-root-${rootId}`,
+    scopedNodes,
+    sectionFrames.length ? { bottom: Math.min(...sectionFrames.map(frame => frame.position.y)) } : undefined
+  );
+  return [...sectionFrames, ...(headerFrame ? [headerFrame] : [])];
 }
 
 /** Rebuild this Matrix's decoration without changing layout or nested Matrix frames. */

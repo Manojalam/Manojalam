@@ -805,8 +805,9 @@ export interface BaseNodeData extends Record<string, unknown> {
   listDensity?: "compact" | "comfortable";
   matrixDensity?: MatrixDensity;
   matrixDensityUserSet?: boolean;
-  /** Persistent hierarchy borders, included in presentation and exports. */
+  /** Group borders include each parent and its descendants, including in exports. */
   matrixHierarchyBorders?: boolean;
+  /** Per-parent override for its group border; legacy field name retained for saved boards. */
   matrixChildrenGroupBorder?: boolean;
   matrixChildrenBorderWidth?: number;
   /**

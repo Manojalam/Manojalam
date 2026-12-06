@@ -2,7 +2,8 @@ import type { Edge, Node } from "@xyflow/react";
 
 import { resolvedFoldSections } from "../layout/child-group-wrap";
 import { buildHierarchy } from "../layout/hierarchy";
-import { matrixCellBorderRadius } from "../layout/matrix-presentation";
+import { matrixPresentationRect } from "../layout/matrix-frames";
+import { matrixCellBorderRadius, matrixCellDivisionPadding, matrixGridStrokeWidth } from "../layout/matrix-presentation";
 import { resolveConnectorPathStyle } from "../canvas/connector-path-style";
 import {
   surfaceEffectExportShadowLayers,
@@ -11,6 +12,8 @@ import {
 } from "../canvas/surface-effects";
 import {
   resolveBorderStyle,
+  resolveBorderColor,
+  resolveFillColor,
   resolveLayoutFillGradient,
   resolveSurfaceEffectData,
 } from "../style-utils";
@@ -194,7 +197,7 @@ function nodeLabel(node: Node | undefined, fallback: string): string {
   return plainText(data.text) || plainText(data.richText) || fallback;
 }
 
-function rootHeaderStyle(root: Node, bounds: ExportBounds): ExportHeaderOverlay {
+function rootHeaderStyle(root: Node, bounds: ExportBounds, sharedHeaderFrame?: Node | null): ExportHeaderOverlay {
   const data = (root.data ?? {}) as Record<string, unknown>;
   const visual = data.layoutVisualStyle && typeof data.layoutVisualStyle === "object"
     ? data.layoutVisualStyle as Record<string, unknown>
@@ -203,7 +206,8 @@ function rootHeaderStyle(root: Node, bounds: ExportBounds): ExportHeaderOverlay 
   const automaticText = data.layoutAutoText !== false;
   const automaticBorder = data.layoutAutoBorder !== false;
   const automaticTypography = data.layoutAutoTypography !== false;
-  const fillColor = automaticFill && typeof visual?.fillColor === "string"
+  const fillColor = sharedHeaderFrame !== undefined ? resolveFillColor(data) ?? "transparent"
+    : automaticFill && typeof visual?.fillColor === "string"
     ? visual.fillColor
     : typeof data.fillColor === "string"
       ? data.fillColor
@@ -229,6 +233,31 @@ function rootHeaderStyle(root: Node, bounds: ExportBounds): ExportHeaderOverlay 
     effectData,
     borderColor
   );
+  let headerBorder = { borderColor, borderWidth, borderStyle: resolveBorderStyle(data) };
+  if (sharedHeaderFrame !== undefined) {
+    const fillGaps = data.matrixBorderFillGaps === true;
+    if (data.matrixOuterBorderVisible !== false) {
+      const frameData = sharedHeaderFrame?.data ?? {};
+      const customColor = typeof data.matrixBorderColor === "string" && data.matrixBorderColor.trim()
+        ? data.matrixBorderColor.trim() : undefined;
+      let gapWidth = matrixCellDivisionPadding(data.matrixDensity);
+      if (sharedHeaderFrame) {
+        const rootRect = matrixPresentationRect(root);
+        const frameRect = matrixPresentationRect(sharedHeaderFrame);
+        gapWidth = Math.max(0, Math.min(rootRect.left - frameRect.left, frameRect.right - rootRect.right));
+      }
+      headerBorder = {
+        borderColor: typeof frameData.color === "string" ? frameData.color
+          : customColor ?? resolveBorderColor(data) ?? "#334155",
+        borderWidth: fillGaps ? gapWidth
+          : finiteDimension(frameData.borderWidth) ?? matrixGridStrokeWidth(data.layoutBorderWidth),
+        borderStyle: fillGaps ? "solid" : resolveBorderStyle(sharedHeaderFrame ? frameData : data),
+      };
+    } else if (fillGaps) {
+      // Gap mode hides authored cell outlines even when the overall border is off.
+      headerBorder = { ...headerBorder, borderWidth: 0 };
+    }
+  }
 
   return {
     bounds,
@@ -241,9 +270,7 @@ function rootHeaderStyle(root: Node, bounds: ExportBounds): ExportHeaderOverlay 
     surfaceEffectShadowLayers,
     surfaceEffectShadow: exportEffectStyle.boxShadow,
     color: textColor,
-    borderColor,
-    borderWidth,
-    borderStyle: resolveBorderStyle(data),
+    ...headerBorder,
     borderRadius: matrixCellBorderRadius("header"),
     fontSize,
     fontFamily: typeof data.fontFamily === "string" ? data.fontFamily : undefined,
@@ -278,6 +305,8 @@ function matrixFoldExports(
   const parentData = (parent.data ?? {}) as Record<string, unknown>;
   const dividedRoot = parentData.matrixFoldRootMode === "divided";
   const headerHeight = Math.max(1, parentBounds.height);
+  const sharedHeaderFrame = dividedRoot ? undefined : nodes.find((node) =>
+    node.data.matrixFrameFor === parent.id && typeof node.data.matrixFoldSectionIndex !== "number") ?? null;
   const exports = sections.map((section, index): HierarchySectionExport | null => {
     const sectionFrames = nodes.filter((node) => {
       const data = (node.data ?? {}) as Record<string, unknown>;
@@ -356,7 +385,7 @@ function matrixFoldExports(
         width: right - left + padding * 2,
         height: bottom - top + padding * 2,
       },
-      headerOverlay: headerBounds ? rootHeaderStyle(parent, headerBounds) : undefined,
+      headerOverlay: headerBounds ? rootHeaderStyle(parent, headerBounds, sharedHeaderFrame) : undefined,
     };
   });
   return exports.every((section): section is HierarchySectionExport => section !== null)

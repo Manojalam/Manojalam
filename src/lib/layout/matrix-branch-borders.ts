@@ -54,11 +54,11 @@ export function matrixBranchBorders(nodes: readonly Node[], rootId: string, entr
   // Draw deepest branches first so major group boundaries retain their weight.
   return [...hierarchy.values()].filter((item) => item.childIds.length && (byId.get(item.id)?.data.matrixChildrenGroupBorder === true || (allGroups && byId.get(item.id)?.data.matrixChildrenGroupBorder !== false)))
     .sort((a, b) => b.depth - a.depth).flatMap((item) => {
-      const boxes = entries.filter((entry) => entry.sourceId !== item.id && ancestors.get(entry.sourceId)?.has(item.id)).map((entry) => entry.box);
+      const boxes = entries.filter((entry) => ancestors.get(entry.sourceId)?.has(item.id)).map((entry) => entry.box);
       if (!boxes.length) return [];
       const storedWidth = byId.get(item.id)?.data.matrixChildrenBorderWidth;
       const strokeWidth = typeof storedWidth === "number" && Number.isFinite(storedWidth) ? Math.max(.5, Math.min(12, storedWidth)) : Math.max(2, baseWidth);
-      // One complete enclosure around the children, including gaps between them.
+      // The parent and its descendants form one group, including their gaps.
       const box = { left: Math.min(...boxes.map(b => b.left)), right: Math.max(...boxes.map(b => b.right)), top: Math.min(...boxes.map(b => b.top)), bottom: Math.max(...boxes.map(b => b.bottom)) };
       return matrixBranchContour([box]).map((line) => ({ ...line, strokeWidth, branchId: item.id }));
     });

@@ -1917,7 +1917,13 @@ test("Fold 4 divides forty terminal descendants exactly and repeats continued an
   );
   assert.equal(result.header.width, result.bounds.width);
 
-  const frames = buildMatrixFrameNodes(renderedMatrixNodes(result, hierarchy, nodes), "root");
+  const allFrames = buildMatrixFrameNodes(renderedMatrixNodes(result, hierarchy, nodes), "root");
+  const frames = allFrames.filter(frame => typeof frame.data.matrixFoldSectionIndex === "number");
+  const sharedHeaderFrame = allFrames.find(frame => frame.id === "matrix-shared-root-root");
+  assert.equal(allFrames.length, 5);
+  assert.ok(sharedHeaderFrame);
+  assert.equal(sharedHeaderFrame.data.matrixFoldSectionIndex, undefined);
+  assert.equal(Number(sharedHeaderFrame.style?.height), result.header.height + 2 * matrixCellDivisionPadding(result.density));
   assert.equal(frames.length, 4);
   assert.deepEqual(
     frames.map((frame) => frame.id),
@@ -2013,10 +2019,13 @@ test("a divided Matrix Fold repeats selectable styled roots above independent se
     "root"
   );
   const bodyFrames = frames.filter((frame) => frame.id.startsWith("matrix-frame-root-"));
-  const repeatedRootFrame = frames.find((frame) =>
-    frame.id.startsWith("matrix-fold-root-root-1-"));
+  const repeatedRootFrame = bodyFrames[1];
+  assert.equal(frames.length, 2, "each section frame encloses its header and body together");
   assert.equal(bodyFrames.length, 2);
   assert.ok(repeatedRootFrame);
+  for (const frame of bodyFrames) {
+    assert.equal(frame.position.y, result.header.y - matrixCellDivisionPadding(result.density));
+  }
   assert.deepEqual(
     bodyFrames.map((frame) =>
       (frame.data as Record<string, unknown>).matrixFoldSectionIndex),
