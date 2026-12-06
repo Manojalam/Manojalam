@@ -69,10 +69,42 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
     </div>
   );
   const selectClass = "min-w-0 rounded border border-border bg-background p-1";
+  const leafSizing = root?.data.matrixSizingMode === "children";
+  const setLeafSizing = (patch: Record<string, unknown>) => {
+    const state = useCanvasStore.getState();
+    state.pushHistory();
+    state.setNodes(state.nodes.map(node => node.id === rootId ? { ...node, data: {
+      ...node.data, ...patch, matrixTableWidthOverride: undefined,
+      matrixTableHeightOverride: undefined, matrixTableSizeLocked: false,
+    } } : node));
+    state.scheduleMatrixReflow(rootId);
+  };
   return (
     <div className="mb-2 space-y-2 rounded-md border border-border/70 bg-muted/35 p-2">
       <details open className="space-y-2 rounded border border-border p-2">
       <summary className="cursor-pointer text-[10px] font-medium">Sizes by level</summary>
+      <label className="flex items-center gap-2 text-[10px]">
+        <input type="checkbox" checked={leafSizing} onChange={event => setLeafSizing({
+          matrixSizingMode: event.target.checked ? "children" : undefined,
+          ...(event.target.checked ? { matrixLeafWidth: 320, matrixLeafHeight: 100, matrixLeafGap: 6 } : {}),
+        })} />
+        Size from final children
+      </label>
+      {leafSizing && <div className="space-y-2 rounded border border-primary p-2 text-[10px]">
+        <p>Final cells use these exact sizes. Parents span their children plus gaps. Overall size follows automatically.</p>
+        {(["Width", "Height", "Gap"] as const).map(name => {
+          const key = `matrixLeaf${name}`;
+          const value = root?.data[key];
+          return <label key={key} className="flex items-center gap-2">
+            <span className="w-24">{name} (px)</span>
+            <ExactNumberField label={`Final children ${name.toLowerCase()}`} value={typeof value === "number" ? value : undefined}
+              min={name === "Width" ? 80 : name === "Height" ? 40 : 0}
+              max={name === "Width" ? 1200 : name === "Height" ? 6000 : 100}
+              onCommit={value => setLeafSizing({ [key]: value })} />
+          </label>;
+        })}
+        <p>Applies to final children at every depth, including new cells. Unequal branches keep their natural sizes.</p>
+      </div>}
       {selectedDepth !== undefined && <p className="text-[10px] font-medium text-primary">Selected cell: {selectedDepth === 0 ? "Parent / root" : label(String(selectedDepth - 1))}</p>}
       <button type="button" className="w-full rounded border border-primary bg-primary/10 p-2 text-[10px] text-primary"
         onClick={() => {
@@ -97,7 +129,7 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
           {sizeControls(Number(key) + 1, label(key))}
         </div>)}
       </div>
-      <p className="text-[9px] text-muted-foreground">Sizes apply to existing and new cells at that level. Auto fits content. A parent spanning rows must cover their combined height; cells sharing a row must align. Setting a level size releases the overall size lock.</p>
+      <p className="text-[9px] text-muted-foreground">{leafSizing ? "Level sizes control parent label widths or header heights. Spanning dimensions come from children; final-cell sizes above take priority." : "Sizes apply to existing and new cells at that level. Auto fits content. A parent spanning rows must cover their combined height; cells sharing a row must align. Setting a level size releases the overall size lock."}</p>
       </details>
       <details open className="space-y-2 rounded border border-border p-2">
       <summary className="cursor-pointer text-[10px] font-medium">Arrangement by level</summary>

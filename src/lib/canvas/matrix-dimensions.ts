@@ -5,7 +5,7 @@ import { matrixLevelDimensions } from "../layout/matrix-level-layout";
 
 const layoutKeys = [
   "matrixDensity", "matrixDensityUserSet", "matrixCompositionMode",
-  "matrixOrientation", "matrixChildFlow", "matrixLevelLayouts", "matrixLevelDimensions",
+  "matrixOrientation", "matrixChildFlow", "matrixLevelLayouts", "matrixLevelDimensions", "matrixSizingMode", "matrixLeafWidth", "matrixLeafHeight", "matrixLeafGap",
   "matrixPackCompactGroups", "matrixIncompleteRowMode", "matrixSiblingGap",
   "layoutFoldCount", "layoutWrapAfter", "matrixFoldRootMode",
 ] as const;
@@ -72,6 +72,7 @@ export function resetMatrixDimensions(rootId: string, hierarchy: Hierarchy, node
       [field]: undefined,
       ...(node.id === rootId ? {
         [tableField]: undefined, matrixTableSizeLocked: undefined,
+        [axis === "width" ? "matrixLeafWidth" : "matrixLeafHeight"]: undefined,
         matrixLevelDimensions: Object.fromEntries(Object.entries(matrixLevelDimensions(node.data.matrixLevelDimensions))
           .map(([depth, dimensions]) => [depth, { ...dimensions, [axis]: undefined }])),
       } : {}),

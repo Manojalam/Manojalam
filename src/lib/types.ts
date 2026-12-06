@@ -817,6 +817,10 @@ export interface BaseNodeData extends Record<string, unknown> {
   matrixLevelLayouts?: MatrixLevelLayouts;
   /** Root-owned cell dimensions keyed by the cell's own relative depth (root = 0). */
   matrixLevelDimensions?: MatrixLevelDimensions;
+  matrixSizingMode?: "children";
+  matrixLeafWidth?: number;
+  matrixLeafHeight?: number;
+  matrixLeafGap?: number;
   /** Packs compact terminal Devanagari groups into rows for this Matrix only. */
   matrixPackCompactGroups?: boolean;
   /** Visual treatment for rows with fewer terminal cells than their peers. */
