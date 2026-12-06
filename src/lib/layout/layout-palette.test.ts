@@ -2,7 +2,8 @@ import { hexToHsv } from "../canvas/custom-colors";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Edge, Node } from "@xyflow/react";
-import type { LayoutMode } from "../types";
+import type { LayoutMode, LayoutVisualStyle } from "../types";
+import { resolveFillColor, resolveLayoutFillGradient } from "../style-utils";
 import { buildHierarchy } from "./hierarchy";
 import {
   applyLayoutPalette,
@@ -18,6 +19,7 @@ import {
   automaticLayoutBorderColor,
   automaticLayoutTextColor,
   layoutBranchAnchorColor,
+  layoutColorPattern,
   layoutTextTreatment,
   matrixRowAnchorColor,
   radialSectorColors,
@@ -1105,4 +1107,158 @@ test("Matrix column shading preserves pale and vivid selected tones at every dep
       previous = next;
     }
   }
+});
+
+test("Single color keeps the exact chosen fill from the Matrix header through every depth", () => {
+  assert.equal(layoutColorPattern("single"), "single");
+  for (const color of ["#e6ffff", "#1c0038", "#000000", "#d4af37"]) {
+    const { nodes, edges } = hierarchyFixture();
+    Object.assign(nodes[0].data, {
+      layoutMode: "matrix", layoutColorPattern: "single", layoutStartColor: color,
+      layoutEndColor: "#ff0000",
+    });
+    const hierarchy = buildHierarchy(nodes, edges);
+    const result = applyLayoutPalette(nodes, edges, hierarchy, "root", "matrix", "spectrum");
+    for (const node of result.nodes) {
+      const style = node.data.layoutVisualStyle as LayoutVisualStyle;
+      assert.equal(style.fillColor, color, `${node.id} must keep the exact shade`);
+      assert.equal(resolveFillColor(node.data), color);
+      assert.equal(resolveLayoutFillGradient(node.data), undefined);
+      assert.ok(colorContrast(style.fillColor, style.textColor) >= 4.5);
+      assert.equal(style.surfaceEffect, color === "#d4af37" ? "metallic" : undefined);
+    }
+  }
+});
+
+test("Single color without a custom shade uses one palette default at every depth", () => {
+  for (const scheme of RADIAL_COLOR_SCHEMES) {
+    const { nodes, edges } = hierarchyFixture();
+    Object.assign(nodes[0].data, { layoutMode: "matrix", layoutColorPattern: "single" });
+    const styles = buildLayoutVisualStyles("root", buildHierarchy(nodes, edges), "matrix", scheme.id, nodes);
+    const defaultShade = layoutBranchAnchorColor(scheme, 0, 2, undefined, "flow");
+    assert.ok([...styles.values()].every((style) => style.fillColor === defaultShade));
+    assert.equal(styles.get("root")!.fillGradient, undefined);
+  }
+});
+
+test("Single color on a Matrix branch leaves other branches and geometry unchanged", () => {
+  const { nodes, edges } = hierarchyFixture();
+  nodes[0].data.layoutMode = "matrix";
+  const hierarchy = buildHierarchy(nodes, edges);
+  const initial = applyLayoutPalette(nodes, edges, hierarchy, "root", "matrix", "spectrum");
+  const result = applyScopedLayoutPalette(initial.nodes, initial.edges, hierarchy, "branch-a", {
+    layoutColorPattern: "single", layoutStartColor: "#bfbfff",
+  })!;
+  for (const node of result.nodes) {
+    const before = initial.nodes.find((candidate) => candidate.id === node.id)!;
+    if (["branch-a", "a-1", "a-1-child", "a-2"].includes(node.id)) {
+      assert.equal(resolveFillColor(node.data), "#bfbfff");
+      assert.equal(resolveLayoutFillGradient(node.data), undefined);
+      assert.deepEqual(node.position, before.position);
+      assert.deepEqual(node.style, before.style);
+      assert.equal((node.data.layoutVisualStyle as LayoutVisualStyle).depth,
+        (before.data.layoutVisualStyle as LayoutVisualStyle).depth);
+      assert.equal((node.data.layoutVisualStyle as LayoutVisualStyle).fontSize,
+        (before.data.layoutVisualStyle as LayoutVisualStyle).fontSize);
+    } else {
+      assert.deepEqual(node, before);
+    }
+  }
+  assert.equal(result.nodes.find((node) => node.id === "branch-a")!.data.layoutPaletteScope, true);
+});
+
+test("choosing Single color replaces manual fills and nested palettes without resetting text or borders", () => {
+  const { nodes, edges } = hierarchyFixture();
+  nodes[0].data.layoutMode = "matrix";
+  for (const node of nodes) {
+    Object.assign(node.data, {
+      layoutAutoFill: false, layoutAutoBorder: false, layoutAutoText: false,
+      layoutAutoTypography: false, fillColor: "#ffffff", borderColor: "#123456",
+      borderWidth: 3, textColor: "#654321", fontSize: 23,
+      richText: "<p>Unchanged content</p>",
+    });
+    node.style = { width: 320, height: 100 };
+  }
+  Object.assign(nodes.find((node) => node.id === "a-1")!.data, {
+    layoutPaletteScope: true, layoutColorScheme: "forest",
+    layoutColorPattern: "alternating", layoutStartColor: "#ff0000", layoutEndColor: "#0000ff",
+  });
+  const before = JSON.parse(JSON.stringify(nodes)) as Node[];
+  const result = applyScopedLayoutPalette(nodes, edges, buildHierarchy(nodes, edges), "root", {
+    layoutColorPattern: "single", layoutStartColor: "#e6ffff",
+  })!;
+  for (const node of result.nodes) {
+    const original = before.find((candidate) => candidate.id === node.id)!;
+    assert.equal(node.data.layoutAutoFill, undefined);
+    assert.equal(node.data.layoutPaletteScope, undefined);
+    assert.equal(resolveFillColor(node.data), "#e6ffff");
+    assert.equal(resolveLayoutFillGradient(node.data), undefined);
+    for (const field of ["layoutAutoBorder", "layoutAutoText", "layoutAutoTypography",
+      "borderColor", "borderWidth", "textColor", "fontSize", "richText"]) {
+      assert.deepEqual(node.data[field], original.data[field], `${node.id}: ${field}`);
+    }
+    assert.deepEqual(node.position, original.position);
+    assert.deepEqual(node.style, original.style);
+  }
+  assert.deepEqual(nodes, before, "applying a palette must not mutate the original board");
+});
+
+test("changing a Single color shade reclaims later fill exceptions and survives a saved-board reload", () => {
+  const { nodes, edges } = hierarchyFixture();
+  nodes[0].data.layoutMode = "matrix";
+  const hierarchy = buildHierarchy(nodes, edges);
+  const initial = applyScopedLayoutPalette(nodes, edges, hierarchy, "root", {
+    layoutColorPattern: "single", layoutStartColor: "#bfbfff",
+  })!;
+  const withException = initial.nodes.map((node) => node.id === "a-1" ? {
+    ...node, data: { ...node.data, layoutAutoFill: false, fillColor: "#ff0000",
+      layoutPaletteScope: true, layoutColorPattern: "flow" },
+  } : node);
+  const recolored = applyScopedLayoutPalette(withException, initial.edges, hierarchy, "root", {
+    layoutStartColor: "#8cffff",
+  })!;
+  for (const node of recolored.nodes) assert.equal(resolveFillColor(node.data), "#8cffff");
+  assert.equal(recolored.nodes.find((node) => node.id === "a-1")!.data.layoutPaletteScope, undefined);
+  const saved = JSON.parse(JSON.stringify(recolored.nodes)) as Node[];
+  const reloaded = applyLayoutPalette(saved, recolored.edges, buildHierarchy(saved, recolored.edges),
+    "root", "matrix", "spectrum");
+  for (const node of reloaded.nodes) {
+    assert.equal(resolveFillColor(node.data), "#8cffff");
+    assert.equal(resolveLayoutFillGradient(node.data), undefined);
+  }
+});
+
+test("changing the palette in Single color updates its default shade without reviving fill exceptions", () => {
+  const { nodes, edges } = hierarchyFixture();
+  nodes[0].data.layoutMode = "matrix";
+  const hierarchy = buildHierarchy(nodes, edges);
+  const initial = applyScopedLayoutPalette(nodes, edges, hierarchy, "root", { layoutColorPattern: "single" })!;
+  const withException = initial.nodes.map((node) => node.id === "branch-b" ? {
+    ...node, data: { ...node.data, layoutAutoFill: false, fillColor: "#ff0000" },
+  } : node);
+  const changed = applyScopedLayoutPalette(withException, initial.edges, hierarchy, "root", {
+    layoutColorScheme: "forest",
+  })!;
+  const forest = RADIAL_COLOR_SCHEMES.find((scheme) => scheme.id === "forest")!;
+  const expected = layoutBranchAnchorColor(forest, 0, 2, undefined, "flow");
+  for (const node of changed.nodes) assert.equal(resolveFillColor(node.data), expected);
+  assert.notEqual(resolveFillColor(changed.nodes[0].data), resolveFillColor(initial.nodes[0].data));
+});
+
+test("switching Single color back to Flow restores row variation and column fading", () => {
+  const { nodes, edges } = hierarchyFixture();
+  nodes[0].data.layoutMode = "matrix";
+  const hierarchy = buildHierarchy(nodes, edges);
+  const single = applyScopedLayoutPalette(nodes, edges, hierarchy, "root", {
+    layoutColorPattern: "single", layoutStartColor: "#ffbfff",
+  })!;
+  const result = applyScopedLayoutPalette(single.nodes, single.edges, hierarchy, "root", {
+    layoutColorPattern: "flow",
+  })!;
+  const dataFor = (id: string) => result.nodes.find((node) => node.id === id)!.data;
+  assert.equal(resolveFillColor(dataFor("branch-a")), "#ffbfff");
+  assert.notEqual(resolveFillColor(dataFor("branch-a")), resolveFillColor(dataFor("branch-b")));
+  assert.notEqual(resolveFillColor(dataFor("branch-a")), resolveFillColor(dataFor("a-1")));
+  assert.notEqual(resolveFillColor(dataFor("a-1")), resolveFillColor(dataFor("a-1-child")));
+  assert.match(resolveLayoutFillGradient(dataFor("root"))!, /^linear-gradient/);
 });

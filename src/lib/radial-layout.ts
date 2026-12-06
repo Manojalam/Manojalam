@@ -178,7 +178,8 @@ export function layoutColorPattern(
   fallback: LayoutColorPattern = DEFAULT_LAYOUT_COLOR_PATTERN
 ): LayoutColorPattern {
   if (
-    value === "flow"
+    value === "single"
+    || value === "flow"
     || value === "gentle"
     || value === "duotone"
     || value === "alternating"
@@ -369,6 +370,7 @@ export function layoutColorPatternProgress(
 ): number {
   const count = Math.max(1, Math.floor(branchCount));
   const index = clamp(Math.floor(branchIndex), 0, count - 1);
+  if (pattern === "single") return 0;
   if (pattern === "alternating") return index % 2;
   if (pattern === "sectioned") {
     const sectionCount = Math.min(4, count);
@@ -405,6 +407,12 @@ export function layoutBranchAnchorColor(
   const startSaturation = customAnchor?.s ?? scheme.saturation;
   const lightness = customAnchor?.l ?? clamp(targetLightness, 26, 78);
   const progress = layoutColorPatternProgress(pattern, index, count);
+
+  if (pattern === "single") {
+    return customAnchor ? startColor! : hslString({
+      h: startHue, s: startSaturation, l: lightness,
+    });
+  }
 
   if (pattern === "duotone" || pattern === "alternating" || pattern === "sectioned") {
     const startAnchor: HslColor = {

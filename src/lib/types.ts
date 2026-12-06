@@ -110,6 +110,7 @@ export type RadialColorScheme =
   | "scholar";
 
 export type LayoutColorPattern =
+  | "single"
   | "flow"
   | "gentle"
   | "duotone"

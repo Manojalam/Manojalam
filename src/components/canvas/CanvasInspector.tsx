@@ -660,6 +660,7 @@ const LAYOUT_COLOR_PATTERN_OPTIONS: Array<{
   value: LayoutColorPattern;
   label: string;
 }> = [
+  { value: "single", label: "Single color" },
   { value: "flow", label: "Flow" },
   { value: "gentle", label: "Gentle Flow" },
   { value: "duotone", label: "Two-color Blend" },
@@ -710,6 +711,7 @@ function LayoutColorPatternControls({
   onEndColorChange: (color?: string) => void;
 }) {
   const matrixRows = itemKind === "row";
+  const singleColor = pattern === "single";
   const targetLightness = matrixRows
     ? DEFAULT_LAYOUT_BRANCH_LIGHTNESS
     : scheme.lightness;
@@ -724,7 +726,9 @@ function LayoutColorPatternControls({
           {matrixRows ? "Row" : "Branch"} color pattern
         </Label>
         <p className="mt-1 text-[9px] leading-snug text-muted-foreground">
-          {matrixRows
+          {singleColor
+            ? "One shade for the heading and every cell."
+            : matrixRows
             ? "Changes row hues only. The existing column fade stays the same."
             : "Changes top-level branch hues. Descendants keep coordinated depth tones."}
         </p>
@@ -736,7 +740,7 @@ function LayoutColorPatternControls({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {LAYOUT_COLOR_PATTERN_OPTIONS.map((option) => (
+            {LAYOUT_COLOR_PATTERN_OPTIONS.filter((option) => matrixRows || option.value !== "single").map((option) => (
               <SelectItem key={option.value} value={option.value}>
                 {option.label}
               </SelectItem>
@@ -747,19 +751,21 @@ function LayoutColorPatternControls({
       <Separator className="my-2" />
       <div className="flex items-center justify-between gap-2">
         <Label className="text-[10px] font-medium">
-          {matrixRows ? "First child row color" : "First branch color"}
+          {singleColor ? "Color" : matrixRows ? "First child row color" : "First branch color"}
         </Label>
         <span className="text-[9px] text-muted-foreground">
           {startColor ? "Custom" : "Palette default"}
         </span>
       </div>
       <p className="mt-1 text-[9px] leading-snug text-muted-foreground">
-        {matrixRows
+        {singleColor
+          ? "Choose the color for this Matrix or selected branch."
+          : matrixRows
           ? "The root summarizes the full palette; its first child row uses this exact shade."
           : "Sets the exact first branch color; descendants use related shades."}
       </p>
       <div className="mt-2 overflow-hidden rounded border border-border/70">
-        {matrixRows && (
+        {matrixRows && !singleColor && (
           <span
             className="block h-2 w-full"
             aria-label="Root palette summary preview"
@@ -775,7 +781,7 @@ function LayoutColorPatternControls({
             }}
           />
         )}
-        <span className="flex h-4 w-full" aria-label="Automatic branch color flow preview">
+        <span className="flex h-4 w-full" aria-label={singleColor ? "Single color preview" : "Automatic branch color flow preview"}>
           {Array.from({ length: 8 }, (_, branchIndex) => (
             <span
               key={branchIndex}
@@ -5730,8 +5736,8 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
               onStartColorChange={(value) => {
                 applyLayoutStartColor(structuredColorTargetId, value);
                 toast.success(value
-                  ? "Updated the first automatic color."
-                  : "Restored the palette's default first color.", {
+                  ? activeLayoutColorPattern === "single" ? "Updated the single color." : "Updated the first automatic color."
+                  : activeLayoutColorPattern === "single" ? "Restored the palette's default color." : "Restored the palette's default first color.", {
                   action: { label: "Undo", onClick: () => useCanvasStore.getState().undo() },
                 });
               }}
