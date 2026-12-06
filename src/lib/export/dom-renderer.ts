@@ -996,6 +996,15 @@ function appendNativeExportSurfaceShadow(
   svg.setAttribute("preserveAspectRatio", "none");
   svg.style.setProperty("position", "absolute");
   svg.style.setProperty("inset", "0");
+  if (element.style.getPropertyValue("position") === "absolute") {
+    // Repeated Matrix cells share a frame but have their own offsets. Their
+    // sibling shadows must occupy the same box, rather than the frame origin.
+    svg.style.setProperty("inset", element.style.getPropertyValue("inset") || "auto");
+    for (const property of ["top", "right", "bottom", "left"]) {
+      const value = element.style.getPropertyValue(property);
+      if (value) svg.style.setProperty(property, value);
+    }
+  }
   svg.style.setProperty("width", `${width}px`);
   svg.style.setProperty("height", `${height}px`);
   svg.style.setProperty("overflow", "visible");

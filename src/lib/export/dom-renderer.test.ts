@@ -313,6 +313,7 @@ test("inserts a rounded native SVG shadow behind the exported HTML surface", () 
     assert.ok(insertedShadow);
     assert.equal(insertedShadow.tagName, "svg");
     assert.equal(insertedShadow.attributes.get("viewBox"), "0 0 240 80");
+    assert.equal(insertedShadow.attributes.get("style:inset"), "0");
     assert.equal(insertedShadow.attributes.get("style:overflow"), "visible");
     const defs = insertedShadow.children[0];
     const rect = insertedShadow.children[1];
@@ -324,6 +325,76 @@ test("inserts a rounded native SVG shadow behind the exported HTML surface", () 
     assert.equal(filter?.tagName, "filter");
     assert.equal(filter?.children[filter.children.length - 1]?.tagName, "feMerge");
     assert.equal(styles.get("filter"), undefined);
+  } finally {
+    if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
+});
+
+test("keeps repeated Matrix surface shadows at their individual offsets within a shared frame", () => {
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const insertedShadows: FakeSvgNode[] = [];
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: {
+      createElementNS: (_namespace: string, tagName: string) => fakeSvgNode(tagName),
+    },
+  });
+
+  try {
+    const placements = [
+      { top: "6px", right: "auto", bottom: "auto", left: "8px" },
+      { top: "62px", right: "auto", bottom: "auto", left: "174px" },
+      { top: "auto", right: "12px", bottom: "8px", left: "auto" },
+    ];
+    const parent = {
+      insertBefore: (node: Node) => {
+        insertedShadows.push(node as unknown as FakeSvgNode);
+        return node;
+      },
+    } as unknown as HTMLElement;
+    const surfaces = placements.map((placement) => {
+      const attributes = new Map([
+        ["data-export-surface-effect-shadow-layers", JSON.stringify([{
+          dx: 4, dy: 5, blur: 7, color: "#020617", opacity: 0.3,
+        }])],
+      ]);
+      const styles = new Map<string, string>([
+        ["position", "absolute"],
+        ...Object.entries(placement),
+        ["transform", "matrix(1, 0, 0, 1, 3, 4)"],
+        ["transform-origin", "120px 40px"],
+      ]);
+      return {
+        getAttribute: (name: string) => attributes.get(name) ?? null,
+        removeAttribute: (name: string) => attributes.delete(name),
+        style: {
+          width: "240px",
+          height: "80px",
+          borderTopLeftRadius: "0px",
+          setProperty: (name: string, value: string) => styles.set(name, value),
+          removeProperty: (name: string) => styles.delete(name),
+          getPropertyValue: (name: string) => styles.get(name) ?? "",
+        },
+        parentElement: parent,
+      } as unknown as HTMLElement;
+    });
+    const clone = {
+      matches: () => false,
+      querySelectorAll: () => surfaces,
+    } as unknown as HTMLElement;
+
+    assert.equal(normalizeExportSurfaceEffects(clone), 3);
+    assert.equal(insertedShadows.length, 3);
+    insertedShadows.forEach((shadow, index) => {
+      for (const [side, value] of Object.entries(placements[index])) {
+        assert.equal(shadow.attributes.get(`style:${side}`), value);
+      }
+      assert.equal(shadow.attributes.get("style:transform"), "matrix(1, 0, 0, 1, 3, 4)");
+      assert.equal(shadow.attributes.get("style:transform-origin"), "120px 40px");
+      assert.equal(shadow.attributes.get("style:width"), "240px");
+      assert.equal(shadow.attributes.get("style:height"), "80px");
+    });
   } finally {
     if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
     else Reflect.deleteProperty(globalThis, "document");
