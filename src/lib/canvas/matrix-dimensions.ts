@@ -1,10 +1,11 @@
 import type { Node } from "@xyflow/react";
 import { getNodeDimensions, getNodeRect } from "../layout/geometry";
 import { getSubtree, type Hierarchy } from "../layout/hierarchy";
+import { matrixLevelDimensions } from "../layout/matrix-level-layout";
 
 const layoutKeys = [
   "matrixDensity", "matrixDensityUserSet", "matrixCompositionMode",
-  "matrixOrientation", "matrixChildFlow", "matrixLevelLayouts",
+  "matrixOrientation", "matrixChildFlow", "matrixLevelLayouts", "matrixLevelDimensions",
   "matrixPackCompactGroups", "matrixIncompleteRowMode", "matrixSiblingGap",
   "layoutFoldCount", "layoutWrapAfter", "matrixFoldRootMode",
 ] as const;
@@ -69,7 +70,11 @@ export function resetMatrixDimensions(rootId: string, hierarchy: Hierarchy, node
     data: {
       ...node.data,
       [field]: undefined,
-      ...(node.id === rootId ? { [tableField]: undefined, matrixTableSizeLocked: undefined } : {}),
+      ...(node.id === rootId ? {
+        [tableField]: undefined, matrixTableSizeLocked: undefined,
+        matrixLevelDimensions: Object.fromEntries(Object.entries(matrixLevelDimensions(node.data.matrixLevelDimensions))
+          .map(([depth, dimensions]) => [depth, { ...dimensions, [axis]: undefined }])),
+      } : {}),
     },
   } : node);
 }

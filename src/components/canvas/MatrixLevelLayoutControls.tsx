@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { ExactNumberField } from "./ExactNumberField";
 import { resetMatrixDimensions } from "@/lib/canvas/matrix-dimensions";
 import { useCanvasStore } from "@/store/canvas-store";
 import { buildHierarchy } from "@/lib/layout/hierarchy";
 import { setMatrixHierarchyBorders } from "@/lib/layout/matrix-frames";
-import { applyMatrixLevelChoice, arrangeMatrixHeadingsAndItems, matrixLevelDepths, matrixLevelLayouts } from "@/lib/layout/matrix-level-layout";
+import { applyMatrixLevelChoice, applyMatrixLevelDimension, arrangeMatrixHeadingsAndItems, matrixLevelDepths, matrixLevelLayouts, matrixLevelDimensions, withMatrixLevelDefaults } from "@/lib/layout/matrix-level-layout";
 import { matrixEffectiveLayoutChoices } from "@/lib/layout/matrix-layout";
 import type { MatrixLevelLayout } from "@/lib/types";
 
@@ -17,6 +18,7 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
   const hierarchy = buildHierarchy(nodes, edges);
   const root = nodes.find((node) => node.id === rootId);
   const rules = matrixLevelLayouts(root?.data.matrixLevelLayouts);
+  const dimensions = matrixLevelDimensions(root?.data.matrixLevelDimensions);
   const depths = matrixLevelDepths(rootId, hierarchy);
   const resolved = matrixEffectiveLayoutChoices(rootId, hierarchy, new Map(nodes.map((node) => [node.id, node])));
   const lastDepth = Math.max(2, ...depths.values());
@@ -39,6 +41,33 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
     useCanvasStore.setState({ nodes: applyMatrixLevelChoice(state.nodes, buildHierarchy(state.nodes, state.edges), rootId, level, choice), saveStatus: "unsaved" });
     state.scheduleMatrixReflow(rootId);
   };
+  const sizedNodes = withMatrixLevelDefaults(rootId, hierarchy, new Map(nodes.map(node => [node.id, node])));
+  const sizeControls = (depth: number, name: string) => (
+    <div className="col-span-3 mb-2 grid grid-cols-2 gap-1 border-b border-border/50 pb-2">
+      {(["width", "height"] as const).map(axis => {
+        const values = new Set([...depths].filter(([, level]) => level === depth).map(([id]) => {
+          const value = sizedNodes.get(id)?.data[axis === "width" ? "matrixWidthOverride" : "matrixHeightOverride"];
+          return typeof value === "number" && value > 0 ? value : undefined;
+        }));
+        const mixed = values.size > 1;
+        const value = values.size === 1 ? [...values][0] : dimensions[String(depth)]?.[axis];
+        const commit = (value: number | undefined) => {
+          const state = useCanvasStore.getState();
+          state.pushHistory();
+          state.setNodes(applyMatrixLevelDimension(state.nodes, buildHierarchy(state.nodes, state.edges), rootId, depth, axis, value));
+          state.scheduleMatrixReflow(rootId);
+        };
+        return <label key={axis} className="min-w-0 space-y-1">
+          <span>{axis === "width" ? "Width" : "Height"} (px)</span>
+          <div className="flex min-w-0 gap-1">
+            <ExactNumberField label={`${name} ${axis}`} value={mixed ? undefined : value} mixed={mixed}
+              min={axis === "width" ? 80 : 40} max={axis === "width" ? 1200 : 6000} onCommit={commit} />
+            <button type="button" className="rounded border border-border px-1" aria-label={`${name} auto ${axis}`} onClick={() => commit(undefined)}>Auto</button>
+          </div>
+        </label>;
+      })}
+    </div>
+  );
   const selectClass = "min-w-0 rounded border border-border bg-background p-1";
   return (
     <div className="mb-2 space-y-2 rounded-md border border-border/70 bg-muted/35 p-2">
@@ -99,10 +128,12 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
         </button>
         <p className="text-muted-foreground">Applies these choices to existing and new cells at every level.</p>
       </div>
-      <p className="text-[10px] font-medium">Arrange each level</p>
+      <p className="text-[10px] font-medium">Arrangement and size by level</p>
       <p className="text-[9px] leading-snug text-muted-foreground">Each setting arranges the cells at that level. Folds can wrap side-by-side cells onto multiple lines.</p>
       <div className="grid grid-cols-[1fr_1fr_1fr] items-center gap-1 text-[9px]">
         <span>Level</span><span>Position</span><span>Arrangement</span>
+        <span className="font-medium">Parent / root</span><span>—</span><span>—</span>
+        {sizeControls(0, "Parent / root")}
         {levels.map((key) => (
           <div key={key} className="contents">
             <span className="font-medium">{label(key)}</span>
@@ -118,10 +149,12 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
               <option value="mixed" disabled>Mixed</option>
               <option value="row">Side by side</option><option value="column">Stacked</option>
             </select>
+            {sizeControls(Number(key) + 1, label(key))}
           </div>
         ))}
       </div>
       <p className="text-[9px] text-muted-foreground">Applies to every group at that level. Mixed means some groups use different arrangements.</p>
+      <p className="text-[9px] text-muted-foreground">Sizes apply to existing and new cells at that level. Auto fits content. A parent spanning rows must cover their combined height; cells sharing a row must align. Setting a level size releases the overall size lock.</p>
     </div>
   );
 }

@@ -17,7 +17,8 @@ import {
   matrixCellBorderRadius,
   matrixGridStrokeWidth,
 } from "./matrix-presentation";
-import { applyMatrixLevelChoice, arrangeMatrixHeadingsAndItems, withMatrixLevelDefaults, matrixLevelDepths } from "./matrix-level-layout";
+import { applyMatrixLevelChoice, applyMatrixLevelDimension, matrixLevelDimensions, arrangeMatrixHeadingsAndItems, withMatrixLevelDefaults, matrixLevelDepths } from "./matrix-level-layout";
+import { resetMatrixDimensions } from "../canvas/matrix-dimensions";
 import { buildMatrixFrameNodes } from "./matrix-frames";
 import {
   MATRIX_DENSITY_SETTINGS,
@@ -58,6 +59,51 @@ type TreeNode = {
   matrixTableHeight?: number;
   compositionMode?: "oriented";
 };
+
+test("level dimensions use cell depth, persist, and apply to future cells", () => {
+  const fixture = buildTree([
+    { id: "root", parentId: null, compositionMode: "oriented", matrixTableHeight: 3000 },
+    { id: "parent", parentId: "root", matrixWidth: 320 },
+    { id: "a", parentId: "parent", matrixHeight: 288 },
+    { id: "b", parentId: "parent" },
+    { id: "outside", parentId: null, matrixHeight: 500 },
+  ]);
+  const hierarchy = buildHierarchy(fixture.nodes, fixture.edges);
+  let nodes = applyMatrixLevelDimension(fixture.nodes, hierarchy, "root", 2, "height", 100);
+  nodes = applyMatrixLevelDimension(nodes, hierarchy, "root", 1, "width", 200);
+  nodes = applyMatrixLevelDimension(nodes, hierarchy, "root", 0, "height", 60);
+  nodes = JSON.parse(JSON.stringify(nodes));
+  const fresh = buildTree([{ id: "new", parentId: "parent" }]);
+  nodes.push(...fresh.nodes);
+  const edges = [...fixture.edges, ...fresh.edges];
+  // Include the new child in the parent's persisted order as the editor does.
+  nodes = nodes.map(node => node.id === "parent" ? { ...node, data: { ...node.data, childOrder: ["a", "b", "new"] } } : node);
+  const updatedHierarchy = buildHierarchy(nodes, edges);
+  const effective = withMatrixLevelDefaults("root", updatedHierarchy, new Map(nodes.map(node => [node.id, node])));
+  assert.equal(effective.get("root")!.data.matrixHeightOverride, 60);
+  assert.equal(effective.get("root")!.data.matrixTableHeightOverride, undefined);
+  assert.equal(effective.get("parent")!.data.matrixWidthOverride, 200);
+  for (const id of ["a", "b", "new"]) assert.equal(effective.get(id)!.data.matrixHeightOverride, 100);
+  assert.equal(effective.get("outside")!.data.matrixHeightOverride, 500);
+  assert.equal(fixture.nodes.find(node => node.id === "a")!.data.matrixHeightOverride, 288);
+  const result = computeMatrixLayout("root", updatedHierarchy, new Map(nodes.map(node => [node.id, node])));
+  for (const id of ["a", "b", "new"]) assert.equal(result.cells.find(cell => cell.nodeId === id)!.height, 100);
+  assertClean(result);
+  const auto = applyMatrixLevelDimension(nodes, updatedHierarchy, "root", 2, "height", undefined);
+  const cleared = withMatrixLevelDefaults("root", updatedHierarchy, new Map(auto.map(node => [node.id, node])));
+  assert.equal(cleared.get("a")!.data.matrixHeightOverride, undefined);
+  assert.equal(cleared.get("parent")!.data.matrixWidthOverride, 200);
+  const compact = resetMatrixDimensions("root", updatedHierarchy, nodes, "height");
+  const compactEffective = withMatrixLevelDefaults("root", updatedHierarchy, new Map(compact.map(node => [node.id, node])));
+  assert.equal(compactEffective.get("a")!.data.matrixHeightOverride, undefined);
+  assert.equal(compactEffective.get("parent")!.data.matrixWidthOverride, 200);
+});
+
+test("level dimension normalization ignores invalid persisted values", () => {
+  assert.deepEqual(matrixLevelDimensions({ "1": { width: -1, height: "100" }, "2": { width: 300, height: Infinity }, bad: { width: 200 } }), {
+    "1": {}, "2": { width: 300 },
+  });
+});
 
 function buildTree(specs: TreeNode[]): { nodes: Node[]; edges: Edge[] } {
   const childOrder = new Map<string, string[]>();
