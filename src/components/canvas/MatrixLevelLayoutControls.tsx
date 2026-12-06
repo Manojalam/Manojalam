@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { resetMatrixDimensions } from "@/lib/canvas/matrix-dimensions";
 import { useCanvasStore } from "@/store/canvas-store";
 import { buildHierarchy } from "@/lib/layout/hierarchy";
 import { setMatrixHierarchyBorders } from "@/lib/layout/matrix-frames";
@@ -42,6 +43,21 @@ export function MatrixLevelLayoutControls({ rootId }: { rootId: string }) {
   return (
     <div className="mb-2 space-y-2 rounded-md border border-border/70 bg-muted/35 p-2">
       <p className="text-[10px] font-medium">Matrix arrangement</p>
+      <button type="button" className="w-full rounded border border-primary bg-primary/10 p-2 text-[10px] text-primary"
+        onClick={() => {
+          const state = useCanvasStore.getState();
+          const hierarchy = buildHierarchy(state.nodes, state.edges);
+          state.pushHistory();
+          const widthsReset = resetMatrixDimensions(rootId, hierarchy, state.nodes, "width");
+          const sizesReset = resetMatrixDimensions(rootId, hierarchy, widthsReset, "height");
+          state.setNodes(sizesReset.map(node => node.id === rootId
+            ? { ...node, data: { ...node.data, matrixDensity: "compact", matrixDensityUserSet: true } }
+            : node));
+          state.scheduleMatrixReflow(rootId);
+        }}>
+        Compact to content
+      </button>
+      <p className="text-[9px] leading-snug text-muted-foreground">Fits this Matrix to its text with small padding. Clears saved cell and overall sizes; keeps your arrangement and font sizes.</p>
       <label className="flex items-center gap-2 text-[10px]">
         <input type="checkbox" checked={root?.data.matrixHierarchyBorders === true}
           onChange={(event) => { const state = useCanvasStore.getState(); state.pushHistory(); useCanvasStore.setState({ nodes: setMatrixHierarchyBorders(state.nodes, rootId, event.target.checked), saveStatus: "unsaved" }); }} />
