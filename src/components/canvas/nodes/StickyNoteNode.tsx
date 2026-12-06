@@ -39,6 +39,7 @@ import { useNodeManualResize } from "./useNodeManualResize";
 import { objectRotationStyle } from "@/lib/canvas/object-rotation";
 import { normalizeTextRotation, textRotationStyle } from "@/lib/canvas/text-rotation";
 import { matrixCellBorderRadius } from "@/lib/layout/matrix-presentation";
+import { useMatrixSharedBorder } from "./useMatrixSharedBorder";
 import {
   surfaceEffectExportShadowLayers,
   surfaceEffectExportStyle,
@@ -78,7 +79,8 @@ function StickyNoteNodeComponent({ id, data, selected, width, height }: NodeProp
   const matrixCell   = dd.matrixCell === true;
   const matrixRole   = dd.matrixCellRole as string | undefined;
   const resolvedBorderWidth = resolveBorderWidth(dd);
-  const bWidth   = resolvedBorderWidth;
+  const sharedMatrixBorder = useMatrixSharedBorder(id, dd);
+  const bWidth   = sharedMatrixBorder ? 0 : resolvedBorderWidth;
   const bStyle   = resolveBorderStyle(dd);
   const nodeSize = {
     width: typeof width === "number" && width > 0 ? width : 180,

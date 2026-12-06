@@ -52,6 +52,7 @@ import {
 import { resolveLabelBoxGuideVisibility } from "@/lib/canvas/label-box-guides";
 import { normalizeTextRotation, textRotationStyle } from "@/lib/canvas/text-rotation";
 import { matrixCellBorderRadius } from "@/lib/layout/matrix-presentation";
+import { useMatrixSharedBorder } from "./useMatrixSharedBorder";
 import { layoutPresentationShapeType } from "@/lib/layout/layout-presentation";
 import {
   surfaceEffectExportShadowLayers,
@@ -1106,7 +1107,8 @@ function ShapeNodeComponent({ id, data, selected, width, height }: NodeProps) {
   const borderColor  = renderedBorderColor("shape", dd)!;
   const matrixRole   = dd.matrixCellRole as string | undefined;
   const resolvedBorderWidth = resolveBorderWidth(dd);
-  const bWidth       = resolvedBorderWidth;
+  const sharedMatrixBorder = useMatrixSharedBorder(id, dd);
+  const bWidth       = sharedMatrixBorder ? 0 : resolvedBorderWidth;
   const bStyle       = resolveBorderStyle(dd);
   const nodeSize = {
     width: typeof width === "number" && width > 0 ? width : 180,

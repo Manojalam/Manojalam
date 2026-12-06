@@ -535,7 +535,7 @@ function buildMatrixFrameNode(
     outerBorderVisible
   ) : undefined;
   let hierarchyLines: MatrixGridLine[] = [];
-  if (rootData.matrixHierarchyBorders === true || hierarchyNodes.some(node => node.data.matrixChildrenGroupBorder === true)) {
+  if (!fillGaps && (rootData.matrixHierarchyBorders === true || hierarchyNodes.some(node => node.data.matrixChildrenGroupBorder === true))) {
     const rects = presentationNodes.map(matrixPresentationRect);
     const borders = matrixBranchBorders(hierarchyNodes, rootId, presentationNodes.map((node, index) => ({
       sourceId: String(node.data.matrixHierarchySourceId ?? node.id),
@@ -582,8 +582,10 @@ function buildMatrixFrameNode(
           backgroundImage: node.data.backgroundImage,
         };
       }),
-      matrixRepeatedCells: repeatedNodes.map((repeated) =>
-        repeatedCellRenderData(repeated, outerBounds)),
+      matrixRepeatedCells: repeatedNodes.map((repeated) => ({
+        ...repeatedCellRenderData(repeated, outerBounds),
+        ...(fillGaps ? { borderWidth: 0 } : {}),
+      })),
       tags: [],
     },
     style: { width: outerBounds.width, height: outerBounds.height },

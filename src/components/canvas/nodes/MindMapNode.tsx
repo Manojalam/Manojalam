@@ -27,6 +27,7 @@ import { useNodeTextEditRequest } from "./useNodeTextEditRequest";
 import { useNodeManualResize } from "./useNodeManualResize";
 import { normalizeTextRotation, textRotationStyle } from "@/lib/canvas/text-rotation";
 import { matrixCellBorderRadius } from "@/lib/layout/matrix-presentation";
+import { useMatrixSharedBorder } from "./useMatrixSharedBorder";
 
 function MindMapNodeComponent({ id, data, selected, width, height }: NodeProps) {
   const d  = data as MindMapNodeData;
@@ -47,7 +48,8 @@ function MindMapNodeComponent({ id, data, selected, width, height }: NodeProps) 
   const matrixCell   = dd.matrixCell === true;
   const matrixRole   = dd.matrixCellRole as string | undefined;
   const resolvedBorderWidth = resolveBorderWidth(dd);
-  const borderWidth  = resolvedBorderWidth;
+  const sharedMatrixBorder = useMatrixSharedBorder(id, dd);
+  const borderWidth  = sharedMatrixBorder ? 0 : resolvedBorderWidth;
   const nodeSize = {
     width: typeof width === "number" && width > 0 ? width : 180,
     height: typeof height === "number" && height > 0 ? height : 72,

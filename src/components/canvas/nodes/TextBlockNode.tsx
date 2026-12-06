@@ -43,6 +43,7 @@ import {
   constrainTextCalloutAnchorToOwner,
 } from "@/lib/canvas/node-note";
 import { matrixCellBorderRadius } from "@/lib/layout/matrix-presentation";
+import { useMatrixSharedBorder } from "./useMatrixSharedBorder";
 import {
   surfaceEffectExportShadowLayers,
   surfaceEffectExportStyle,
@@ -86,7 +87,8 @@ function TextBlockNodeComponent({
   const textFrameStyle = matrixCell ? "plain" : normalizeTextFrameStyle(dd.textFrameStyle);
   const textCalloutDirection = normalizeTextCalloutDirection(dd.textCalloutDirection);
   const resolvedBorderWidth = resolveBorderWidth(dd);
-  const bWidth       = resolvedBorderWidth;
+  const sharedMatrixBorder = useMatrixSharedBorder(id, dd);
+  const bWidth       = sharedMatrixBorder ? 0 : resolvedBorderWidth;
   const nodeSize = {
     width: typeof width === "number" && width > 0 ? width : 240,
     height: typeof height === "number" && height > 0 ? height : 56,

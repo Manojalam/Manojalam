@@ -23,6 +23,7 @@ import {
 import { useNodeManualResize } from "./useNodeManualResize";
 import { objectRotationStyle } from "@/lib/canvas/object-rotation";
 import { matrixCellBorderRadius } from "@/lib/layout/matrix-presentation";
+import { useMatrixSharedBorder } from "./useMatrixSharedBorder";
 import { HierarchyNumberBadge } from "./HierarchyNumberBadge";
 
 function SanskritCardNodeComponent({ id, data, selected }: NodeProps) {
@@ -32,6 +33,7 @@ function SanskritCardNodeComponent({ id, data, selected }: NodeProps) {
   const matrixCell = d.matrixCell === true;
   const matrixRadius = matrixCellBorderRadius(d.matrixCellRole);
   const dd = d as Record<string, unknown>;
+  const sharedMatrixBorder = useMatrixSharedBorder(id, dd);
   const hierarchyNumber = typeof dd.hierarchyNumber === "string" ? dd.hierarchyNumber : undefined;
   const layoutStyle = resolveLayoutVisualStyle(dd);
   const accentColor = resolveBorderColor(dd) ?? "#d97706";
@@ -39,7 +41,7 @@ function SanskritCardNodeComponent({ id, data, selected }: NodeProps) {
     ...resolveSurfaceStyle(dd),
     borderColor: resolveBorderColor(dd),
     borderStyle: resolveBorderStyle(dd),
-    borderWidth: layoutStyle || dd.borderWidth !== undefined ? resolveBorderWidth(dd) : undefined,
+    borderWidth: sharedMatrixBorder ? 0 : layoutStyle || dd.borderWidth !== undefined ? resolveBorderWidth(dd) : undefined,
     color: getTextStyle(dd).color,
   };
   const authoredTextStyle = getAuthoredTextStyle(dd);
