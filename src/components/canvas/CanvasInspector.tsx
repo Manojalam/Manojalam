@@ -59,6 +59,7 @@ import { MatrixGroupControls } from "./MatrixGroupControls";
 import { buildMatrixLeafRows, matrixEffectiveLayoutChoices } from "@/lib/layout/matrix-layout";
 import {
   layoutBorderWidthFor,
+  layoutFillScopePatch,
   layoutPaletteTarget,
   supportsAutomaticLayoutColors,
 } from "@/lib/layout/layout-palette";
@@ -1061,6 +1062,9 @@ function LayoutBorderControls({
 
 
 export function fieldPatch(data: Record<string, unknown>, key: string, value: unknown): Record<string, unknown> {
+  if (key === "layoutFillScope") {
+    return layoutFillScopePatch(data, value === "cell" ? "cell" : "branch");
+  }
   if (data.table && TABLE_TEXT_FIELDS.has(key)) {
     const table = mapTableRichText(data.table as CanvasTable, html => String(fieldPatch({ richText: html }, key, value).richText ?? html));
     if (key === "textAlign") {
@@ -1679,6 +1683,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
   const selectedMatrixDescendantNodes = selectedMatrixBranchNodes.filter((node) => node.id !== selectedNode?.id);
   const matrixDescendantFillOverrideCount = selectedMatrixDescendantNodes.filter((node) => (
     ((node.data ?? {}) as Record<string, unknown>).layoutAutoFill === false
+    || typeof node.data.layoutDescendantFillColor === "string"
   )).length;
   const matrixHeightOverrideCount = selectedMatrixBranchNodes.filter((node) => (
     hasPositiveDimensionOverride((node.data as Record<string, unknown> | undefined)?.matrixHeightOverride)
@@ -7068,6 +7073,20 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
         {/* ── Fill ── */}
         {capabilities.surface && !isEditableFrame && !isRadialLayoutSector && (
           <Section label="Fill" visible={singleNodeTab === "style"}>
+            {matrixRootNode && selectedNode.id !== matrixRootNode.id && (
+              <div>
+                <Label htmlFor="matrix-fill-scope" className="text-[10px]">Apply color to</Label>
+                <select
+                  id="matrix-fill-scope"
+                  className="mt-1 h-8 w-full rounded-md border border-border bg-background px-2 text-[10px]"
+                  value={d.layoutFillScope === "cell" ? "cell" : "branch"}
+                  onChange={(event) => setField("layoutFillScope", event.target.value)}
+                >
+                  <option value="cell">This cell only</option>
+                  <option value="branch">This cell and children</option>
+                </select>
+              </div>
+            )}
             <ColorSwatchPicker
               value={resolveFillSourceColor(d) ?? ""}
               onChange={(v) => setField("fillColor", v || undefined)}

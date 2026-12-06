@@ -792,6 +792,10 @@ export interface BaseNodeData extends Record<string, unknown> {
   layoutVisualStyle?: LayoutVisualStyle;
   /** Per-surface opt-outs set when a user explicitly changes a generated style. */
   layoutAutoFill?: boolean;
+  /** Matrix manual fill scope. Missing values retain legacy branch coloring. */
+  layoutFillScope?: "cell" | "branch";
+  /** Previous branch color retained when editing only the parent's own fill. */
+  layoutDescendantFillColor?: string;
   layoutAutoBorder?: boolean;
   layoutAutoText?: boolean;
   layoutAutoTypography?: boolean;

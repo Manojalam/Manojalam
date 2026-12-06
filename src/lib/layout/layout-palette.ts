@@ -69,7 +69,8 @@ export function resetDescendantLayoutFillOverrides(
   const resetNodeIds = nodes
     .filter((node) => (
       descendantIds.has(node.id)
-      && ((node.data ?? {}) as Record<string, unknown>).layoutAutoFill === false
+      && (((node.data ?? {}) as Record<string, unknown>).layoutAutoFill === false
+        || ((node.data ?? {}) as Record<string, unknown>).layoutDescendantFillColor !== undefined)
     ))
     .map((node) => node.id);
   if (!resetNodeIds.length) return { nodes, resetNodeIds };
@@ -80,9 +81,11 @@ export function resetDescendantLayoutFillOverrides(
       if (!resetNodeIdSet.has(node.id)) return node;
       const {
         layoutAutoFill: _layoutAutoFill,
+        layoutDescendantFillColor: _layoutDescendantFillColor,
         ...data
       } = (node.data ?? {}) as Record<string, unknown>;
       void _layoutAutoFill;
+      void _layoutDescendantFillColor;
       return { ...node, data };
     }),
     resetNodeIds,
@@ -161,26 +164,45 @@ type ManualFillAnchor = {
   depth: number;
 };
 
-function manualLayoutFillColor(data: Record<string, unknown>): string | null {
-  if (data.layoutAutoFill !== false) return null;
-  const color = typeof data.fillColor === "string"
-    ? data.fillColor.trim()
-    : typeof data.color === "string" ? data.color.trim() : "";
+function layoutAnchorColor(value: unknown): string | null {
+  const color = typeof value === "string" ? value.trim() : "";
   if (/^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(color)) return color;
   if (/^hsla?\(/i.test(color)) return color;
   return null;
 }
 
+function manualLayoutFillColor(data: Record<string, unknown>): string | null {
+  if (data.layoutAutoFill !== false) return null;
+  return layoutAnchorColor(typeof data.fillColor === "string" ? data.fillColor : data.color);
+}
+
+/** Keep a branch's previous shade when subsequent fill edits target only its parent. */
+export function layoutFillScopePatch(
+  data: Record<string, unknown>,
+  scope: "cell" | "branch"
+): { layoutFillScope: "cell" | "branch"; layoutDescendantFillColor: string | undefined } {
+  return {
+    layoutFillScope: scope,
+    layoutDescendantFillColor: scope === "branch"
+      ? undefined
+      : data.layoutFillScope === "cell"
+        ? layoutAnchorColor(data.layoutDescendantFillColor) ?? undefined
+        : manualLayoutFillColor(data) ?? undefined,
+  };
+}
+
 function manualFillAnchors(
   rootId: string,
   hierarchy: Hierarchy,
-  nodes: readonly Node[]
-): Map<string, ManualFillAnchor> {
+  nodes: readonly Node[],
+  mode: LayoutMode
+): { anchors: Map<string, ManualFillAnchor>; localBaselineAnchors: Map<string, ManualFillAnchor | null> } {
   const dataById = new Map(nodes.map((node) => [
     node.id,
     (node.data ?? {}) as Record<string, unknown>,
   ]));
   const anchors = new Map<string, ManualFillAnchor>();
+  const localBaselineAnchors = new Map<string, ManualFillAnchor | null>();
   const rootDepth = hierarchy.get(rootId)?.depth ?? 0;
   const visited = new Set<string>();
 
@@ -188,18 +210,25 @@ function manualFillAnchors(
     if (visited.has(nodeId)) return;
     visited.add(nodeId);
     const depth = Math.max(0, (hierarchy.get(nodeId)?.depth ?? rootDepth) - rootDepth);
-    const manualColor = manualLayoutFillColor(dataById.get(nodeId) ?? {});
+    const data = dataById.get(nodeId) ?? {};
+    const manualColor = manualLayoutFillColor(data);
     const anchor = manualColor ? { color: manualColor, depth } : inherited;
     if (anchor) anchors.set(nodeId, anchor);
+    const cellOnly = mode === "matrix" && data.layoutFillScope === "cell";
+    const previousColor = cellOnly ? layoutAnchorColor(data.layoutDescendantFillColor) : null;
+    const descendantAnchor = cellOnly
+      ? previousColor ? { color: previousColor, depth } : inherited
+      : anchor;
+    if (cellOnly && (manualColor || previousColor)) localBaselineAnchors.set(nodeId, descendantAnchor);
     // The chart header is styled independently of its branch palette.
     // A manual branch fill can still seed shades within that branch.
     for (const childId of hierarchy.get(nodeId)?.childIds ?? []) {
-      visit(childId, nodeId === rootId ? null : anchor);
+      visit(childId, nodeId === rootId ? null : descendantAnchor);
     }
   };
 
   visit(rootId, null);
-  return anchors;
+  return { anchors, localBaselineAnchors };
 }
 
 export function buildLayoutVisualStyles(
@@ -237,7 +266,8 @@ export function buildLayoutVisualStyles(
   const borderLineStyle = layoutBorderLineStyle(rootData.layoutBorderStyle);
   const borderWidthValue = rootData.layoutBorderWidth;
   const textTreatment = layoutTextTreatment(rootData.layoutTextTreatment);
-  const fillAnchors = manualFillAnchors(rootId, hierarchy, nodes);
+  const { anchors: fillAnchors, localBaselineAnchors } = manualFillAnchors(rootId, hierarchy, nodes, mode);
+  const localBaselineFills = new Map<string, string>();
   const styles = new Map<string, LayoutVisualStyle>();
   const layoutNodeIds = nodes.length
     ? getLayoutOwnedSubtree(rootId, hierarchy, nodes)
@@ -305,7 +335,7 @@ export function buildLayoutVisualStyles(
       ? hierarchy.get(info.parentId)?.childIds ?? []
       : [];
     const matrixDepthBand = mode === "matrix";
-    const branchBaseColor = fillAnchor?.color
+    const branchColorFor = (anchor: ManualFillAnchor | null | undefined) => anchor?.color
       ?? layoutBranchAnchorColor(
         scheme,
         branchIndex,
@@ -315,6 +345,21 @@ export function buildLayoutVisualStyles(
         layoutEndColor,
         branchLightness
       );
+    const colorsFor = (anchor: ManualFillAnchor | null | undefined) => {
+      const base = branchColorFor(anchor);
+      return radialSectorColors(
+        scheme,
+        branchIndex,
+        anchor ? depth - anchor.depth + 1 : depth,
+        anchor || matrixDepthBand ? 0 : Math.max(0, info?.siblingIndex ?? 0),
+        anchor || matrixDepthBand ? 1 : Math.max(1, parentChildren.length),
+        base,
+        anchor?.depth === depth ? anchor.color : singleColor ? base : undefined,
+        !!anchor,
+        matrixDepthBand && !anchor
+      );
+    };
+    const branchBaseColor = branchColorFor(fillAnchor);
     const layoutSurfaceEffect = !fillAnchor
       ? layoutMetallicEffect(
           colorPattern,
@@ -324,17 +369,10 @@ export function buildLayoutVisualStyles(
           layoutEndColor
         )
       : {};
-    const colors = radialSectorColors(
-      scheme,
-      branchIndex,
-      fillAnchor ? depth - fillAnchor.depth + 1 : depth,
-      fillAnchor || matrixDepthBand ? 0 : Math.max(0, info?.siblingIndex ?? 0),
-      fillAnchor || matrixDepthBand ? 1 : Math.max(1, parentChildren.length),
-      branchBaseColor,
-      manualColor ?? (singleColor ? branchBaseColor : undefined),
-      !!fillAnchor,
-      matrixDepthBand && !fillAnchor
-    );
+    const colors = colorsFor(fillAnchor);
+    if (localBaselineAnchors.has(nodeId)) {
+      localBaselineFills.set(nodeId, colorsFor(localBaselineAnchors.get(nodeId)).fill);
+    }
     styles.set(nodeId, {
       rootId,
       mode,
@@ -363,20 +401,24 @@ export function buildLayoutVisualStyles(
   }
 
   if (textTreatment === "uniform-level") {
-    const stylesByDepth = new Map<number, LayoutVisualStyle[]>();
-    for (const style of styles.values()) {
+    const stylesByDepth = new Map<number, Array<{ style: LayoutVisualStyle; baselineFill?: string }>>();
+    for (const [nodeId, style] of styles) {
       if (style.depth <= 0) continue;
       stylesByDepth.set(style.depth, [
         ...(stylesByDepth.get(style.depth) ?? []),
-        style,
+        { style, baselineFill: localBaselineFills.get(nodeId) },
       ]);
     }
     for (const levelStyles of stylesByDepth.values()) {
       const textColor = uniformLayoutTextColor(
-        levelStyles.map((style) => style.fillColor),
-        levelStyles[0]?.textColor
+        levelStyles.map(({ style, baselineFill }) => baselineFill ?? style.fillColor),
+        levelStyles[0]?.style.textColor
       );
-      for (const style of levelStyles) style.textColor = textColor;
+      // A cell-only color gets its own contrast. Its previous palette color
+      // remains the shared level's reference so relatives do not change.
+      for (const { style, baselineFill } of levelStyles) {
+        if (baselineFill === undefined) style.textColor = textColor;
+      }
     }
   }
 
@@ -446,8 +488,8 @@ export function applyScopedLayoutPalette(nodes: Node[], edges: Edge[], hierarchy
     const resetText = options.resetOverrides || options.resetTextOverrides;
     return { ...node, data: {
       ...(resetText ? reclaimAutomaticTextColor(data) : data),
-      ...(options.resetOverrides ? { layoutAutoFill: undefined, layoutAutoBorder: undefined, layoutAutoText: undefined, ...(node.id !== targetId ? { layoutPaletteScope: undefined } : {}) } : {}),
-      ...(resetSingleFills ? { layoutAutoFill: undefined, ...(node.id !== targetId ? { layoutPaletteScope: undefined } : {}) } : {}),
+      ...(options.resetOverrides ? { layoutAutoFill: undefined, layoutDescendantFillColor: undefined, layoutAutoBorder: undefined, layoutAutoText: undefined, ...(node.id !== targetId ? { layoutPaletteScope: undefined } : {}) } : {}),
+      ...(resetSingleFills ? { layoutAutoFill: undefined, layoutDescendantFillColor: undefined, ...(node.id !== targetId ? { layoutPaletteScope: undefined } : {}) } : {}),
       ...(options.resetBorderOverrides ? { layoutAutoBorder: undefined } : {}),
       ...(options.resetTextOverrides ? { layoutAutoText: undefined } : {}),
       ...(node.id === targetId ? { ...inherited, ...patch, ...(branch ? { layoutPaletteScope: true } : {}), layoutTextColorVersion: LAYOUT_TEXT_COLOR_VERSION } : {}),
@@ -531,6 +573,7 @@ export function applyLayoutPalette(
       const overridePatch = resetOverrides
         ? {
             layoutAutoFill: undefined,
+            layoutDescendantFillColor: undefined,
             layoutAutoBorder: undefined,
             layoutAutoText: undefined,
           }
