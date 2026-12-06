@@ -28,6 +28,90 @@ import {
   uniformLayoutTextColor,
 } from "../radial-layout";
 
+function matrixFrameFixture(owner: string, section: number): Node {
+  return {
+    id: `matrix-frame-${owner}-${section}`,
+    type: "frame",
+    position: { x: section * 800, y: 0 },
+    style: { width: 700, height: 900 },
+    data: {
+      matrixFrameFor: owner,
+      matrixFoldSectionIndex: section,
+      color: "#123456",
+      background: "transparent",
+      matrixGapFillPath: "M0 0H700V900H0Z M10 10H690V890H10Z",
+      matrixGridLines: [{ x1: 0, y1: 200, x2: 700, y2: 200, color: "#abcdef" }],
+      matrixHierarchyLines: [{ x1: 200, y1: 0, x2: 200, y2: 900, color: "#fedcba", strokeWidth: 2 }],
+    },
+  };
+}
+
+test("Matrix gap colors and clear cell interiors survive palette changes and reload in every fold", () => {
+  for (const color of ["#e02424", "transparent"]) {
+    const { nodes, edges } = hierarchyFixture();
+    Object.assign(nodes[0].data, {
+      layoutMode: "matrix", matrixBorderFillGaps: true, matrixBorderColor: color,
+    });
+    nodes.push(matrixFrameFixture("root", 0), matrixFrameFixture("root", 1), matrixFrameFixture("other", 0));
+    const original = structuredClone(nodes);
+    const first = applyLayoutPalette(nodes, edges, buildHierarchy(nodes, edges), "root", "matrix", "forest");
+    const saved = JSON.parse(JSON.stringify(first.nodes)) as Node[];
+    const reloaded = applyLayoutPalette(saved, edges, buildHierarchy(saved, edges), "root", "matrix", "ocean");
+    for (const result of [first, reloaded]) {
+      for (const section of [0, 1]) {
+        const frame = result.nodes.find((node) => node.id === `matrix-frame-root-${section}`)!;
+        assert.equal(frame.data.color, color);
+        assert.equal(frame.data.background, "transparent");
+        for (const field of ["matrixGridLines", "matrixHierarchyLines"]) {
+          const lines = frame.data[field] as Array<{ color: string }>;
+          assert.ok(lines.every((line) => line.color === color));
+        }
+        const before = original.find((node) => node.id === frame.id)!;
+        assert.equal(frame.data.matrixGapFillPath, before.data.matrixGapFillPath);
+        assert.deepEqual(frame.position, before.position);
+        assert.deepEqual(frame.style, before.style);
+      }
+      assert.deepEqual(result.nodes.find((node) => node.id === "matrix-frame-other-0"), original.at(-1));
+    }
+    assert.deepEqual(nodes, original);
+  }
+});
+
+test("automatic Matrix gap borders follow the new palette and respect a manual root border", () => {
+  const { nodes, edges } = hierarchyFixture();
+  Object.assign(nodes[0].data, { layoutMode: "matrix", matrixBorderFillGaps: true });
+  nodes.push(matrixFrameFixture("root", 0));
+  const apply = (input: Node[], scheme: string) =>
+    applyLayoutPalette(input, edges, buildHierarchy(input, edges), "root", "matrix", scheme);
+  const first = apply(nodes, "forest");
+  const changed = apply(first.nodes, "ocean");
+  for (const result of [first, changed]) {
+    const rootStyle = result.nodes[0].data.layoutVisualStyle as LayoutVisualStyle;
+    const frame = result.nodes.at(-1)!;
+    assert.equal(frame.data.color, rootStyle.borderColor);
+    assert.equal(frame.data.background, "transparent");
+    assert.equal((frame.data.matrixGridLines as Array<{ color: string }>)[0].color, rootStyle.borderColor);
+    assert.equal((frame.data.matrixHierarchyLines as Array<{ color: string }>)[0].color, rootStyle.borderColor);
+  }
+  const manual = structuredClone(changed.nodes);
+  Object.assign(manual[0].data, { layoutAutoBorder: false, borderColor: "#135724" });
+  assert.equal(apply(manual, "forest").nodes.at(-1)!.data.color, "#135724");
+  const reset = applyLayoutPalette(manual, edges, buildHierarchy(manual, edges), "root", "matrix", "forest", { resetBorderOverrides: true });
+  assert.equal(reset.nodes.at(-1)!.data.color, (reset.nodes[0].data.layoutVisualStyle as LayoutVisualStyle).borderColor);
+});
+
+test("custom Matrix border colors remain uniform when gap fill is disabled", () => {
+  const { nodes, edges } = hierarchyFixture();
+  Object.assign(nodes[0].data, { layoutMode: "matrix", matrixBorderColor: "#e02424" });
+  nodes.push(matrixFrameFixture("root", 0));
+  const result = applyLayoutPalette(nodes, edges, buildHierarchy(nodes, edges), "root", "matrix", "forest");
+  const frame = result.nodes.at(-1)!;
+  assert.equal(frame.data.color, "#e02424");
+  assert.equal((frame.data.matrixGridLines as Array<{ color: string }>)[0].color, "#e02424");
+  assert.equal((frame.data.matrixHierarchyLines as Array<{ color: string }>)[0].color, "#e02424");
+  assert.notEqual(frame.data.background, "transparent");
+});
+
 test("Matrix automatic palettes apply to any child branch without changing siblings or geometry", () => {
   const { nodes, edges } = hierarchyFixture();
   nodes[0].data.layoutMode = "matrix";

@@ -191,7 +191,16 @@ function FrameNodeComponent({
             preserveAspectRatio="none"
             shapeRendering="geometricPrecision"
           >
-            {matrixOuterBorderVisible && (
+            {d.matrixGapFillPath && (
+              <path
+                data-matrix-gap-fill="true"
+                d={d.matrixGapFillPath}
+                fill={d.color ?? "#6366f1"}
+                fillRule="evenodd"
+                stroke="none"
+              />
+            )}
+            {matrixOuterBorderVisible && !d.matrixGapFillPath && (
               <rect
                 x={gridStrokeWidth / 2}
                 y={gridStrokeWidth / 2}
@@ -206,7 +215,7 @@ function FrameNodeComponent({
                 vectorEffect="non-scaling-stroke"
               />
             )}
-            {[...(matrixGridLines ?? []), ...(d.matrixHierarchyLines ?? [])].map((line, index) => (
+            {[...(d.matrixGapFillPath ? [] : matrixGridLines ?? []), ...(d.matrixHierarchyLines ?? [])].map((line, index) => (
               <line
                 key={`${line.x1}-${line.y1}-${line.x2}-${line.y2}-${index}`}
                 data-matrix-branch-border={line.branchId}

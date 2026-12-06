@@ -70,7 +70,7 @@ import {
 } from "@/lib/layout/list-layout";
 import { applyStructuredReflowPlacement } from "@/lib/layout/structured-reflow";
 import { packSiblingsAfterNestedMatrix } from "@/lib/layout/nested-matrix-spacing";
-import { buildMatrixFrameNodes } from "@/lib/layout/matrix-frames";
+import { buildMatrixFrameNodes, refreshMatrixFramePresentation } from "@/lib/layout/matrix-frames";
 import {
   applyLayoutConversionShapeDefault,
   clearLayoutEdgeRouting,
@@ -4179,13 +4179,25 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         }
         return changed ? { ...node, data: nextData } : node;
       });
+      // Border paint updates only the generated presentation, never cell geometry.
+      const presentationOnly = matrixRootId && (
+        Object.prototype.hasOwnProperty.call(data, "matrixBorderFillGaps")
+        || Object.prototype.hasOwnProperty.call(data, "matrixBorderColor")
+      );
+      const presentedNodes = presentationOnly
+        ? refreshMatrixFramePresentation(nodes, matrixRootId)
+        : nodes;
       return { nodes: data.mediaAttachments !== undefined || data.objectRotation !== undefined
-        ? preserveAttachedExternalNoteOffsets(state.nodes, nodes) : nodes, saveStatus: "unsaved" };
+        ? preserveAttachedExternalNoteOffsets(state.nodes, presentedNodes) : presentedNodes, saveStatus: "unsaved" };
     });
     // Matrix fill edits refresh the palette immediately. Cell-only overrides
     // preserve descendant colors; branch fills anchor their automatic shades.
     if (patchNeedsListReflow(data)) get().scheduleListReflow(nodeId);
-    if (patchNeedsMatrixReflow(data, reflowSourceData)) get().scheduleMatrixReflow(nodeId);
+    // Enabling gap borders also enables divisions, which is a paint-only toggle here.
+    const matrixReflowPatch = "matrixBorderFillGaps" in data
+      ? Object.fromEntries(Object.entries(data).filter(([key]) => key !== "matrixGridVisible"))
+      : data;
+    if (patchNeedsMatrixReflow(matrixReflowPatch, reflowSourceData)) get().scheduleMatrixReflow(nodeId);
     if (
       Object.prototype.hasOwnProperty.call(data, "layoutFoldCount")
       || Object.prototype.hasOwnProperty.call(data, "layoutFoldBreakAfter")

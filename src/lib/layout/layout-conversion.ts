@@ -16,6 +16,8 @@ const NODE_LAYOUT_GEOMETRY_FIELDS = [
   "matrixCompositionMode",
   "matrixOuterBorderVisible",
   "matrixGridVisible",
+  "matrixBorderFillGaps",
+  "matrixBorderColor",
   "matrixOrientation",
   "matrixChildFlow",
   "matrixPackCompactGroups",

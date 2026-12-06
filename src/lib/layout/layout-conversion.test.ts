@@ -56,6 +56,8 @@ test("chart conversion keeps hierarchy and authored content but drops source geo
     matrixDensityUserSet: true,
     matrixCompositionMode: "oriented",
     matrixGridVisible: false,
+    matrixBorderFillGaps: true,
+    matrixBorderColor: "#ff0000",
     matrixOrientation: "vertical",
     matrixChildFlow: "row",
     matrixPackCompactGroups: true,
