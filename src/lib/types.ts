@@ -67,6 +67,7 @@ export interface MatrixLevelLayout {
   childFlow?: MatrixChildFlow;
 }
 export type MatrixLevelLayouts = Record<string, MatrixLevelLayout>;
+export type MatrixLevelDimensions = Record<string, { width?: number; height?: number }>;
 export type MatrixIncompleteRowMode = "stretch" | "empty";
 export type MatrixFoldRootMode = "continuous" | "divided";
 export type ListFoldRootMode = "expanded" | "divided";
@@ -814,6 +815,8 @@ export interface BaseNodeData extends Record<string, unknown> {
   matrixChildFlow?: MatrixChildFlow;
   /** Root-owned defaults keyed by relative parent depth, plus all. */
   matrixLevelLayouts?: MatrixLevelLayouts;
+  /** Root-owned cell dimensions keyed by the cell's own relative depth (root = 0). */
+  matrixLevelDimensions?: MatrixLevelDimensions;
   /** Packs compact terminal Devanagari groups into rows for this Matrix only. */
   matrixPackCompactGroups?: boolean;
   /** Visual treatment for rows with fewer terminal cells than their peers. */

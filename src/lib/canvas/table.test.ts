@@ -9,6 +9,29 @@ import { editableNodeText } from "../export/powerpoint-layout";
 import { clearNodeContent } from "./clipboard";
 import { buildOutlineDocument, serializeOutlineText } from "../export/outline";
 
+test("selection spans header and body while merging still respects sections", () => {
+  const table = createTable(2, 3);
+  const columnId = table.columns[1].id;
+  const start = { rowId: TABLE_HEADER, columnId };
+  const end = { rowId: table.rows.at(-1)!.id, columnId };
+  assert.deepEqual(tableRange(table, start, end, "select"), {
+    rowIds: [TABLE_HEADER, ...table.rows.map(row => row.id)], columnIds: [columnId],
+  });
+  assert.equal(tableRange(table, start, end), undefined);
+  assert.equal(mergeTableCells(table, start, end), table);
+});
+
+test("column selection includes vertically merged cells without adjacent columns", () => {
+  const table = createTable(2, 3);
+  const columnId = table.columns[1].id;
+  const start = { rowId: table.rows[0].id, columnId };
+  const end = { rowId: table.rows.at(-1)!.id, columnId };
+  const merged = mergeTableCells(table, start, { rowId: table.rows[1].id, columnId });
+  assert.deepEqual(tableRange(merged, start, end, "select"), {
+    rowIds: table.rows.map(row => row.id), columnIds: [columnId],
+  });
+});
+
 test("clear selected cells preserves other cells and template design", () => {
   const table = createTable(2, 2);
   const [a, b] = table.columns.map(column => column.id);

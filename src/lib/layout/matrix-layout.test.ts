@@ -17,7 +17,8 @@ import {
   matrixCellBorderRadius,
   matrixGridStrokeWidth,
 } from "./matrix-presentation";
-import { applyMatrixLevelChoice, arrangeMatrixHeadingsAndItems, withMatrixLevelDefaults, matrixLevelDepths } from "./matrix-level-layout";
+import { applyMatrixLevelChoice, applyMatrixLevelDimension, matrixLevelDimensions, arrangeMatrixHeadingsAndItems, withMatrixLevelDefaults, matrixLevelDepths } from "./matrix-level-layout";
+import { resetMatrixDimensions } from "../canvas/matrix-dimensions";
 import { buildMatrixFrameNodes } from "./matrix-frames";
 import {
   MATRIX_DENSITY_SETTINGS,
@@ -58,6 +59,51 @@ type TreeNode = {
   matrixTableHeight?: number;
   compositionMode?: "oriented";
 };
+
+test("level dimensions use cell depth, persist, and apply to future cells", () => {
+  const fixture = buildTree([
+    { id: "root", parentId: null, compositionMode: "oriented", matrixTableHeight: 3000 },
+    { id: "parent", parentId: "root", matrixWidth: 320 },
+    { id: "a", parentId: "parent", matrixHeight: 288 },
+    { id: "b", parentId: "parent" },
+    { id: "outside", parentId: null, matrixHeight: 500 },
+  ]);
+  const hierarchy = buildHierarchy(fixture.nodes, fixture.edges);
+  let nodes = applyMatrixLevelDimension(fixture.nodes, hierarchy, "root", 2, "height", 100);
+  nodes = applyMatrixLevelDimension(nodes, hierarchy, "root", 1, "width", 200);
+  nodes = applyMatrixLevelDimension(nodes, hierarchy, "root", 0, "height", 60);
+  nodes = JSON.parse(JSON.stringify(nodes));
+  const fresh = buildTree([{ id: "new", parentId: "parent" }]);
+  nodes.push(...fresh.nodes);
+  const edges = [...fixture.edges, ...fresh.edges];
+  // Include the new child in the parent's persisted order as the editor does.
+  nodes = nodes.map(node => node.id === "parent" ? { ...node, data: { ...node.data, childOrder: ["a", "b", "new"] } } : node);
+  const updatedHierarchy = buildHierarchy(nodes, edges);
+  const effective = withMatrixLevelDefaults("root", updatedHierarchy, new Map(nodes.map(node => [node.id, node])));
+  assert.equal(effective.get("root")!.data.matrixHeightOverride, 60);
+  assert.equal(effective.get("root")!.data.matrixTableHeightOverride, undefined);
+  assert.equal(effective.get("parent")!.data.matrixWidthOverride, 200);
+  for (const id of ["a", "b", "new"]) assert.equal(effective.get(id)!.data.matrixHeightOverride, 100);
+  assert.equal(effective.get("outside")!.data.matrixHeightOverride, 500);
+  assert.equal(fixture.nodes.find(node => node.id === "a")!.data.matrixHeightOverride, 288);
+  const result = computeMatrixLayout("root", updatedHierarchy, new Map(nodes.map(node => [node.id, node])));
+  for (const id of ["a", "b", "new"]) assert.equal(result.cells.find(cell => cell.nodeId === id)!.height, 100);
+  assertClean(result);
+  const auto = applyMatrixLevelDimension(nodes, updatedHierarchy, "root", 2, "height", undefined);
+  const cleared = withMatrixLevelDefaults("root", updatedHierarchy, new Map(auto.map(node => [node.id, node])));
+  assert.equal(cleared.get("a")!.data.matrixHeightOverride, undefined);
+  assert.equal(cleared.get("parent")!.data.matrixWidthOverride, 200);
+  const compact = resetMatrixDimensions("root", updatedHierarchy, nodes, "height");
+  const compactEffective = withMatrixLevelDefaults("root", updatedHierarchy, new Map(compact.map(node => [node.id, node])));
+  assert.equal(compactEffective.get("a")!.data.matrixHeightOverride, undefined);
+  assert.equal(compactEffective.get("parent")!.data.matrixWidthOverride, 200);
+});
+
+test("level dimension normalization ignores invalid persisted values", () => {
+  assert.deepEqual(matrixLevelDimensions({ "1": { width: -1, height: "100" }, "2": { width: 300, height: Infinity }, bad: { width: 200 } }), {
+    "1": {}, "2": { width: 300 },
+  });
+});
 
 function buildTree(specs: TreeNode[]): { nodes: Node[]; edges: Edge[] } {
   const childOrder = new Map<string, string[]>();
@@ -1403,7 +1449,7 @@ test("long Sanskrit content reaches the width cap and increases row height", () 
   assertClean(result);
 });
 
-test("standard Matrix leaf siblings share one content-safe height within their parent", () => {
+test("standard Matrix stacked siblings use their own content-safe heights", () => {
   const paragraph = "अथातो धर्मजिज्ञासा संस्कृतव्याकरणस्य विस्तीर्णविवरणम् ".repeat(12).trim();
   const { nodes, edges } = buildTree([
     { id: "root", parentId: null, text: "व्याकरणम्" },
@@ -1421,10 +1467,28 @@ test("standard Matrix leaf siblings share one content-safe height within their p
   const category = cells.get("category")!;
   const gap = MATRIX_DENSITY_SETTINGS[result.density].cellGap;
 
-  assert.ok(siblingHeight > MATRIX_DENSITY_SETTINGS.comfortable.minRowHeight * 2);
-  siblings.forEach((cell) => assert.equal(cell.height, siblingHeight));
-  assert.equal(category.height, siblingHeight * siblings.length + gap * (siblings.length - 1));
+  assert.ok(cells.get("long")!.height > siblingHeight * 2);
+  siblings.forEach((cell) => assert.equal(cell.height, cell.requiredHeight));
+  assert.equal(category.height, siblings.reduce((sum, cell) => sum + cell.height, 0) + gap * (siblings.length - 1));
   assertClean(result);
+});
+
+test("an explicit 100px stacked cell is not enlarged by a 288px sibling", () => {
+  for (const compositionMode of [undefined, "oriented"] as const) {
+    const { nodes, edges } = buildTree([
+      { id: "root", parentId: null, compositionMode },
+      { id: "group", parentId: "root" },
+      { id: "short", parentId: "group", matrixHeight: 100 },
+      { id: "tall", parentId: "group", matrixHeight: 288 },
+      { id: "next", parentId: "root" },
+    ]);
+    const result = computeMatrixLayout("root", buildHierarchy(nodes, edges), new Map(nodes.map(node => [node.id, node])));
+    const cells = new Map(result.cells.map(cell => [cell.nodeId, cell]));
+    assert.equal(cells.get("short")!.height, 100);
+    assert.equal(cells.get("tall")!.height, 288);
+    assert.equal(cells.get("group")!.height, 388 + MATRIX_DENSITY_SETTINGS[result.density].cellGap);
+    assertClean(result);
+  }
 });
 
 test("collapsed and hidden descendants do not create table rows", () => {

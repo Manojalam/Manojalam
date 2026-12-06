@@ -1,5 +1,5 @@
 import type { Node } from "@xyflow/react";
-import type { MatrixLevelLayout, MatrixLevelLayouts } from "../types";
+import type { MatrixLevelLayout, MatrixLevelLayouts, MatrixLevelDimensions } from "../types";
 import type { Hierarchy } from "./hierarchy";
 
 export function matrixLevelLayouts(value: unknown): MatrixLevelLayouts {
@@ -26,6 +26,44 @@ export function matrixLevelDepths(rootId: string, hierarchy: Hierarchy): Map<str
   };
   visit(rootId, 0);
   return levels;
+}
+
+export function matrixLevelDimensions(value: unknown): MatrixLevelDimensions {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const result: MatrixLevelDimensions = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (!/^(0|[1-9]\d*)$/.test(key) || !Number.isSafeInteger(Number(key)) || !entry || typeof entry !== "object") continue;
+    const dimensions: { width?: number; height?: number } = {};
+    for (const axis of ["width", "height"] as const) {
+      const size = (entry as Record<string, unknown>)[axis];
+      if (typeof size === "number" && Number.isFinite(size) && size > 0) {
+        dimensions[axis] = Math.max(axis === "width" ? 80 : 40, Math.min(axis === "width" ? 1200 : 6000, size));
+      }
+    }
+    result[key] = dimensions;
+  }
+  return result;
+}
+
+/** Level sizes apply to that level's cells, including future additions. */
+export function applyMatrixLevelDimension(nodes: Node[], hierarchy: Hierarchy, rootId: string, depth: number, axis: "width" | "height", value: number | undefined): Node[] {
+  const depths = matrixLevelDepths(rootId, hierarchy);
+  const dimensions = matrixLevelDimensions(nodes.find(node => node.id === rootId)?.data.matrixLevelDimensions);
+  dimensions[String(depth)] = { ...dimensions[String(depth)], [axis]: value };
+  const normalized = matrixLevelDimensions(dimensions);
+  const field = axis === "width" ? "matrixWidthOverride" : "matrixHeightOverride";
+  return nodes.map(node => {
+    if (!depths.has(node.id)) return node;
+    return { ...node, data: { ...node.data,
+      ...(depths.get(node.id) === depth ? { [field]: undefined } : {}),
+      ...(node.id === rootId ? {
+        matrixLevelDimensions: normalized,
+        // An explicit level sizing action must not be rescaled by an old outer size.
+        [axis === "width" ? "matrixTableWidthOverride" : "matrixTableHeightOverride"]: undefined,
+        matrixTableSizeLocked: undefined,
+      } : {}),
+    } };
+  });
 }
 
 /** An explicit level choice replaces exceptions on that level, on that axis only. */
@@ -78,7 +116,8 @@ export function arrangeMatrixHeadingsAndItems(nodes: Node[], hierarchy: Hierarch
 /** Defaults are resolved for layout only, never stored as per-cell overrides. */
 export function withMatrixLevelDefaults(rootId: string, hierarchy: Hierarchy, byId: Map<string, Node>): Map<string, Node> {
   const rules = matrixLevelLayouts(byId.get(rootId)?.data.matrixLevelLayouts);
-  if (!Object.keys(rules).length) return byId;
+  const dimensions = matrixLevelDimensions(byId.get(rootId)?.data.matrixLevelDimensions);
+  if (!Object.keys(rules).length && !Object.keys(dimensions).length) return byId;
   const resolved = new Map(byId);
   for (const [id, depth] of matrixLevelDepths(rootId, hierarchy)) {
     const node = byId.get(id);
@@ -91,6 +130,10 @@ export function withMatrixLevelDefaults(rootId: string, hierarchy: Hierarchy, by
     resolved.set(id, { ...node, data: { ...data,
       ...(orientation ? { matrixOrientation: orientation } : {}),
       ...(childFlow ? { matrixChildFlow: childFlow } : {}),
+      ...(dimensions[String(depth)]?.width && !(typeof data.matrixWidthOverride === "number" && data.matrixWidthOverride > 0)
+        ? { matrixWidthOverride: dimensions[String(depth)].width } : {}),
+      ...(dimensions[String(depth)]?.height && !(typeof data.matrixHeightOverride === "number" && data.matrixHeightOverride > 0)
+        ? { matrixHeightOverride: dimensions[String(depth)].height } : {}),
     } });
   }
   return resolved;

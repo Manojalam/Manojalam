@@ -6005,7 +6005,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
         )}
 
         {matrixRootNode && selectedNode && (
-          <Section label="Matrix table" visible={singleNodeTab === hierarchyTab} defaultOpen>
+          <Section label="Matrix controls · cell and overall size" visible={singleNodeTab === hierarchyTab} defaultOpen>
             <MatrixGroupControls rootId={matrixRootNode.id} parentId={selectedNode.id} />
             <MatrixLevelLayoutControls rootId={matrixRootNode.id} />
             <div className="mb-2 flex items-center justify-between gap-3 rounded-md border border-border/70 bg-muted/35 p-2">
@@ -6387,8 +6387,6 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
               )}
             </div>
 
-            {selectedNode.id === matrixRootNode.id && (
-              <>
                 <div>
                   <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Overall Matrix size</p>
                   <div className="mb-2 grid grid-cols-2 gap-1">
@@ -6521,8 +6519,6 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                   ))}
                 </div>
                 </div>
-              </>
-            )}
             <div className="grid grid-cols-3 gap-1">
               <Button
                 type="button"

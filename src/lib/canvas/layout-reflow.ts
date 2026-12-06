@@ -16,6 +16,7 @@ const MATRIX_TYPOGRAPHY_FIELDS = new Set([
 ]);
 
 const MATRIX_REFLOW_FIELDS = new Set([
+  "matrixLevelDimensions",
   ...AUTOFIT_REFLOW_FIELDS,
   "fillColor", "fillOpacity", "color", "layoutAutoFill",
   "collapsed", "parentId", "childOrder", "layoutFoldCount", "layoutFoldBreakAfter", "layoutWrapAfter", "matrixFoldRootMode", "matrixDensity", "matrixCompositionMode", "matrixOuterBorderVisible", "matrixGridVisible", "matrixOrientation", "matrixChildFlow", "matrixLevelLayouts", "matrixPackCompactGroups", "matrixIncompleteRowMode", "matrixEmptySlotFill", "matrixFillCellLabels",
@@ -29,6 +30,7 @@ const LIST_REFLOW_FIELDS = new Set([
 
 const ORIENTED_MATRIX_COMPOSITION_FIELDS = new Set([
   "matrixLevelLayouts",
+  "matrixLevelDimensions",
   "layoutFoldCount",
   "layoutFoldBreakAfter",
   "layoutWrapAfter",

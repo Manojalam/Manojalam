@@ -1,4 +1,5 @@
 import { changedBoardParts, joinBoardPart, type BoardPart } from "./board-parts";
+import { retryBoardSave } from "./save-retry";
 import { backupKey, readBoardBackup, writeBoardBackup, acknowledgeBoardBackup } from "./board-backup";
 import { storeBoardImages, loadBoardImages } from "./board-images";
 import { BOARD_CONTENT_VERSION } from "@/lib/config";
@@ -360,8 +361,11 @@ export async function updateBoard(
   const started = performance.now();
   const bytes = new TextEncoder().encode(signature).byteLength;
   try {
-    const { data, error } = await requireSupabaseClient().rpc("save_board_parts", { ...request, mutation_id: mutationId });
-    if (error) throw error;
+    const data = await retryBoardSave(async () => {
+      const result = await requireSupabaseClient().rpc("save_board_parts", { ...request, mutation_id: mutationId });
+      if (result.error) throw Object.assign(result.error, { status: result.status });
+      return result.data;
+    });
     if (!data?.updated_at) throw new Error("The server did not acknowledge this save.");
     pendingMutations.delete(id);
     return rememberSavedBoard({ ...baseline, ...partial, content, updatedAt: data.updated_at });
