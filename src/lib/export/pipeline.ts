@@ -26,6 +26,8 @@ const JPEG_QUALITY = 0.92;
 const DOWNLOAD_URL_LIFETIME_MS = 1_000;
 
 export interface ExportBoardVisualOptions {
+  /** Also retain source text when this raster will become a PDF section. */
+  capturePdfText?: boolean;
   viewport: HTMLElement;
   bounds: ExportBounds;
   nodeIds: string[];
@@ -51,6 +53,7 @@ export interface ExportBoardVisualOptions {
 }
 
 export interface ExportBoardVisualResult {
+  sourceWords?: import("./pdf-source-text").PdfSourceWord[];
   exportId: string;
   format: ExportFormat;
   width: number;
@@ -454,6 +457,7 @@ export async function exportBoardVisual(
   const outputBackground = resolveFormatExportBackground(options.format, options.background);
   const prepared = await runStage("serialize-content", baseDiagnostics, () =>
     prepareReactFlowDomSvg({
+      capturePdfText: options.format === "pdf" || options.capturePdfText,
       viewport: options.viewport,
       bounds: options.bounds,
       nodeIds: options.nodeIds,
@@ -611,6 +615,7 @@ export async function exportBoardVisual(
           png: rasterBlob,
           sourceWidth: prepared.width,
           sourceHeight: prepared.height,
+          sourceWords: prepared.sourceWords,
           exportBounds: options.bounds,
           links,
           title: options.title,
@@ -655,6 +660,7 @@ export async function exportBoardVisual(
 
   return {
     exportId,
+    ...(prepared.sourceWords ? { sourceWords: prepared.sourceWords } : {}),
     format: options.format,
     width,
     height,

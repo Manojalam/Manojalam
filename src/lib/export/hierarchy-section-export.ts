@@ -84,6 +84,7 @@ export async function exportHierarchySections(
       edgeIds: section.edgeIds,
       scopeKind: "subtree",
       format: rasterFormat,
+      capturePdfText: options.format === "pdf",
       requestedScale: options.requestedScale,
       filename: hierarchySectionDownloadFilename(
         options.filename,
@@ -114,6 +115,7 @@ export async function exportHierarchySections(
         png: result.blob,
         sourceWidth: Math.max(1, Math.ceil(section.bounds.width)),
         sourceHeight: Math.max(1, Math.ceil(section.bounds.height)),
+        sourceWords: result.sourceWords,
         exportBounds: section.bounds,
         links: options.viewportTransform
           ? collectPdfLinkAnnotations({
