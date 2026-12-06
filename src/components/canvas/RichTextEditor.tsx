@@ -2542,30 +2542,6 @@ export function RichTextEditor({
           <FormatButton active={superscriptState === "present"} mixed={superscriptState === "mixed"} onAction={toggleSuperscript} title="Superscript"><span className="text-xs">x<sup>2</sup></span></FormatButton>
           <FormatButton active={subscriptState === "present"} mixed={subscriptState === "mixed"} onAction={toggleSubscript} title="Subscript"><span className="text-xs">x<sub>2</sub></span></FormatButton>
 
-          <div className={dockedToolbar ? "contents" : "relative"}>
-            <button
-              type="button"
-              aria-expanded={showLink}
-              aria-label={additiveSelectionRanges.length > 1
-                ? "Links require one text selection"
-                : linkActive ? "Edit link" : "Add link"}
-              title={additiveSelectionRanges.length > 1
-                ? "Links require one text selection"
-                : linkActive ? "Edit link" : "Add link"}
-              onMouseDown={(event) => {
-                event.preventDefault();
-                if (showLink) closeLinkEditor();
-                else openLinkEditor();
-              }}
-              className={cn(
-                "flex h-8 w-8 items-center justify-center rounded-md hover:bg-muted",
-                linkActive && "bg-primary/15 text-primary"
-              )}
-            >
-              <Link2 className="h-4 w-4" />
-            </button>
-          </div>
-
           {!dockedToolbar && <div hidden={!!dockedToolbar} className="mx-0.5 h-4 w-px bg-border/70" />}
 
           </TextToolGroup>
@@ -2848,6 +2824,28 @@ export function RichTextEditor({
             <span className="text-sm font-semibold leading-none" aria-hidden="true">Ω</span>
           </FormatButton>
           <FormatButton onAction={() => openSymbolTools("sutras")} title="Look up sūtra" textToolTrigger>Sūtra</FormatButton>
+          <button
+            type="button"
+            aria-expanded={showLink}
+            aria-label={additiveSelectionRanges.length > 1
+              ? "Links require one text selection"
+              : linkActive ? "Edit link" : "Add link"}
+            title={additiveSelectionRanges.length > 1
+              ? "Links require one text selection"
+              : linkActive ? "Edit link" : "Add link"}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              if (showLink) closeLinkEditor();
+              else openLinkEditor();
+            }}
+            className={cn(
+              "flex h-8 items-center justify-center gap-1 rounded-md px-2 text-xs hover:bg-muted",
+              linkActive && "bg-primary/15 text-primary"
+            )}
+          >
+            <Link2 className="h-4 w-4" />
+            Link
+          </button>
           <FormatButton onAction={clearFormatting} title="Clear formatting"><Eraser className="h-4 w-4" /></FormatButton>
           </TextToolGroup>
         </div>,
@@ -2856,7 +2854,7 @@ export function RichTextEditor({
 
       {mounted && editor && (
         <TextToolPanel host={dockedToolbar} open={showLink} onClose={closeLinkEditor}
-          title={linkEditing ? "Edit link" : "Add link"} description="Choose the text people will see and where the link should open."
+          title={linkEditing ? "Edit link" : "Add link"} description="Keep or edit the selected text, then choose the page it opens. You can link a vārttika to its sūtra page."
           onOpenAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => { linkTextInputRef.current?.focus(); linkTextInputRef.current?.select(); }); }}>
             <form
               aria-label={linkEditing ? "Edit link" : "Add link"}
