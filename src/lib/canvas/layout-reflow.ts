@@ -15,6 +15,11 @@ const MATRIX_TYPOGRAPHY_FIELDS = new Set([
   "fontSize", "fontFamily", "fontStyle", "fontWeight", "textAlign", "layoutAutoTypography",
 ]);
 
+const MATRIX_PRESENTATION_FIELDS = new Set([
+  "matrixBorderFillGaps", "matrixBorderColor",
+  "surfaceEffects", "surfaceEffect", "surfaceEffectDepth", "surfaceEffectStrength", "surfaceEffectAngle",
+]);
+
 const MATRIX_REFLOW_FIELDS = new Set([
   "matrixLevelDimensions", "matrixSizingMode", "matrixLeafWidth", "matrixLeafHeight", "matrixLeafGap",
   ...AUTOFIT_REFLOW_FIELDS,
@@ -78,6 +83,11 @@ export function patchNeedsMatrixReflow(
 /** Passive and formatting remeasurements refresh Matrix metrics, not geometry. */
 export function matrixMeasurementNeedsReflow(reason: ContentResizeReason): boolean {
   return reason !== "format" && reason !== "layout";
+}
+
+/** Refresh cached Fold copies and border paint without recalculating cell rectangles. */
+export function patchNeedsMatrixPresentationRefresh(patch: Record<string, unknown>): boolean {
+  return Object.keys(patch).some((key) => MATRIX_PRESENTATION_FIELDS.has(key));
 }
 
 /**

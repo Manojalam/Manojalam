@@ -13,6 +13,7 @@ import {
 import {
   matrixMeasurementNeedsReflow,
   patchNeedsListReflow,
+  patchNeedsMatrixPresentationRefresh,
   patchNeedsMatrixReflow,
 } from "./layout-reflow";
 
@@ -68,6 +69,25 @@ test("Matrix typography changes preserve layout-owned cell geometry", () => {
   assert.equal(matrixMeasurementNeedsReflow("format"), false);
   assert.equal(matrixMeasurementNeedsReflow("layout"), false);
   assert.equal(matrixMeasurementNeedsReflow("input"), true);
+});
+
+test("Matrix border and surface effect edits refresh presentation without scheduling layout", () => {
+  for (const patch of [
+    { matrixBorderFillGaps: true },
+    { matrixBorderColor: "#ff0000" },
+    { surfaceEffects: [] },
+    { surfaceEffect: "flat" },
+    { surfaceEffectDepth: 0 },
+    { surfaceEffectStrength: 0 },
+    { surfaceEffectAngle: -45 },
+    { surfaceEffects: undefined },
+  ]) {
+    assert.equal(patchNeedsMatrixPresentationRefresh(patch), true);
+    assert.equal(patchNeedsMatrixReflow(patch), false);
+    assert.equal(patchNeedsListReflow(patch), false);
+  }
+  assert.equal(patchNeedsMatrixPresentationRefresh({}), false);
+  assert.equal(patchNeedsMatrixPresentationRefresh({ locked: true }), false);
 });
 
 test("deleting a parent promotes its children to the grandparent in sibling order", () => {
