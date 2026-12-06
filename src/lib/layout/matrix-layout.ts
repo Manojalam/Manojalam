@@ -1750,7 +1750,11 @@ function computeOrientedMatrixLayout(
   const root = byId.get(rootId)!;
   const rootData = (root.data ?? {}) as Record<string, unknown>;
   const sizeFromChildren = rootData.matrixSizingMode === "children";
-  const preserveEmptySlots = sizeFromChildren || rootData.matrixIncompleteRowMode === "empty";
+  // Exact final-cell sizes remain the default. Explicit Stretch may span
+  // missing columns, but must not reintroduce vertical inflation.
+  const preserveEmptySlots = sizeFromChildren
+    ? rootData.matrixIncompleteRowMode !== "stretch"
+    : rootData.matrixIncompleteRowMode === "empty";
   const rootOrientation = storedOrientation(rootData.matrixOrientation) ?? "horizontal";
   const rootChildFlow = matrixChildFlowForNode(
     rootId,
@@ -1816,8 +1820,8 @@ function computeOrientedMatrixLayout(
           widthLocked: exactWidth !== null,
           heightLocked: exactHeight !== null,
           terminalPeerFlow: parentChildFlow,
-          mergeTrailingHorizontal: orientation === "horizontal" && parentChildFlow === "column",
-          mergeTrailingVertical: orientation === "vertical" && parentChildFlow === "row",
+          mergeTrailingHorizontal: sizeFromChildren || (orientation === "horizontal" && parentChildFlow === "column"),
+          mergeTrailingVertical: !sizeFromChildren && orientation === "vertical" && parentChildFlow === "row",
         }],
       };
     }
@@ -1973,7 +1977,10 @@ function computeOrientedMatrixLayout(
     columnX.push(nextColumnX);
     nextColumnX += width + settings.cellGap;
   }
-  const rowHeights = rows.map((row) => Math.max(
+  const terminalHeights = new Map(cells.map(cell => [cell.nodeId, cell.height]));
+  const rowHeights = rows.map((row) => sizeFromChildren
+    ? terminalHeights.get(row.path.at(-1) ?? "") ?? settings.minRowHeight
+    : Math.max(
     settings.minRowHeight,
     ...row.path.map((nodeId, column) => {
       const node = byId.get(nodeId);
@@ -2452,7 +2459,7 @@ function applyTopLevelMatrixFold(
 ): MatrixLayoutResult {
   if (terminalSections.length < 2 || !result.cells.length) return result;
 
-  const settings = MATRIX_DENSITY_SETTINGS[result.density];
+  const settings = { ...MATRIX_DENSITY_SETTINGS[result.density] };
   const sectionGap = MATRIX_FOLD_SECTION_GAP;
   const sectionWidth = result.header.width;
   const sectionStride = sectionWidth + sectionGap;
@@ -2460,6 +2467,9 @@ function applyTopLevelMatrixFold(
     + sectionGap * (terminalSections.length - 1);
   const rootNode = byId.get(rootId);
   const rootData = (rootNode?.data ?? {}) as Record<string, unknown>;
+  if (rootData.matrixSizingMode === "children" && typeof rootData.matrixLeafGap === "number" && Number.isFinite(rootData.matrixLeafGap)) {
+    settings.cellGap = clamp(rootData.matrixLeafGap, 0, 100);
+  }
   const dividedRoot = rootData.matrixFoldRootMode === "divided";
   const rowsByTerminalId = new Map(result.rows.flatMap((row) => {
     const terminalId = row.path.at(-1);
@@ -2563,7 +2573,9 @@ function applyTopLevelMatrixFold(
           y: result.orientation === "vertical" ? sourceCell.y : rowY[span.rowStart],
           width: sourceCell.width,
           height: result.orientation === "vertical" ? sourceCell.height : height,
-          requiredHeight: sourceCell.requiredHeight,
+          requiredHeight: rootData.matrixSizingMode === "children" && result.orientation !== "vertical"
+            ? Math.min(sourceCell.requiredHeight, height)
+            : sourceCell.requiredHeight,
         };
         sectionCellBottom = Math.max(sectionCellBottom, geometry.y + geometry.height);
         if (placedNodeIds.has(span.nodeId)) {
