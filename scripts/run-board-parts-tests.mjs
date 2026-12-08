@@ -62,7 +62,7 @@ try {
  await assert.rejects(db.query('update public.boards set content=$1 where id=$2',[{nodes:original},board]),/new save format/);
  // Exercise the actual storage client against the SQL functions. Only network,
  // image transport and unrelated layer helpers are substituted here.
- let dropRequest=0;let loseResponse=0;let rpcCalls=[];
+ let dropRequest=0;let loseResponse=0;let imageUploadFailures=0;let rpcCalls=[];
  const client={rpc:async(name,args)=>{
    rpcCalls.push({name,args});
    try {
@@ -81,7 +81,10 @@ try {
  const store=transpile('src/lib/storage/board-store.ts',name=>{
    if(name==='./save-retry')return {retryBoardSave:attempt=>retry.retryBoardSave(attempt,async()=>{})};
    if(name==='./board-parts')return {changedBoardParts,joinBoardPart};
-   if(name==='./board-images')return {loadBoardImages:async c=>c,storeBoardImages:async(_id,c)=>c};
+   if(name==='./board-images')return {loadBoardImages:async c=>c,storeBoardImages:async(_id,c)=>{
+     if(imageUploadFailures){imageUploadFailures--;throw new Error('Image upload interrupted');}
+     return c;
+   }};
    if(name==='@/lib/config')return {BOARD_CONTENT_VERSION:1};
    if(name==='@/lib/supabase/client')return {requireSupabaseClient:()=>client};
    if(name==='./local-boards')return {isLocalBoardId:()=>false};
@@ -97,6 +100,10 @@ try {
  loseResponse=3;
  await assert.rejects(store.updateBoard(board,{content:updated},loaded),/./);
  const first=rpcCalls.at(-1).args;
+ assert.equal(store.isOwnBoardSaveMutation(board,first.mutation_id),true);
+ assert.equal(store.isOwnBoardSaveMutation(board,'another-tab-mutation'),false);
+ assert.equal(store.isOwnBoardSaveMutation('another-board',first.mutation_id),false);
+ assert.equal(store.isOwnBoardSaveMutation(board,null),false);
  assert.equal(first.changed_parts.length,1);assert.equal(first.changed_parts[0].body,undefined);
  loseResponse=1;
  const retryStart=rpcCalls.length;
@@ -105,6 +112,7 @@ try {
  assert.deepEqual(rpcCalls.at(-1).args,rpcCalls.at(-2).args,'automatic retry must reuse the exact mutation payload');
  assert.equal(rpcCalls.at(-1).args.mutation_id,first.mutation_id);
  assert.equal(saved.content.nodes[0].position.x,99);
+ assert.equal(store.isOwnBoardSaveMutation(board,first.mutation_id),true,'acknowledged saves remain identifiable as realtime echoes');
  // A no-op and selection/DOM measurement changes issue no network write.
  const calls=rpcCalls.length;
  assert.equal(await store.updateBoard(board,{content:saved.content},saved),saved);
@@ -124,14 +132,16 @@ try {
  await assert.rejects(store.updateBoard(board,{content:abandoned},saved),{message:'TypeError: Failed to fetch'});
  const abandonedId=rpcCalls.at(-1).args.mutation_id;
  assert.deepEqual(await readCloud(),beforeUndo);
- // The cloud still matches the baseline. A new empty-delta request may succeed.
+ // Resolve the exact dropped request first, then apply the current undone
+ // snapshot against that acknowledged revision. Never report an unchecked no-op.
  const checkCalls=rpcCalls.length;
  let afterUndo=await store.updateBoard(board,{content:saved.content},saved);
- assert.equal(rpcCalls.length,checkCalls+1);
+ assert.equal(rpcCalls.length,checkCalls+2);
+ assert.equal(rpcCalls[checkCalls].args.mutation_id,abandonedId);
  const check=rpcCalls.at(-1).args;
  assert.notEqual(check.mutation_id,abandonedId);
- assert.equal(check.expected_updated_at,saved.updatedAt);
- assert.deepEqual(check.changed_parts,[]);
+ assert.notEqual(check.expected_updated_at,saved.updatedAt);
+ assert.equal(check.changed_parts[0].layout.position.x,99);
  assert.deepEqual(check.board_fields,{});
  assert.deepEqual(afterUndo.content,saved.content);
  assert.notEqual(afterUndo.updatedAt,saved.updatedAt);
@@ -142,30 +152,34 @@ try {
  const cleanCalls=rpcCalls.length;
  await store.updateBoard(board,{content:afterUndo.content},afterUndo);
  assert.equal(rpcCalls.length,cleanCalls);
- // If the verification itself commits but loses its response, retry its exact
- // mutation ID; an empty delta still must not bypass the pending request.
+ // A committed request whose response was lost must also reconcile when the
+ // user has since changed text, layout, viewport and the title.
  const abandonedAgain=structuredClone(afterUndo.content);abandonedAgain.nodes[0].position.x=102;
- dropRequest=3;
- await assert.rejects(store.updateBoard(board,{content:abandonedAgain},afterUndo),{message:'TypeError: Failed to fetch'});
- const beforeCheck=await readCloud();
  loseResponse=3;
- await assert.rejects(store.updateBoard(board,{content:afterUndo.content},afterUndo),{message:'TypeError: Failed to fetch'});
+ await assert.rejects(store.updateBoard(board,{content:abandonedAgain},afterUndo),{message:'TypeError: Failed to fetch'});
  const lostCheck=rpcCalls.at(-1).args;
- assert.deepEqual(lostCheck.changed_parts,[]);
  const checkCommitted=await readCloud();
  assert.equal(checkCommitted.board.content.mutationId,lostCheck.mutation_id);
  assert.notEqual(checkCommitted.board.updated_at,afterUndo.updatedAt);
- assert.deepEqual(checkCommitted.parts,beforeCheck.parts);
+ const newer=structuredClone(abandonedAgain);newer.nodes[0].position.x=103;
+ newer.nodes[0].data.text='Edited while waiting for save';newer.viewport={x:25,y:30,zoom:0.8};
  const retryCalls=rpcCalls.length;
- afterUndo=await store.updateBoard(board,{content:afterUndo.content},afterUndo);
- assert.equal(rpcCalls.length,retryCalls+1);
- assert.equal(rpcCalls.at(-1).args.mutation_id,lostCheck.mutation_id);
- assert.equal(afterUndo.updatedAt,checkCommitted.board.updated_at);
- assert.deepEqual(await readCloud(),checkCommitted);
+ afterUndo=await store.updateBoard(board,{title:'Latest title',content:newer},afterUndo);
+ assert.equal(rpcCalls.length,retryCalls+2);
+ assert.deepEqual(rpcCalls[retryCalls].args,lostCheck,'reconciliation must replay the original payload, not the current edits');
+ const newerRequest=rpcCalls.at(-1).args;
+ assert.notEqual(newerRequest.mutation_id,lostCheck.mutation_id);
+ assert.equal(newerRequest.expected_updated_at,checkCommitted.board.updated_at);
+ assert.equal(newerRequest.changed_parts[0].layout.position.x,103);
+ assert.equal(newerRequest.changed_parts[0].body.data.text,newer.nodes[0].data.text);
+ assert.deepEqual(afterUndo.content,newer);assert.equal(afterUndo.title,'Latest title');
+ const newerCloud=await readCloud();
+ assert.deepEqual(newerCloud.board.content.metadata.viewport,newer.viewport);
+ assert.equal(newerCloud.parts.find(p=>p.id===newer.nodes[0].id).body.data.text,newer.nodes[0].data.text);
  await store.updateBoard(board,{content:afterUndo.content},afterUndo);
- assert.equal(rpcCalls.length,retryCalls+1);
- // Now commit an edit but lose the acknowledgement. Undoing to the old
- // baseline must conflict, never acknowledge or replay the abandoned edit.
+ assert.equal(rpcCalls.length,retryCalls+2);
+ // Undoing an unacknowledged committed edit is safe only after proving our
+ // mutation is still current; the final write must restore the latest intent.
  const changed=structuredClone(afterUndo.content);changed.nodes[0].position.x=123;
  loseResponse=3;
  await assert.rejects(store.updateBoard(board,{content:changed},afterUndo),{message:'TypeError: Failed to fetch'});
@@ -176,19 +190,114 @@ try {
  assert.equal(committed.parts.find(p=>p.id===changed.nodes[0].id).layout.position.x,123);
  assert.equal(store.getBoardSaveBaseline(board).updatedAt,afterUndo.updatedAt);
  const undoCalls=rpcCalls.length;
- await assert.rejects(store.updateBoard(board,{content:afterUndo.content},afterUndo),{code:'PT409'});
- assert.equal(rpcCalls.length,undoCalls+1);
+ const undone=await store.updateBoard(board,{content:afterUndo.content},afterUndo);
+ assert.equal(rpcCalls.length,undoCalls+2);
+ assert.deepEqual(rpcCalls[undoCalls].args,lost);
  const undo=rpcCalls.at(-1).args;
  assert.notEqual(undo.mutation_id,lost.mutation_id);
- assert.equal(undo.expected_updated_at,afterUndo.updatedAt);
- assert.deepEqual(undo.changed_parts,[]);
+ assert.equal(undo.expected_updated_at,committed.board.updated_at);
+ assert.equal(undo.changed_parts[0].layout.position.x,103);
  assert.deepEqual(undo.board_fields,{});
- // An identical retry of the conflicting undo stays a conflict, not a no-op.
- await assert.rejects(store.updateBoard(board,{content:afterUndo.content},afterUndo),{code:'PT409'});
- assert.equal(rpcCalls.length,undoCalls+2);
- assert.equal(rpcCalls.at(-1).args.mutation_id,undo.mutation_id);
- assert.deepEqual(await readCloud(),committed);
- assert.deepEqual(store.getBoardSaveBaseline(board),afterUndo);
+ assert.deepEqual((await readCloud()).parts,newerCloud.parts);
+ assert.deepEqual(undone.content,afterUndo.content);
+ // Keep the proven receipt when uploading newer content fails between saves.
+ const beforeUpload=structuredClone(undone.content);beforeUpload.nodes[0].position.x=130;
+ loseResponse=3;
+ await assert.rejects(store.updateBoard(board,{content:beforeUpload},undone),{message:'TypeError: Failed to fetch'});
+ const uploadCommitted=await readCloud();
+ const afterUpload=structuredClone(beforeUpload);afterUpload.nodes[0].position.x=131;
+ imageUploadFailures=1;
+ await assert.rejects(store.updateBoard(board,{content:afterUpload},undone),{message:'Image upload interrupted'});
+ const uploadRetryCalls=rpcCalls.length;
+ const uploaded=await store.updateBoard(board,{content:afterUpload},undone);
+ assert.equal(rpcCalls.length,uploadRetryCalls+1);
+ assert.equal(rpcCalls.at(-1).args.expected_updated_at,uploadCommitted.board.updated_at);
+ assert.equal(uploaded.content.nodes[0].position.x,131);
+ // A different tab saving after our lost response changes the mutation ID.
+ // Replaying our exact request must conflict and leave that remote work intact.
+ const local=structuredClone(uploaded.content);local.nodes[0].position.x=140;
+ loseResponse=3;
+ await assert.rejects(store.updateBoard(board,{content:local},uploaded),{message:'TypeError: Failed to fetch'});
+ const ownLost=rpcCalls.at(-1).args;
+ const ownCommitted=await readCloud();
+ const remotePart=structuredClone(ownCommitted.parts.find(p=>p.id!==local.nodes[0].id));
+ remotePart.body.data.text='Other tab preserved';
+ await save(ownCommitted.board.updated_at,ownCommitted.board.content.nodeIds,[{id:remotePart.id,body:remotePart.body}]);
+ const remoteCommitted=await readCloud();
+ local.nodes[0].position.x=141;
+ const conflictCalls=rpcCalls.length;
+ await assert.rejects(store.updateBoard(board,{content:local},uploaded),{code:'PT409'});
+ assert.equal(rpcCalls.length,conflictCalls+1);
+ assert.deepEqual(rpcCalls.at(-1).args,ownLost);
+ assert.deepEqual(await readCloud(),remoteCommitted);
+ assert.equal(store.getBoardSaveBaseline(board).updatedAt,uploaded.updatedAt);
+ await assert.rejects(store.updateBoard(board,{content:local},uploaded),{code:'PT409'});
+ assert.deepEqual(await readCloud(),remoteCommitted,'repeated conflict must never overwrite the remote version');
+ const rejectedNoOpCalls=rpcCalls.length;
+ await assert.rejects(store.updateBoard(board,{content:uploaded.content},uploaded),{code:'PT409'});
+ assert.equal(rpcCalls.length,rejectedNoOpCalls,'a known stale revision cannot become saved after undoing local edits');
+ assert.deepEqual(await readCloud(),remoteCommitted);
+ // A remote save after the pending request was acknowledged, but before the
+ // newer edit could upload, must still fail the next revision-checked write.
+ const reloaded=await store.rowToBoard(remoteCommitted.board,'editor');
+ const beforeRace=structuredClone(reloaded.content);beforeRace.nodes[0].position.x=145;
+ loseResponse=3;
+ await assert.rejects(store.updateBoard(board,{content:beforeRace},reloaded),{message:'TypeError: Failed to fetch'});
+ const afterRace=structuredClone(beforeRace);afterRace.nodes[0].position.x=146;
+ imageUploadFailures=1;
+ await assert.rejects(store.updateBoard(board,{content:afterRace},reloaded),{message:'Image upload interrupted'});
+ const acknowledged=await readCloud();
+ await save(acknowledged.board.updated_at,acknowledged.board.content.nodeIds,[],{title:'Remote title after acknowledgement'});
+ const raced=await readCloud();const raceCalls=rpcCalls.length;
+ await assert.rejects(store.updateBoard(board,{content:afterRace},reloaded),{code:'PT409'});
+ assert.equal(rpcCalls.length,raceCalls+1);
+ assert.equal(rpcCalls.at(-1).args.expected_updated_at,acknowledged.board.updated_at);
+ assert.deepEqual(await readCloud(),raced);
+ // A title-only retry must keep the content of the acknowledged pending save,
+ // not restore the stale caller baseline's content.
+ const titleBase=await store.rowToBoard(raced.board,'editor');
+ const pendingContent=structuredClone(titleBase.content);pendingContent.nodes[0].position.x=147;
+ loseResponse=3;
+ await assert.rejects(store.updateBoard(board,{content:pendingContent},titleBase),{message:'TypeError: Failed to fetch'});
+ const titleSaved=await store.updateBoard(board,{title:'Title only'},titleBase);
+ assert.deepEqual(titleSaved.content,pendingContent);
+ assert.equal(titleSaved.title,'Title only');
+ assert.deepEqual(rpcCalls.at(-1).args.changed_parts,[]);
+ assert.deepEqual(rpcCalls.at(-1).args.board_fields,{title:'Title only'});
+ // Concurrent callers cannot replace a request while it is awaiting responses.
+ // The second call resolves the first request before saving its newer snapshot.
+ const concurrentA=structuredClone(titleSaved.content);concurrentA.nodes[0].position.x=150;
+ const concurrentB=structuredClone(titleSaved.content);concurrentB.nodes[0].position.x=151;
+ loseResponse=3;const concurrentCalls=rpcCalls.length;
+ const concurrent=await Promise.allSettled([
+   store.updateBoard(board,{content:concurrentA},titleSaved),
+   store.updateBoard(board,{content:concurrentB},titleSaved),
+ ]);
+ assert.equal(concurrent[0].status,'rejected');assert.equal(concurrent[1].status,'fulfilled');
+ assert.equal(rpcCalls.length,concurrentCalls+5);
+ for(let i=1;i<4;i++)assert.deepEqual(rpcCalls[concurrentCalls+i].args,rpcCalls[concurrentCalls].args);
+ assert.equal(concurrent[1].value.content.nodes[0].position.x,151);
+ assert.equal((await readCloud()).parts.find(p=>p.id===concurrentB.nodes[0].id).layout.position.x,151);
+ // An unrelated stale session must not consume another session's receipt.
+ const concurrencyBase=concurrent[1].value;
+ const lastPending=structuredClone(concurrencyBase.content);lastPending.nodes[0].position.x=152;
+ loseResponse=3;
+ await assert.rejects(store.updateBoard(board,{content:lastPending},concurrencyBase),{message:'TypeError: Failed to fetch'});
+ const protectedCalls=rpcCalls.length;
+ await assert.rejects(store.updateBoard(board,{content:loaded.content},loaded),{code:'PT409'});
+ assert.equal(rpcCalls.length,protectedCalls);
+ assert.equal((await store.updateBoard(board,{content:lastPending},concurrencyBase)).content.nodes[0].position.x,152);
+ // Pin implicit baselines before queueing too: an already-successful first
+ // caller does not authorize a second stale snapshot to overwrite its work.
+ const implicitA=structuredClone(lastPending);implicitA.nodes[0].position.x=153;
+ const implicitB=structuredClone(lastPending);implicitB.nodes[0].position.x=154;
+ const implicit=await Promise.allSettled([
+   store.updateBoard(board,{content:implicitA}),
+   store.updateBoard(board,{content:implicitB}),
+ ]);
+ assert.equal(implicit[0].status,'fulfilled');assert.equal(implicit[1].status,'rejected');
+ assert.equal(implicit[1].reason.code,'PT409');
+ assert.equal((await readCloud()).parts.find(p=>p.id===implicitA.nodes[0].id).layout.position.x,153);
  // Re-reading in the background cannot advance an editor's explicit revision.
  await store.rowToBoard((await db.query('select * from public.boards where id=$1',[board])).rows[0],'editor');
  const stale=structuredClone(loaded.content);stale.nodes[0].data.text='stale write';
@@ -198,7 +307,7 @@ try {
  assert.match(backup.saveErrorMessage({code:'57014',message:'timeout'}),/database timed out/);
  assert.doesNotMatch(backup.saveErrorMessage({message:'TypeError: Failed to fetch',details:'private stack'}),/private stack/);
  console.log('PASS: legacy conversion, layout-only saves, preserved template text, atomic rollback, revisions, lost-response retries, add/delete/reorder, access controls, old-client protection.');
- console.log('PASS: actual storage client load/save, lost HTTP response retry, no-op measurement saves, ambiguous undo conflicts and recovery, explicit stale-session protection, classified errors.');
+ console.log('PASS: actual storage client load/save, lost-response reconciliation with newer edits and undo, interrupted image upload recovery, real remote conflicts before/after acknowledgement, title-only retries, concurrent requests, realtime mutation identity, no-op measurement saves, explicit stale-session protection, classified errors.');
 } finally {await db.close();}
 
 const ownerDb=new PGlite();

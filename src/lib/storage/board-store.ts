@@ -34,7 +34,53 @@ export interface BoardRow {
 // Only acknowledged cloud revisions are used as delta baselines. Recovery drafts
 // never become baselines until their save succeeds.
 const saveBaselines = new Map<string, VidyaBoard>();
-const pendingMutations = new Map<string, { signature: string; id: string }>();
+interface BoardSaveRequest {
+  target_board_id: string;
+  expected_updated_at: string;
+  board_metadata: Omit<BoardContent, "nodes">;
+  node_order: string[];
+  changed_parts: ReturnType<typeof changedBoardParts>;
+  board_fields: Partial<Pick<VidyaBoard, "title" | "description">>;
+}
+interface PendingBoardSave {
+  id: string;
+  initialRevision: string;
+  request: BoardSaveRequest;
+  submittedBoard: VidyaBoard;
+  acknowledged?: VidyaBoard;
+}
+const pendingMutations = new Map<string, PendingBoardSave>();
+const boardSaveQueues = new Map<string, Promise<unknown>>();
+const ownSaveMutations = new Map<string, Set<string>>();
+const rejectedSaveRevisions = new Map<string, Set<string>>();
+
+/** A user ID is shared by other tabs/devices; only our request IDs are echoes. */
+export function isOwnBoardSaveMutation(boardId: string, mutationId: unknown): boolean {
+  return typeof mutationId === "string" && ownSaveMutations.get(boardId)?.has(mutationId) === true;
+}
+
+function rememberOwnSaveMutation(boardId: string, mutationId: string): void {
+  const ids = ownSaveMutations.get(boardId) ?? new Set<string>();
+  ids.add(mutationId);
+  while (ids.size > 32) ids.delete(ids.values().next().value!);
+  ownSaveMutations.delete(boardId);
+  ownSaveMutations.set(boardId, ids);
+  while (ownSaveMutations.size > 8) ownSaveMutations.delete(ownSaveMutations.keys().next().value!);
+}
+
+function rememberRejectedSave(id: string, pending: PendingBoardSave): void {
+  const revisions = rejectedSaveRevisions.get(id) ?? new Set<string>();
+  revisions.add(pending.initialRevision);
+  revisions.add(pending.request.expected_updated_at);
+  while (revisions.size > 32) revisions.delete(revisions.values().next().value!);
+  rejectedSaveRevisions.delete(id);
+  rejectedSaveRevisions.set(id, revisions);
+  while (rejectedSaveRevisions.size > 8) rejectedSaveRevisions.delete(rejectedSaveRevisions.keys().next().value!);
+}
+
+function boardRevisionConflict(): Error & { code: string } {
+  return Object.assign(new Error("The cloud board changed since it was loaded. Your local recovery copy is preserved."), { code: "PT409" });
+}
 export function getBoardSaveBaseline(id: string): VidyaBoard | undefined {
   return saveBaselines.get(id);
 }
@@ -314,7 +360,7 @@ export async function createBoardFromContent(
   const userId = await getStorageUserId();
   if (!userId) return createLocalBoard(boardTitle, content);
   const board = await createBoard(undefined, boardTitle);
-  const backup = await writeBoardBackup(backupKey(userId, board.id), { ...board, content });
+  const backup = await writeBoardBackup(backupKey(userId, board.id), { ...board, content }, board.updatedAt);
   const saved = await updateBoard(board.id, { content });
   if (!saved) throw new Error("Imported board could not be saved.");
   await acknowledgeBoardBackup(backup.id, backup.revision);
@@ -330,8 +376,49 @@ export async function updateBoard(
     ...partial,
     ...(partial.content && { content: normalizeBoardContent(partial.content) }),
   });
-  const baseline = sessionBaseline?.id === id ? sessionBaseline : saveBaselines.get(id) ?? await getBoard(id);
-  if (!baseline) return null;
+  // Capture the caller's intent before waiting. A second caller must never
+  // replace the in-flight request or alter its exact retry payload.
+  const snapshot = structuredClone(partial);
+  const baseline = sessionBaseline?.id === id ? sessionBaseline : saveBaselines.get(id);
+  // Start an uncached read now as well. Capture its error so a queued request
+  // cannot reject early and release the queue while the preceding save runs.
+  const baselineRead = Promise.resolve(baseline ?? getBoard(id)).then(
+    board => ({ board }),
+    (error: unknown) => ({ error }),
+  );
+  const previous = boardSaveQueues.get(id) ?? Promise.resolve();
+  const job = previous.catch(() => undefined).then(async () => {
+    const loaded = await baselineRead;
+    if ("error" in loaded) throw loaded.error;
+    return loaded.board ? updateCloudBoard(id, snapshot, loaded.board) : null;
+  });
+  boardSaveQueues.set(id, job);
+  try { return await job; }
+  finally { if (boardSaveQueues.get(id) === job) boardSaveQueues.delete(id); }
+}
+
+async function updateCloudBoard(
+  id: string,
+  partial: Partial<Pick<VidyaBoard, "title" | "description" | "content">>,
+  originalBaseline: VidyaBoard
+): Promise<VidyaBoard | null> {
+  let baseline = originalBaseline;
+  const initialRevision = baseline.updatedAt;
+  // A rejected revision cannot later become a successful no-op merely because
+  // the local edits were undone. Only an accepted newer load resolves it.
+  if (rejectedSaveRevisions.get(id)?.has(initialRevision)) throw boardRevisionConflict();
+  const pending = pendingMutations.get(id);
+  if (pending) {
+    // Resolve our exact previous request before constructing a different delta.
+    // The server acknowledges a duplicate mutation ID only while that mutation
+    // is still current. A genuine intervening save therefore remains a conflict.
+    if (initialRevision !== pending.initialRevision
+      && initialRevision !== pending.request.expected_updated_at
+      && initialRevision !== pending.acknowledged?.updatedAt) {
+      throw boardRevisionConflict();
+    }
+    baseline = await submitPendingBoardSave(id, pending);
+  }
   const content = partial.content ? normalizeBoardContent(partial.content) : baseline.content;
   const changes = changedBoardParts(baseline.content.nodes, content.nodes);
   const { nodes, ...metadata } = content;
@@ -341,11 +428,12 @@ export async function updateBoard(
     ...(partial.description !== undefined && partial.description !== baseline.description && { description: partial.description }),
   };
   const nodeOrder = nodes.map(node => node.id);
-  // An unacknowledged request may have committed even if edits were undone.
-  // Verify through the same revision-checked RPC before reporting a no-op saved.
-  if (!pendingMutations.has(id) && !changes.length && !Object.keys(fields).length
+  if (!changes.length && !Object.keys(fields).length
     && JSON.stringify(metadata) === JSON.stringify(previousMetadata)
-    && JSON.stringify(nodeOrder) === JSON.stringify(previousNodes.map(node => node.id))) return baseline;
+    && JSON.stringify(nodeOrder) === JSON.stringify(previousNodes.map(node => node.id))) {
+    pendingMutations.delete(id);
+    return baseline;
+  }
   const request = {
     target_board_id: id,
     expected_updated_at: baseline.updatedAt,
@@ -354,12 +442,24 @@ export async function updateBoard(
     changed_parts: await storeBoardImages(id, changes),
     board_fields: fields,
   };
-  const signature = JSON.stringify(request);
-  const pending = pendingMutations.get(id);
-  const mutationId = pending?.signature === signature ? pending.id : crypto.randomUUID();
-  pendingMutations.set(id, { signature, id: mutationId });
+  const nextPending: PendingBoardSave = {
+    id: crypto.randomUUID(), initialRevision, request,
+    submittedBoard: structuredClone({ ...baseline, ...partial, content }),
+  };
+  pendingMutations.set(id, nextPending);
+  const saved = await submitPendingBoardSave(id, nextPending);
+  pendingMutations.delete(id);
+  return saved;
+}
+
+async function submitPendingBoardSave(id: string, pending: PendingBoardSave): Promise<VidyaBoard> {
+  // Keep this receipt until the caller's newer snapshot also saves. If image
+  // upload or the next request fails, a retry still has its proven baseline.
+  if (pending.acknowledged) return pending.acknowledged;
+  const { request, id: mutationId } = pending;
+  rememberOwnSaveMutation(id, mutationId);
   const started = performance.now();
-  const bytes = new TextEncoder().encode(signature).byteLength;
+  const bytes = new TextEncoder().encode(JSON.stringify(request)).byteLength;
   try {
     const data = await retryBoardSave(async () => {
       const result = await requireSupabaseClient().rpc("save_board_parts", { ...request, mutation_id: mutationId });
@@ -367,13 +467,19 @@ export async function updateBoard(
       return result.data;
     });
     if (!data?.updated_at) throw new Error("The server did not acknowledge this save.");
-    pendingMutations.delete(id);
-    return rememberSavedBoard({ ...baseline, ...partial, content, updatedAt: data.updated_at });
+    pending.acknowledged = rememberSavedBoard({ ...pending.submittedBoard, updatedAt: data.updated_at });
+    return pending.acknowledged;
   } catch (error) {
     // No board text, credentials, or request body in diagnostics.
     const code = (error as { code?: string })?.code;
+    // A revision rejection is definite, not an ambiguous transport failure.
+    // Retaining it would prevent an explicitly reloaded editor from saving.
+    if (code === "PT409" || code === "40001") {
+      rememberRejectedSave(id, pending);
+      pendingMutations.delete(id);
+    }
     console.warn("Board save failed", { operation: "save_board_parts", mutationId, bytes,
-      changedObjects: changes.length, elapsedMs: Math.round(performance.now() - started),
+      changedObjects: request.changed_parts.length, elapsedMs: Math.round(performance.now() - started),
       online: typeof navigator === "undefined" ? undefined : navigator.onLine, code });
     if (code === "PGRST202") throw new Error("The board-parts database migration is not installed. Your local recovery copy is preserved.");
     throw error;

@@ -6,6 +6,20 @@ export interface BoardBackup {
   savedAt: string;
   pending: boolean;
   board: VidyaBoard;
+  /** Last acknowledged cloud revision on which this local draft was based. */
+  baseUpdatedAt?: string | null;
+}
+
+export function canRetryBoardBackup(
+  backup: Pick<BoardBackup, "baseUpdatedAt">,
+  board: Pick<VidyaBoard, "id" | "storageMode" | "updatedAt">,
+): boolean {
+  if (board.storageMode === "local" || board.id.startsWith("guest-")) return true;
+  // Do not infer a legacy draft's base from board.updatedAt: older clients did
+  // not advance that field after every acknowledged save. Keep the full cloud
+  // timestamp; Date conversion would discard PostgreSQL microseconds.
+  return typeof backup.baseUpdatedAt === "string" && backup.baseUpdatedAt.length > 0
+    && backup.baseUpdatedAt === board.updatedAt;
 }
 const DATABASE = "manojalam-board-recovery";
 async function transact<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore, done: (value: T) => void) => void): Promise<T> {
@@ -33,8 +47,9 @@ export function readBoardBackup(id: string): Promise<BoardBackup | null> {
     request.onsuccess = () => done(request.result ?? null);
   });
 }
-export function writeBoardBackup(id: string, board: VidyaBoard): Promise<BoardBackup> {
-  const backup: BoardBackup = { id, board, pending: true, revision: crypto.randomUUID(), savedAt: new Date().toISOString() };
+export function writeBoardBackup(id: string, board: VidyaBoard, baseUpdatedAt?: string | null): Promise<BoardBackup> {
+  const backup: BoardBackup = { id, board, pending: true, revision: crypto.randomUUID(), savedAt: new Date().toISOString(),
+    ...(baseUpdatedAt !== undefined && { baseUpdatedAt }) };
   return transact("readwrite", (store, done) => { store.put(backup); done(backup); });
 }
 export function acknowledgeBoardBackup(id: string, revision: string): Promise<void> {

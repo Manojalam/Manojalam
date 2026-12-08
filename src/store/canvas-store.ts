@@ -249,6 +249,8 @@ interface CanvasState {
   selectedEdgeIds: string[];
   saveStatus: SaveStatus;
   saveError: string | null;
+  saveConflict: boolean;
+  saveBaseUpdatedAt: string | null;
   backupStatus: "pending" | "saved" | "error";
   isBoardLoading: boolean;
   hasHydratedBoard: boolean;
@@ -2155,6 +2157,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   selectedEdgeIds: [],
   saveStatus: "saved",
   saveError: null,
+  saveConflict: false,
+  saveBaseUpdatedAt: null,
   backupStatus: "pending",
   isBoardLoading: true,
   hasHydratedBoard: false,
@@ -2176,6 +2180,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       pendingMigration: false,
       saveStatus: "saved",
       saveError: null,
+      saveConflict: false,
+      saveBaseUpdatedAt: null,
       backupStatus: "pending",
       selectedNodeIds: [],
       selectedEdgeIds: [],
@@ -2361,6 +2367,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       settings,
       saveStatus: "saved",
       saveError: null,
+      saveConflict: false,
+      saveBaseUpdatedAt: board.updatedAt,
       backupStatus: "pending",
       isBoardLoading: false,
       hasHydratedBoard: true,
