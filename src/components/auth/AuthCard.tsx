@@ -5,10 +5,12 @@ export function AuthCard({
   title,
   subtitle,
   children,
+  showGuestLink = true,
 }: {
   title: string;
   subtitle?: string;
   children: React.ReactNode;
+  showGuestLink?: boolean;
 }) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-background via-background to-accent/20 p-6">
@@ -22,7 +24,7 @@ export function AuthCard({
           {subtitle && <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>}
         </div>
         {children}
-        <p className="text-center text-sm"><Link className="text-primary underline" href="/app">Continue without an account</Link></p>
+        {showGuestLink && <p className="text-center text-sm"><Link className="text-primary underline" href="/app">Continue without an account</Link></p>}
       </div>
     </div>
   );
