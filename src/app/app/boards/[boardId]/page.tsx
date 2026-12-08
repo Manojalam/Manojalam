@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { BoardToolbarHost, BoardToolCategoryContext } from "@/components/canvas/BoardToolDock";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { backupKey, readBoardBackup, saveErrorMessage } from "@/lib/storage/board-backup";
+import { backupKey, canRetryBoardBackup, readBoardBackup, saveErrorMessage } from "@/lib/storage/board-backup";
 import { withLoadTimeout } from "@/lib/storage/load-timeout";
 import { getBoard, getRecoveryUserId } from "@/lib/storage/board-store";
 import { useCanvasStore } from "@/store/canvas-store";
@@ -83,7 +83,14 @@ export default function BoardEditorPage() {
           const recovered = backup?.pending && board.accessRole !== "viewer" ? backup : null;
           setBoard(recovered ? { ...board, title: recovered.board.title, content: recovered.board.content } : board);
           pushHistory();
-          if (recovered) useCanvasStore.setState({ saveStatus: "error", backupStatus: "saved", hasUserChangedBoard: true, saveError: "Recovered unsynced changes from this device. Retry save to sync them to the cloud." });
+          if (recovered) {
+            const safeToRetry = canRetryBoardBackup(recovered, board);
+            useCanvasStore.setState({ saveStatus: "error", backupStatus: "saved", hasUserChangedBoard: true,
+              saveConflict: !safeToRetry, saveBaseUpdatedAt: recovered.baseUpdatedAt ?? null,
+              saveError: safeToRetry
+                ? "Recovered unsynced changes from this device. Retry save to sync them."
+                : "Your local draft is open. Its cloud revision has changed or could not be verified. Saving to the original board is paused." });
+          }
         } else {
           setNotFound(true);
         }

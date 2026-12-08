@@ -6,6 +6,7 @@ import type { RealtimeChannel } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import {
   rowToBoard,
+  isOwnBoardSaveMutation,
   type BoardRow,
 } from "@/lib/storage/board-store";
 import { useCanvasStore } from "@/store/canvas-store";
@@ -15,13 +16,14 @@ type RealtimeBoardRow = BoardRow & {
 };
 
 /**
- * Applies collaborator saves while the local board is clean. If both people
- * edit at once, the local draft wins and the user is warned instead.
+ * Applies saves from other tabs/devices while the local board is clean.
+ * Unsaved local work stays visible; revision checks protect both versions.
  */
 export function useBoardRealtime(boardId: string) {
   const lastRemoteUpdateRef = useRef<string | null>(null);
 
   useEffect(() => {
+    lastRemoteUpdateRef.current = null;
     const supabase = createClient();
     if (!supabase) return;
 
@@ -30,7 +32,7 @@ export function useBoardRealtime(boardId: string) {
 
     void supabase.auth.getUser().then(({ data }) => {
       if (!active) return;
-      const currentUserId = data.user?.id ?? null;
+      if (!data.user) return;
       channel = supabase
         .channel(`board-updates:${boardId}`)
         .on(
@@ -49,34 +51,32 @@ export function useBoardRealtime(boardId: string) {
             const state = useCanvasStore.getState();
             if (!state.board || state.board.id !== boardId) return;
 
-            if (row.updated_by && row.updated_by === currentUserId) {
-              useCanvasStore.setState({
-                board: {
-                  ...state.board,
-                  updatedAt: row.updated_at,
-                },
-              });
-              return;
-            }
+            // Another tab/device can use the very same account. Only a known
+            // mutation ID proves this is an echo of this client's own save.
+            const mutationId = (row.content as unknown as { mutationId?: string })?.mutationId;
+            if (isOwnBoardSaveMutation(boardId, mutationId)) return;
+            if (row.updated_at === state.board.updatedAt) return;
 
             if (lastRemoteUpdateRef.current === row.updated_at) return;
             lastRemoteUpdateRef.current = row.updated_at;
 
-            if (state.saveStatus !== "saved") {
+            if (state.saveStatus !== "saved" || state.saveConflict) {
               toast.warning(
-                "A collaborator saved a newer version. Your unsaved work was kept; reload after saving to review it."
+                "Another tab or device saved this board. Your local edits are kept; a conflicting cloud save will be paused."
               );
               return;
             }
 
             let nextBoard;
             try { nextBoard = await rowToBoard(row, state.board.accessRole); }
-            catch { toast.error("Could not load the collaborator’s images. Your current board was kept."); return; }
+            catch { toast.error("Could not load the newer board. Your current board was kept."); return; }
             const latest = useCanvasStore.getState();
-            if (!active || latest.board?.id !== boardId || latest.saveStatus !== "saved" || lastRemoteUpdateRef.current !== row.updated_at) return;
+            if (!active || latest.board?.id !== boardId || latest.saveStatus !== "saved" || latest.saveConflict
+              || latest.saveBaseUpdatedAt !== state.saveBaseUpdatedAt
+              || lastRemoteUpdateRef.current !== row.updated_at) return;
             state.setBoard(nextBoard);
             useCanvasStore.getState().pushHistory();
-            toast.info("This board was updated by a collaborator.");
+            toast.info("Loaded the board saved by another tab or device.");
           }
         )
         .subscribe();

@@ -574,7 +574,7 @@ function VidyaCanvasInner({
         content: { version: BOARD_CONTENT_VERSION, nodes: snapshot.nodes, edges: snapshot.edges,
           relationships: snapshot.relationships, relationshipFans: snapshot.relationshipFans,
           layers: snapshot.layers, viewport: snapshot.viewport, settings: snapshot.settings } as BoardContent,
-      });
+      }, snapshot.saveBaseUpdatedAt);
       if (useCanvasStore.getState().board?.id === board.id && edit === backupEditRef.current) useCanvasStore.setState({ backupStatus: "saved" });
       return backup;
     });
@@ -613,20 +613,24 @@ function VidyaCanvasInner({
 
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const saveSessionRef = useRef({ id: boardId, baseline: getBoardSaveBaseline(boardId) });
-  if (saveSessionRef.current.id !== boardId) saveSessionRef.current = { id: boardId, baseline: getBoardSaveBaseline(boardId) };
-  useEffect(() => useCanvasStore.subscribe((state, previous) => {
-    // Only an accepted board load/realtime update replaces this editor's base.
-    // Background exports or previews must not advance an unsaved editor's base.
-    if (state.board?.id === boardId && state.saveStatus === "saved"
-      && state.board.content !== previous.board?.content) {
-      saveSessionRef.current.baseline = getBoardSaveBaseline(boardId);
+  useEffect(() => {
+    if (saveSessionRef.current.id !== boardId) {
+      saveSessionRef.current = { id: boardId, baseline: getBoardSaveBaseline(boardId) };
     }
-  }), [boardId]);
+    return useCanvasStore.subscribe((state, previous) => {
+      // Only an accepted board load/realtime update replaces this editor's base.
+      // Background exports or previews must not advance an unsaved editor's base.
+      if (state.board?.id === boardId && state.saveStatus === "saved"
+        && state.board.content !== previous.board?.content) {
+        saveSessionRef.current.baseline = getBoardSaveBaseline(boardId);
+      }
+    });
+  }, [boardId]);
   const saveTimerRef = useRef<number | null>(null);
   const enqueueSave = useCallback(() => {
     if (!canEdit) return;
     const state = useCanvasStore.getState();
-    if (state.board?.id !== boardId || !state.hasHydratedBoard || !state.hasUserChangedBoard || state.saveStatus === "saved") return;
+    if (state.board?.id !== boardId || !state.hasHydratedBoard || !state.hasUserChangedBoard || state.saveStatus === "saved" || state.saveConflict) return;
     // Keep a snapshot for unmount, but use the latest state if this board is still open.
     // Selection/measurement updates can replace arrays without making the board dirty.
     const captured = state;
@@ -634,7 +638,7 @@ function VidyaCanvasInner({
     saveQueueRef.current = saveQueueRef.current.catch(() => undefined).then(async () => {
       const current = useCanvasStore.getState();
       const snapshot = current.board?.id === boardId ? current : captured;
-      if (snapshot.saveStatus === "saved") return;
+      if (snapshot.saveStatus === "saved" || snapshot.saveConflict) return;
       // Drain the debounced local write before creating the upload's backup.
       // Otherwise that older timer can replace the acknowledged revision after
       // a fast save and falsely resurrect an unsynced draft on the next load.
@@ -658,6 +662,9 @@ function VidyaCanvasInner({
         session.baseline = saved;
         if (backup) await acknowledgeBoardBackup(backup.id, backup.revision);
         const latest = useCanvasStore.getState();
+        if (latest.board?.id === boardId) {
+          useCanvasStore.setState({ saveBaseUpdatedAt: saved.updatedAt });
+        }
         if (latest.board?.id === boardId && latest.saveStatus === "saving") {
           latest.setSaveStatus("saved");
           if (backup) useCanvasStore.setState({ saveError: null });
@@ -665,7 +672,11 @@ function VidyaCanvasInner({
       } catch (error) {
         const latest = useCanvasStore.getState();
         if (latest.board?.id === boardId) {
-          useCanvasStore.setState({ saveError: saveErrorMessage(error) });
+          const code = (error as { code?: string })?.code;
+          useCanvasStore.setState({
+            saveError: saveErrorMessage(error),
+            ...(code === "PT409" || code === "40001" ? { saveConflict: true } : {}),
+          });
           if (latest.saveStatus !== "unsaved") latest.setSaveStatus("error");
         }
       }
