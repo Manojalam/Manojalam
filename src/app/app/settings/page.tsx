@@ -16,6 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { useUIStore } from "@/store/ui-store";
 import { useTheme } from "next-themes";
 import { isSupabaseConfigured } from "@/lib/config";
+import { PasswordSettings } from "@/components/auth/PasswordSettings";
 
 export default function SettingsPage() {
   const { appSettings, updateAppSettings, loadAppSettings } = useUIStore();
@@ -32,6 +33,9 @@ export default function SettingsPage() {
         <p className="mt-1 text-muted-foreground">Customize your Manojalam experience</p>
 
         <div className="mt-8 space-y-6">
+          <PasswordSettings />
+          <Separator />
+
           <section>
             <h2 className="mb-4 font-semibold">Appearance</h2>
             <div className="space-y-4">

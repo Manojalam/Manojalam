@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   HelpCircle,
+  KeyRound,
   LogOut,
   Settings as SettingsIcon,
   User as UserIcon,
@@ -142,6 +143,9 @@ export function UserMenu({
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
           <Link href="/app/settings"><SettingsIcon className="mr-2 h-4 w-4" /> Settings</Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link href="/auth/update-password"><KeyRound className="mr-2 h-4 w-4" /> Change password</Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
           <Link href="/help/shortcuts"><HelpCircle className="mr-2 h-4 w-4" /> Keyboard shortcuts</Link>
