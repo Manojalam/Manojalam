@@ -56,15 +56,15 @@ let activePage;
 const errors = [];
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function newMockPage(updatedAt = r2) {
-  const context = await browser.createBrowserContext();
+async function newMockPage(updatedAt = r2, shared) {
+  const context = shared?.context ?? await browser.createBrowserContext();
   const page = await context.newPage();
   activePage = page;
   page.setDefaultTimeout(20_000);
   await page.setViewport({ width: 1440, height: 1000 });
   page.on("pageerror", error => errors.push(error.message));
   page.on("dialog", dialog => dialog.accept());
-  const state = { rows: new Map([[boardId, cloudRow(updatedAt)]]), saves: [], inserts: [], unexpected: [], sequence: 0 };
+  const state = shared?.state ?? { rows: new Map([[boardId, cloudRow(updatedAt)]]), saves: [], inserts: [], unexpected: [], sequence: 0 };
   await page.evaluateOnNewDocument(({ cookieName, cookieValue }) => {
     const descriptor = Object.getOwnPropertyDescriptor(Document.prototype, "cookie");
     const synthetic = new Map([[cookieName, cookieValue]]);
@@ -109,6 +109,10 @@ async function newMockPage(updatedAt = r2) {
         "access-control-allow-headers": request.headers()["access-control-request-headers"] ?? "authorization, apikey, content-type, prefer, x-client-info, x-supabase-api-version",
       };
       const respond = (status, value) => request.respond({ status, headers, body: value === undefined ? "" : JSON.stringify(value) });
+      if (url.pathname.startsWith("/storage/v1/object/board-images/")) {
+        if (request.method() === "OPTIONS") return respond(204);
+        if (request.method() === "POST") return respond(200, { Key: url.pathname.replace("/storage/v1/object/", "") });
+      }
       if (url.pathname.startsWith("/auth/v1/") || url.pathname.startsWith("/rest/v1/")) {
         if (request.method() === "OPTIONS") return respond(204);
         if (url.pathname === "/auth/v1/user" && request.method() === "GET") return respond(200, user);
@@ -207,9 +211,10 @@ async function expectConflict(page) {
 }
 
 async function editTitle(page, title) {
+  await page.bringToFront();
   await page.click(titleSelector);
   await page.keyboard.down("Control"); await page.keyboard.press("a"); await page.keyboard.up("Control");
-  await page.keyboard.type(title);
+  await page.keyboard.sendCharacter(title);
   await page.keyboard.press("Tab");
 }
 
@@ -227,6 +232,65 @@ async function assertLocalBackup(page, title, expectedBase) {
 
 try {
   mkdirSync(".tmp", { recursive: true });
+  // Browser Duplicate opens the same cloud ID in a second tab. Both tabs share
+  // recovery storage and a cloud revision, but must keep independent views.
+  const firstTab = await newMockPage(r1);
+  await openBoard(firstTab.page);
+  const secondTab = await newMockPage(r1, firstTab);
+  await openBoard(secondTab.page);
+  async function moveView(page) {
+    await page.bringToFront();
+    await page.click('[aria-label="Zoom in"]');
+    await delay(300);
+    await page.keyboard.down("Space");
+    await page.mouse.move(700, 650);
+    await page.mouse.down();
+    await page.mouse.move(780, 710, { steps: 8 });
+    await page.mouse.up();
+    await page.keyboard.up("Space");
+    await delay(300);
+    await page.waitForFunction(id => sessionStorage.getItem(`manojalam:board-viewport:${id}`) !== null, {}, boardId);
+    return page.evaluate(id => JSON.parse(sessionStorage.getItem(`manojalam:board-viewport:${id}`)), boardId);
+  }
+  const firstView = await moveView(firstTab.page);
+  await moveView(secondTab.page);
+  await secondTab.page.click('[aria-label="Zoom in"]');
+  await delay(1800);
+  const secondView = await secondTab.page.evaluate(id => JSON.parse(sessionStorage.getItem(`manojalam:board-viewport:${id}`)), boardId);
+  assert.notDeepEqual(firstView, secondView, "duplicated tabs keep independent pan and zoom");
+  assert.equal(firstTab.state.saves.length, 0, `pan/zoom in two same-board tabs must issue zero cloud saves: ${JSON.stringify(firstTab.state.saves)}`);
+  assert.equal(await readBackup(firstTab.page), undefined, "navigation must not replace a recovery draft");
+  await firstTab.page.bringToFront();
+  await firstTab.page.reload({ waitUntil: "networkidle0" });
+  await firstTab.page.waitForSelector(titleSelector);
+  await delay(500);
+  const restoredView = await firstTab.page.evaluate(id => JSON.parse(sessionStorage.getItem(`manojalam:board-viewport:${id}`)), boardId);
+  assert.deepEqual(restoredView, firstView, "this tab's view survives reload");
+  assert.equal(firstTab.state.saves.length, 0, "reload and viewport restoration must not save the board");
+  await editTitle(firstTab.page, "Content edit from tab one");
+  await firstTab.page.waitForFunction(() => document.body.innerText.includes("Saved to cloud"));
+  await delay(1800);
+  assert.equal(firstTab.state.rows.get(boardId).title, "Content edit from tab one", "the completed title edit must reach the cloud");
+  const savedCount = firstTab.state.saves.length;
+  assert.ok(savedCount >= 1, "a real edit still saves");
+  assert.equal(firstTab.state.saves[0].expected_updated_at, r1);
+  assert.deepEqual(firstTab.state.rows.get(boardId).content.viewport, { x: 0, y: 0, zoom: 1 }, "local navigation must not change the cloud opening view");
+  await moveView(secondTab.page);
+  await secondTab.page.keyboard.down("Control");
+  await secondTab.page.keyboard.press("s");
+  await secondTab.page.keyboard.up("Control");
+  await delay(1800);
+  assert.equal(firstTab.state.saves.length, savedCount, "the stale second tab cannot write just by navigating or requesting a save");
+  assert.equal(await secondTab.page.$('button::-p-text(Save as separate board)'), null);
+  // Actual edits still receive conflict protection when realtime is unavailable.
+  await editTitle(secondTab.page, "Conflicting content from tab two");
+  await expectConflict(secondTab.page);
+  assert.equal(firstTab.state.saves.length, savedCount + 1);
+  assert.equal(firstTab.state.rows.get(boardId).title, "Content edit from tab one");
+  assert.deepEqual(firstTab.state.unexpected, []);
+  await firstTab.context.close();
+  console.log("PASS two same-board tabs: pan/zoom and reload send no writes; views stay independent; real edits save and conflicts remain protected");
+
   const mismatch = await newMockPage(r2);
   const { page, state, context } = mismatch;
   const original = structuredClone(state.rows.get(boardId));
@@ -319,6 +383,50 @@ try {
   assert.equal(live.state.rows.get(boardId).title, "Cloud saved board");
   await live.context.close();
   console.log("PASS live PT409 pauses cloud saves while later edits continue to reach local recovery storage");
+  // Selection and derived table measurements must not manufacture edits.
+  {
+    const fixture = await newMockPage(r1);
+    const { page, state, context } = fixture;
+    const image = { id: "inline-image", kind: "image", name: "pixel.png", mimeType: "image/png", size: 68, createdAt: r1, dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", width: 100, height: 100, placement: { x: 0.25, y: 0.15, width: 0.4, height: 0.4 } };
+    state.rows.set(boardId, { ...cloudRow(r1), content: { ...content(false), nodes: [
+      { id: "grammar", type: "grammar", position: { x: 100, y: 120 }, style: { width: 350, height: 180 }, data: { topic: "Editable grammar topic", category: "sandhi", rule: "Test rule", examples: [], tags: [] } },
+      { id: "table", type: "table", position: { x: 100, y: 380 }, style: { width: 400, height: 500 }, data: { fontSize: 20, table: { columns: [{ id: "a", name: "A" }, { id: "b", name: "B" }], rows: [{ id: "one", cells: ["Alpha", "Beta"] }, { id: "two", cells: ["Gamma", "Delta"] }] } } },
+      { ...node("image-owner", "Image owner", 150), position: { x: 600, y: 150 }, style: { width: 300, height: 250 }, data: { ...node("image-owner", "Image owner", 150).data, mediaAttachments: [image] } }
+    ] } });
+    await openBoard(page);
+    await page.waitForSelector('[data-object-text-field="topic"]');
+    await page.waitForSelector('[data-inline-image="inline-image"]');
+    await delay(2000);
+    assert.equal(state.saves.length, 0, `opening a table must not save: ${JSON.stringify(state.saves)}`);
+    const measuredHeight = await page.$eval('.react-flow__node[data-id="table"]', element => parseFloat(element.style.height));
+    assert.ok(measuredHeight > 0 && measuredHeight < 500, `table still measures itself locally: ${measuredHeight}`);
+    console.log("PASS initial table dimensions measured without a cloud save");
+    await page.$eval('[data-object-text-field="topic"]', element => { const box = element.getBoundingClientRect(); element.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 })); });
+    await page.waitForSelector('.react-flow__node[data-id="grammar"].selected');
+    await delay(1800);
+    assert.equal(state.saves.length, 0, `entering object text editing must not save: ${JSON.stringify(state.saves)}`);
+    await page.mouse.click(1100, 700);
+    await page.click('[data-inline-image="inline-image"]');
+    await delay(1800);
+    assert.equal(state.saves.length, 0, `selecting an inline image must not save: ${JSON.stringify(state.saves)}`);
+    console.log("PASS object text editing entry and inline image selection do not save");
+    const picture = await page.$('[data-inline-image="inline-image"]');
+    const box = await picture.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 12, box.y + box.height / 2 + 10, { steps: 4 });
+    await page.mouse.up();
+    await delay(2200);
+    assert.equal(state.saves.length, 1, "an intentional image drag still saves");
+    assert.ok(state.rows.get(boardId).content.nodes.find(node => node.id === "image-owner").data.mediaAttachments[0].placement.x > image.placement.x);
+    console.log("PASS intentional inline image drag still saves its placement");
+    await page.$eval('.react-flow__node[data-id="table"] tr[data-grid-row="one"]', element => { element.style.height = "200px"; });
+    await page.waitForFunction(() => parseFloat(document.querySelector('.react-flow__node[data-id="table"]').style.height) > 250);
+    await delay(1800);
+    assert.equal(state.saves.length, 1, "remeasuring a clean table after an earlier save must stay local");
+    console.log("PASS later table measurement stays local after an earlier edit was saved");
+    await context.close();
+  }
   assert.deepEqual(errors, []);
 } catch (error) {
   await activePage?.screenshot({ path: ".tmp/cloud-save-conflict-failure.png" }).catch(() => {});

@@ -250,7 +250,13 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
         const height = Math.ceil(element.offsetHeight + tableBorderWidth * 2);
         const nextHeight = Math.max(minimumHeight, height);
         if (width === Number(node.style?.width) && nextHeight === Number(node.style?.height)) return;
-        state.setNodes(nodes => nodes.map(item => item.id === id ? { ...item, data: { ...item.data, tableMinHeight: minimumHeight }, style: { ...item.style, width, height: nextHeight } } : item));
+        const fitNodes = (nodes: typeof state.nodes) => nodes.map(item => item.id === id ? { ...item, data: { ...item.data, tableMinHeight: minimumHeight }, style: { ...item.style, width, height: nextHeight } } : item);
+        // Measurements of a saved board are local rendering work, just like
+        // React Flow's dimension callbacks, including after an earlier save.
+        const passiveMeasurement = state.board?.accessRole === "viewer"
+          || (state.hasHydratedBoard && state.saveStatus === "saved");
+        if (passiveMeasurement) useCanvasStore.setState({ nodes: fitNodes(state.nodes) });
+        else state.setNodes(fitNodes);
       });
     };
     const observer = new ResizeObserver(fit);

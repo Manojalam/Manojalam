@@ -25,9 +25,12 @@ export function InlineImageAttachment({ node, attachment, index, count, width, h
     if (readonly || presenting || event.button !== 0) return;
     event.preventDefault();
     const state = useCanvasStore.getState();
-    state.setNodes(nodes => nodes.map(n => n.selected ? { ...n, selected: false } : n));
-    state.setEdges(edges => edges.map(edge => edge.selected ? { ...edge, selected: false } : edge));
-    useCanvasStore.setState({ selectedNodeIds: [], selectedEdgeIds: [] });
+    useCanvasStore.setState(current => ({
+      nodes: current.nodes.map(n => n.selected ? { ...n, selected: false } : n),
+      edges: current.edges.map(edge => edge.selected ? { ...edge, selected: false } : edge),
+      selectedNodeIds: [],
+      selectedEdgeIds: [],
+    }));
     onSelect();
     latestDraft.current = null;
     gesture.current = { x: event.clientX, y: event.clientY, placement, resize, boardId: state.board?.id };

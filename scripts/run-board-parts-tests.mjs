@@ -9,6 +9,13 @@ if(compile.status)process.exit(compile.status);
 const require=createRequire(import.meta.url);
 const {splitBoardNode,joinBoardPart,changedBoardParts}=require('../.tmp/board-parts-test/board-parts.js');
 const {PGlite}=createRequire(path.resolve('.tmp/image-storage-db/package.json'))('@electric-sql/pglite');
+const authSchema=readFileSync('database/migrations/001_supabase_auth_boards.sql','utf8');
+async function installProductionTimestampTrigger(database) {
+ const functionSql=authSchema.match(/create or replace function public\.set_updated_at\(\)[\s\S]*?\$\$;/)?.[0];
+ const triggerSql=authSchema.match(/drop trigger if exists set_boards_updated_at[\s\S]*?execute function public\.set_updated_at\(\);/)?.[0];
+ assert.ok(functionSql && triggerSql,'exercise the actual production BEFORE UPDATE trigger');
+ await database.exec(functionSql);await database.exec(triggerSql);
+}
 const db=new PGlite();
 const board='20000000-0000-0000-0000-000000000001';
 const original=[{id:'a',type:'shape',position:{x:10,y:20},style:{width:300},data:{text:'Preserve me',cardSections:[{values:{sutra:'Linked text'}}],userSize:{width:300,height:200}}},{id:'b',position:{x:50,y:60},data:{text:'Other object'}}];
@@ -26,6 +33,7 @@ try {
  create policy read_board on public.boards for select to authenticated using(public.current_board_role(id) is not null);
  create policy write_board on public.boards for update to authenticated using(public.current_board_role(id) in ('owner','editor'));
  `);
+ await installProductionTimestampTrigger(db);
  await db.query('insert into public.boards values($1,$2,$3,null,$4)',[board,{version:1,nodes:original,settings:{}},'Original',initial]);
  const sql=readFileSync('database/migrations/006_board_parts.sql','utf8');await db.exec(sql);await db.exec(sql);
  const fix=readFileSync('database/migrations/007_non_retryable_board_conflicts.sql','utf8');await db.exec(fix);await db.exec(fix);
@@ -38,6 +46,7 @@ try {
  assert.equal((await db.query('select content from public.boards where id=$1',[board])).rows[0].content.storage,undefined);
  let result=await save(initial,['a','b'],changes);let revision=result.rows[0].result.updated_at;
  let read=(await db.query('select public.read_board_parts($1) result',[board])).rows[0].result;
+ assert.equal(revision,read.board.updated_at,'RPC must acknowledge the final timestamp after the production trigger');
  assert.deepEqual(read.parts.map(joinBoardPart).sort((a,b)=>a.id.localeCompare(b.id)),moved);
  // Same request ID retries a committed save without changing its revision.
  mutation--;result=await save(initial,['a','b'],changes);assert.equal(result.rows[0].result.updated_at,revision);
@@ -320,6 +329,7 @@ try {
  grant select,update on public.boards to authenticated;
  create policy own_read on public.boards for select to authenticated using(user_id=auth.uid());
  create policy own_update on public.boards for update to authenticated using(user_id=auth.uid());`);
+ await installProductionTimestampTrigger(ownerDb);
  const owner='10000000-0000-0000-0000-000000000001';
  await ownerDb.query('insert into public.boards values($1,$2,$3,$4,null,$5)',[board,owner,{nodes:original},'Owner-only',initial]);
  await ownerDb.exec(readFileSync('database/migrations/006_board_parts.sql','utf8'));
