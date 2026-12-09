@@ -22,9 +22,12 @@ export function EditableObjectText({ nodeId, field, value, fallback = "" }: { no
   return <div style={objectTextDefaults(node?.data ?? {})} className={`nodrag nopan cursor-text [&_p]:m-0 ${OBJECT_TEXT_DEFAULTS_CLASS}`} data-object-text-field={field} onDoubleClick={event => {
     event.stopPropagation();
     if (locked || (event.target as HTMLElement).closest("[contenteditable=true]")) return;
-    const state = useCanvasStore.getState();
-    state.setNodes(nodes => nodes.map(node => ({ ...node, selected: node.id === nodeId })));
-    useCanvasStore.setState({ selectedNodeIds: [nodeId], selectedEdgeIds: [] });
+    useCanvasStore.setState(state => ({
+      nodes: state.nodes.map(node => node.selected === (node.id === nodeId) ? node : { ...node, selected: node.id === nodeId }),
+      edges: state.edges.map(edge => edge.selected ? { ...edge, selected: false } : edge),
+      selectedNodeIds: [nodeId],
+      selectedEdgeIds: [],
+    }));
     useUIStore.getState().setBoardPanel("selection");
     history.current = false; setPoint(textEntryPoint(event)); setEditing(true);
   }}>

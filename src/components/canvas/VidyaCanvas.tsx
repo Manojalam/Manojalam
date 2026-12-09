@@ -598,7 +598,7 @@ function VidyaCanvasInner({
     flushLocalBackupRef.current = flush;
     const unsubscribe = useCanvasStore.subscribe((state, previous) => {
       if (!canEdit || state.board?.id !== boardId || !state.hasHydratedBoard || state.saveStatus !== "unsaved") return;
-      if (state.nodes === previous.nodes && state.edges === previous.edges && state.settings === previous.settings && state.board === previous.board && state.viewport === previous.viewport && state.relationships === previous.relationships && state.relationshipFans === previous.relationshipFans && state.layers === previous.layers) return;
+      if (state.nodes === previous.nodes && state.edges === previous.edges && state.settings === previous.settings && state.board === previous.board && state.relationships === previous.relationships && state.relationshipFans === previous.relationshipFans && state.layers === previous.layers) return;
       backupEditRef.current++;
       queued = state;
       useCanvasStore.setState({ backupStatus: "pending" });
@@ -648,7 +648,10 @@ function VidyaCanvasInner({
         version: BOARD_CONTENT_VERSION,
         nodes: snapshot.nodes, edges: snapshot.edges, relationships: snapshot.relationships,
         relationshipFans: snapshot.relationshipFans, layers: snapshot.layers,
-        viewport: snapshot.viewport, settings: snapshot.settings,
+        // Keep the saved opening view for compatibility; live navigation belongs
+        // to this tab and is persisted separately by setViewport.
+        viewport: session.baseline?.content.viewport ?? snapshot.board!.content.viewport,
+        settings: snapshot.settings,
       } as BoardContent;
       if (current.board?.id === boardId) current.setSaveStatus("saving");
       let backup;
@@ -660,7 +663,7 @@ function VidyaCanvasInner({
         const saved = await updateBoard(boardId, { title, content }, session.baseline);
         if (!saved) throw new Error("Board could not be saved.");
         session.baseline = saved;
-        if (backup) await acknowledgeBoardBackup(backup.id, backup.revision);
+        if (backup) await acknowledgeBoardBackup(backup.id, backup.revision, { backup, updatedAt: saved.updatedAt });
         const latest = useCanvasStore.getState();
         if (latest.board?.id === boardId) {
           useCanvasStore.setState({ saveBaseUpdatedAt: saved.updatedAt });
@@ -2173,7 +2176,7 @@ function VidyaCanvasInner({
       }
       else if (mod && e.shiftKey && e.key === "z") { e.preventDefault(); cs.redo(); }
       else if (mod && e.key === "z")           { e.preventDefault(); cs.undo(); }
-      else if (mod && e.key === "s")           { e.preventDefault(); cs.setSaveStatus("unsaved"); flushSave(); }
+      else if (mod && e.key === "s")           { e.preventDefault(); flushSave(); }
       else if (mod && e.key === "d")           { e.preventDefault(); cs.duplicateSelected(); }
       else if ((e.key === "Delete" || e.key === "Backspace") && !mod) { cs.deleteSelected(); }
       else if (e.key === "Tab") {
@@ -2345,9 +2348,9 @@ function VidyaCanvasInner({
   const onPointerEndCapture = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     const pan = longPressPanRef.current;
     if (!pan || pan.pointerId !== event.pointerId) return;
-    if (pan.active && canEdit && !presentationMode) setStoredViewport(pan.lastViewport);
+    if (pan.active && !presentationMode) setStoredViewport(pan.lastViewport);
     clearLongPressPan();
-  }, [canEdit, clearLongPressPan, presentationMode, setStoredViewport]);
+  }, [clearLongPressPan, presentationMode, setStoredViewport]);
 
   const onContextMenuCapture = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     if (!suppressNextContextMenuRef.current) return;
@@ -2394,8 +2397,8 @@ function VidyaCanvasInner({
   const onTouchEndCapture = useCallback((event: React.TouchEvent<HTMLDivElement>) => {
     if (!pinchRef.current || event.touches.length >= 2) return;
     pinchRef.current = null;
-    if (canEdit && !presentationMode) setStoredViewport(getViewport());
-  }, [canEdit, getViewport, presentationMode, setStoredViewport]);
+    if (!presentationMode) setStoredViewport(getViewport());
+  }, [getViewport, presentationMode, setStoredViewport]);
 
   return (
     <>
@@ -2483,7 +2486,7 @@ function VidyaCanvasInner({
         markerEnd: { type: MarkerType.ArrowClosed, color: "#6366f1" },
       }}
       onMoveEnd={(_, viewport) => {
-        if (canEdit && !presentationMode) setStoredViewport(viewport);
+        if (!presentationMode) setStoredViewport(viewport);
       }}
       className="vidya-canvas-bg"
       data-board-link-color={normalizeHexColor(settings.linkColor) ?? undefined}

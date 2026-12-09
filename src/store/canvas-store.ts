@@ -3,6 +3,7 @@ import { migrateSutraLinks } from "@/lib/sanskrit/migrate-sutra-links";
 import { boardSearchText, boardSearchMatches } from "@/lib/canvas/board-search";
 import { useUIStore } from "./ui-store";
 import { attachmentImageNode } from "@/lib/canvas/attachment-image-node";
+import { readBoardViewport, writeBoardViewport } from "@/lib/storage/board-viewport";
 import { closeDeletedImageNoteGaps, reflowImageNoteRows, imageNotePairs } from "@/lib/canvas/image-note-pairs";
 
 import { applyContentTemplate, supportsContentTemplate } from "@/lib/canvas/apply-content-template";
@@ -2363,7 +2364,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       selectedNodeIds: [],
       selectedEdgeIds: [],
       pendingHierarchyDelete: null,
-      viewport: board.content.viewport ?? { x: 0, y: 0, zoom: 1 },
+      // Realtime updates retain this tab's view, even with storage disabled.
+      viewport: get().hasHydratedBoard && get().board?.id === board.id
+        ? get().viewport
+        : readBoardViewport(board.id, board.content.viewport ?? { x: 0, y: 0, zoom: 1 }),
       settings,
       saveStatus: "saved",
       saveError: null,
@@ -2401,9 +2405,14 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       saveStatus: "unsaved",
     })),
 
-  setViewport: (viewport) => set((state) => viewportsEqual(state.viewport, viewport)
-    ? {}
-    : { viewport, saveStatus: "unsaved" }),
+  setViewport: (viewport) => {
+    const state = get();
+    if (viewportsEqual(state.viewport, viewport)) return;
+    if (state.board && state.hasHydratedBoard) writeBoardViewport(state.board.id, viewport);
+    // Pan/zoom is navigation, not a board edit. In particular, it must not
+    // create saves or change an in-flight/failed save's status in another tab.
+    set({ viewport });
+  },
 
   arrangeCard: (nodeId) => {
     const state = get();
@@ -4522,9 +4531,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       const normalizedContent = normalizedContentMeasurement(contentSize);
       activeLayoutMode = storedLayoutModeForNode(nodeId, state.nodes);
       const passiveHydrationMeasurement = state.hasHydratedBoard
-        && !state.hasUserChangedBoard
         && state.saveStatus === "saved"
-        && (reason === "layout" || reason === "format" || reason === "blur");
+        // Width settling (including a changed zoom) reports "fit" too. Only
+        // explicit edits should dirty a clean board; measurements are a cache.
+        && (reason === "layout" || reason === "format" || reason === "blur" || reason === "fit");
       if (passiveHydrationMeasurement) {
         const data = (node.data ?? {}) as Record<string, unknown>;
         const matrixContent = activeLayoutMode === "matrix"
