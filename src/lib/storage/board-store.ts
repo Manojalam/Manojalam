@@ -1,6 +1,6 @@
 import { changedBoardParts, joinBoardPart, type BoardPart } from "./board-parts";
 import { retryBoardSave } from "./save-retry";
-import { backupKey, readBoardBackup, writeBoardBackup, acknowledgeBoardBackup } from "./board-backup";
+import { backupKey, readBoardBackup, writeBoardBackup, acknowledgeBoardBackup, type BoardBackup } from "./board-backup";
 import { storeBoardImages, loadBoardImages } from "./board-images";
 import { BOARD_CONTENT_VERSION } from "@/lib/config";
 import { DEFAULT_BOARD_SETTINGS } from "@/lib/types";
@@ -53,6 +53,18 @@ const pendingMutations = new Map<string, PendingBoardSave>();
 const boardSaveQueues = new Map<string, Promise<unknown>>();
 const ownSaveMutations = new Map<string, Set<string>>();
 const rejectedSaveRevisions = new Map<string, Set<string>>();
+interface PendingBoardDuplicate {
+  destinationId: string;
+  original?: VidyaBoard;
+  initialContent?: BoardContent;
+  creationAttempted?: boolean;
+  destination?: VidyaBoard;
+  backup?: BoardBackup;
+  saved?: VidyaBoard;
+  inFlight?: Promise<VidyaBoard | null>;
+}
+const pendingDuplicates = new Map<string, PendingBoardDuplicate>();
+const MAX_PENDING_DUPLICATES = 8;
 
 /** A user ID is shared by other tabs/devices; only our request IDs are echoes. */
 export function isOwnBoardSaveMutation(boardId: string, mutationId: unknown): boolean {
@@ -305,6 +317,49 @@ export async function getBoard(id: string): Promise<VidyaBoard | null> {
   return rowToBoard(row, roles.get(row.id) ?? "viewer", backup?.board.content);
 }
 
+async function createCloudBoard(options: {
+  id: string;
+  userId: string;
+  title: string;
+  content: BoardContent;
+  resume?: boolean;
+  requireInitialContent?: boolean;
+}): Promise<VidyaBoard> {
+  const { id, userId, title } = options;
+  const content = normalizeBoardContent(options.content);
+  const supabase = requireSupabaseClient();
+  const readCreatedBoard = async (originalError?: unknown): Promise<VidyaBoard | null> => {
+    const response = await supabase.from("boards").select("*").eq("id", id).maybeSingle()
+      .then(result => result, (error: unknown) => { throw originalError ?? error; });
+    const { data, error } = response;
+    if (error) throw originalError ?? error;
+    if (!data) return null;
+    if (data.user_id !== userId) throw new Error("The new board could not be verified as belonging to your account.");
+    const board = await rowToBoard(data as BoardRow, "owner");
+    if (options.requireInitialContent && !sameBoardData(board, { ...board, title, description: null, content })) {
+      throw new Error("The unfinished copy was edited after it was created. Open that copy to continue; its changes have not been overwritten.");
+    }
+    return board;
+  };
+  if (options.resume) {
+    const existing = await readCreatedBoard();
+    if (existing) return existing;
+  }
+  let insertError: unknown;
+  try {
+    // The collaboration SELECT policy cannot see the new row while INSERT
+    // RETURNING is evaluating it. Commit a minimal insert, then read separately.
+    const { error } = await supabase.from("boards").insert({ id, user_id: userId, title, content });
+    if (error) insertError = error;
+  } catch (error) { insertError = error; }
+  // A lost insert response may still have committed. Its client-generated ID
+  // lets us confirm that exact row without creating a second board.
+  const board = await readCreatedBoard(insertError);
+  if (board) return board;
+  if (insertError) throw insertError;
+  throw new Error("The new board was created but could not be loaded. Please retry.");
+}
+
 export async function createBoard(
   templateId?: string,
   title?: string
@@ -327,15 +382,7 @@ export async function createBoard(
   const userId = await getStorageUserId();
   if (!userId) return createLocalBoard(boardTitle, content);
   const supabase = requireSupabaseClient();
-
-  const { data, error } = await supabase
-    .from("boards")
-    .insert({ user_id: userId, title: boardTitle, content: normalizeBoardContent(content) })
-    .select()
-    .single();
-
-  if (error) throw error;
-  const board = await rowToBoard(data as BoardRow, "owner");
+  const board = await createCloudBoard({ id: crypto.randomUUID(), userId, title: boardTitle, content });
 
   // A template must never navigate to a silently empty board. If an insert
   // response ever loses its JSON payload, repair it once and verify the row.
@@ -351,7 +398,7 @@ export async function createBoard(
   });
 }
 
-/** Create a board with complete content in one insert (used by reviewed imports). */
+/** Create a board and preserve its complete content before uploading it. */
 export async function createBoardFromContent(
   title: string,
   content: BoardContent
@@ -359,7 +406,7 @@ export async function createBoardFromContent(
   const boardTitle = title.trim() || "Imported Board";
   const userId = await getStorageUserId();
   if (!userId) return createLocalBoard(boardTitle, content);
-  const board = await createBoard(undefined, boardTitle);
+  const board = await createCloudBoard({ id: crypto.randomUUID(), userId, title: boardTitle, content: createEmptyContent(boardTitle) });
   const backup = await writeBoardBackup(backupKey(userId, board.id), { ...board, content }, board.updatedAt);
   const saved = await updateBoard(board.id, { content });
   if (!saved) throw new Error("Imported board could not be saved.");
@@ -524,11 +571,69 @@ export async function deleteBoard(id: string): Promise<boolean> {
 }
 
 export async function duplicateBoard(id: string): Promise<VidyaBoard | null> {
-  const original = await getBoard(id);
-  if (!original) return null;
-  if (original.storageMode === "local") return createLocalBoard(`${original.title} (Copy)`, structuredClone(original.content));
-  const copy = await createBoard(undefined, `${original.title} (Copy)`);
-  return updateBoard(copy.id, { content: structuredClone(original.content) });
+  if (isLocalBoardId(id)) {
+    const original = await getBoard(id);
+    return original ? createLocalBoard(`${original.title} (Copy)`, structuredClone(original.content)) : null;
+  }
+  const userId = await getStorageUserId();
+  if (!userId) throw new Error("Please sign in again to duplicate this cloud board.");
+  const key = `${userId}:${id}`;
+  let pending = pendingDuplicates.get(key);
+  if (!pending) {
+    // Keep unresolved destinations rather than evicting them and silently
+    // creating another empty copy on the next retry.
+    if (pendingDuplicates.size >= MAX_PENDING_DUPLICATES) {
+      throw new Error("Several board copies are unfinished. Retry an earlier copy before starting another.");
+    }
+    pending = { destinationId: crypto.randomUUID() };
+    pendingDuplicates.set(key, pending);
+  }
+  if (pending.inFlight) return pending.inFlight;
+  const operation = pending;
+  const job = (async () => {
+    if (!operation.original) {
+      const original = await getBoard(id);
+      if (!original) return null;
+      operation.original = structuredClone(original);
+      operation.initialContent = createEmptyContent(`${original.title} (Copy)`);
+    }
+    if (!operation.destination) {
+      const resume = operation.creationAttempted;
+      operation.creationAttempted = true;
+      operation.destination = await createCloudBoard({
+        id: operation.destinationId, userId, title: `${operation.original.title} (Copy)`,
+        content: operation.initialContent!, resume, requireInitialContent: true,
+      });
+    }
+    if (!operation.backup) {
+      operation.backup = await writeBoardBackup(backupKey(userId, operation.destinationId), {
+        ...operation.destination, content: operation.original.content,
+      }, operation.destination.updatedAt);
+    }
+    if (!operation.saved) {
+      // Retain the first destination baseline. A retry must not adopt changes
+      // made by another editor while the previous attempt was failing.
+      const saved = await updateBoard(operation.destinationId, { content: operation.original.content }, operation.destination);
+      if (!saved) throw new Error("The copied board could not be saved. Retry Duplicate to finish the same copy.");
+      operation.saved = saved;
+    }
+    // If only the local acknowledgement fails, retry it without resubmitting a
+    // successful cloud save against its now-outdated initial baseline.
+    await acknowledgeBoardBackup(operation.backup.id, operation.backup.revision, {
+      backup: operation.backup, updatedAt: operation.saved.updatedAt,
+    });
+    return operation.saved;
+  })();
+  operation.inFlight = job;
+  try {
+    const result = await job;
+    if (pendingDuplicates.get(key) === operation) pendingDuplicates.delete(key);
+    return result;
+  } finally {
+    operation.inFlight = undefined;
+    // A failed source read has not created any destination to recover.
+    if (!operation.creationAttempted && pendingDuplicates.get(key) === operation) pendingDuplicates.delete(key);
+  }
 }
 
 export async function exportBoard(id: string): Promise<string | null> {
