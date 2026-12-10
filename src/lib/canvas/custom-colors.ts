@@ -247,13 +247,44 @@ export function extractColorSwatches(value: unknown): string[] {
   return colors;
 }
 
+// Editing one cell replaces the board's node array, but most rich text stays
+// identical. Cache long strings by value, not their mutable containing objects.
+// Short colors and IDs are cheaper to parse directly and should not evict HTML.
+const colorSourceCache = new Map<string, string[]>();
+const MAX_CACHED_COLOR_SOURCES = 1024;
+const MAX_CACHED_COLOR_SOURCE_CHARACTERS = 2_000_000;
+let cachedColorSourceCharacters = 0;
+
+function cachedColorSwatches(value: string): string[] {
+  if (value.length < 64 || value.length > MAX_COLOR_SOURCE_LENGTH) {
+    return extractColorSwatches(value);
+  }
+  const cached = colorSourceCache.get(value);
+  if (cached) {
+    colorSourceCache.delete(value);
+    colorSourceCache.set(value, cached);
+    return cached;
+  }
+  const colors = extractColorSwatches(value);
+  colorSourceCache.set(value, colors);
+  cachedColorSourceCharacters += value.length;
+  while (colorSourceCache.size > MAX_CACHED_COLOR_SOURCES
+    || cachedColorSourceCharacters > MAX_CACHED_COLOR_SOURCE_CHARACTERS) {
+    const oldest = colorSourceCache.keys().next().value;
+    if (oldest === undefined) break;
+    colorSourceCache.delete(oldest);
+    cachedColorSourceCharacters -= oldest.length;
+  }
+  return colors;
+}
+
 function collectColorValues(
   value: unknown,
   colors: string[],
   visited: WeakSet<object>
 ) {
   if (typeof value === "string") {
-    for (const color of extractColorSwatches(value)) {
+    for (const color of cachedColorSwatches(value)) {
       if (!colors.includes(color)) colors.push(color);
     }
     return;
