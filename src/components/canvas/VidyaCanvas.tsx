@@ -3,7 +3,8 @@ import { rememberObjectStyle, withRememberedObjectStyle } from "@/lib/canvas/rem
 import { boardNodeRect, resizeAlignmentGuides } from "@/lib/canvas/resize-alignment-guides";
 import { useBoardAppearance } from "./useBoardAppearance";
 import { clearBoardSearchHighlight, highlightBoardSearch, observeBoardSearch } from "@/lib/canvas/search-highlight";
-import { backupKey, writeBoardBackup, acknowledgeBoardBackup, saveErrorMessage } from "@/lib/storage/board-backup";
+import { backupKey, writeBoardBackup, acknowledgeBoardBackup, saveErrorMessage, type BoardBackup } from "@/lib/storage/board-backup";
+import { BoardBackupQueue } from "@/lib/storage/board-backup-queue";
 import { getRecoveryUserId } from "@/lib/storage/board-store";
 
 import { imageNotePairs, reflowImageNoteRows } from "@/lib/canvas/image-note-pairs";
@@ -84,6 +85,7 @@ import {
   hierarchyNumberForNode,
   hierarchyNumberMap,
 } from "@/lib/canvas/hierarchy-numbering";
+import { createDisplayNodeProjection, createLayerNodeProjection, createNumberedNodeProjection } from "@/lib/canvas/display-nodes";
 import { normalizeHexColor } from "@/lib/canvas/custom-colors";
 import { boardColorCssValue } from "@/lib/canvas/board-colors";
 import { boardTextureStyle } from "@/lib/canvas/board-textures";
@@ -114,7 +116,6 @@ import {
   type ConnectorEndpoint,
 } from "@/lib/canvas/connector-anchors";
 import { suppressAutomaticEdgeReconnect } from "@/lib/canvas/connector-handle-interaction";
-import { keepsFrameBehindOnSelection } from "@/lib/canvas/layer-order";
 import {
   canvasLayerById,
   isCanvasItemLayerLocked,
@@ -402,27 +403,15 @@ function VidyaCanvasInner({
     void zoomTo(next, { duration: 120 });
   }, [getViewport, zoomTo]);
 
+  const projectNumberedNode = useMemo(() => createNumberedNodeProjection(), []);
   const numberedNodes = useMemo(() => {
     const numbers = hierarchyNumberMap(nodes, edges);
     if (!numbers.size) return nodes;
-    return nodes.map((node) => {
-      const hierarchyNumber = hierarchyNumberForNode(node, numbers);
-      if (!hierarchyNumber) return node;
-      return {
-        ...node,
-        data: {
-          ...(node.data ?? {}),
-          hierarchyNumber,
-        },
-      };
-    });
-  }, [edges, nodes]);
+    return nodes.map((node) => projectNumberedNode(node, hierarchyNumberForNode(node, numbers)));
+  }, [edges, nodes, projectNumberedNode]);
 
-  const layerResolvedNodes = useMemo(() => numberedNodes.map((node) =>
-    isCanvasItemLayerVisible(node, layersById)
-      ? node
-      : { ...node, hidden: true, selected: false }
-  ), [layersById, numberedNodes]);
+  const projectLayerNode = useMemo(() => createLayerNodeProjection(layersById), [layersById]);
+  const layerResolvedNodes = useMemo(() => numberedNodes.map(projectLayerNode), [numberedNodes, projectLayerNode]);
   const layerResolvedEdges = useMemo(() => edges.map((edge) =>
     isCanvasItemLayerVisible(edge, layersById)
       ? edge
@@ -441,85 +430,25 @@ function VidyaCanvasInner({
     [activePresentationStop]
   );
 
+  const relationshipChartRootNodeId = relationshipSelection?.chartRootNodeId;
+  const projectDisplayNode = useMemo(() => createDisplayNodeProjection({
+    canEdit,
+    presentationMode,
+    presentationOverview: activePresentationStop?.kind === "overview",
+    activePresentationNodeIds,
+    layersById,
+    relationshipChartRootNodeId,
+  }), [activePresentationNodeIds, activePresentationStop?.kind, canEdit, layersById, presentationMode, relationshipChartRootNodeId]);
   const displayNodes = useMemo(() => {
     const presentationNodes = presentationMode
       ? applyPresentationStopGeometry(layerResolvedNodes, activePresentationStop)
       : layerResolvedNodes;
-    let resolvedNodes = (!canEdit || presentationMode)
-      ? presentationNodes.map((node) => ({
-        ...node,
-        draggable: false,
-        connectable: false,
-        selectable: false,
-        style: {
-          ...(node.style ?? {}),
-          pointerEvents: "none" as const,
-        },
-      }))
-      : presentationNodes.map((node) => {
-      const data = (node.data ?? {}) as Record<string, unknown>;
-      const layerLocked = isCanvasItemLayerLocked(node, layersById);
-      const locked = data.locked === true || layerLocked;
-      if (data.matrixCell !== true) {
-        return locked
-          ? {
-              ...node,
-              draggable: false,
-              selectable: !layerLocked,
-              ...(layerLocked ? { selectable: false, connectable: false } : {}),
-            }
-          : node;
-      }
-      return {
-        ...node,
-        draggable: !locked,
-        ...(locked ? { selectable: !layerLocked } : {}),
-        ...(layerLocked ? { selectable: false, connectable: false } : {}),
-        resizable: true,
-      };
-    });
-
-    resolvedNodes = resolvedNodes.map((node) => keepsFrameBehindOnSelection(node)
-      ? {
-          ...node,
-          className: [node.className, "frame-selection-keeps-layer"].filter(Boolean).join(" "),
-        }
-      : node);
-
-    if (presentationMode && activePresentationStop?.kind !== "overview") {
-      resolvedNodes = resolvedNodes.map((node) => ({
-        ...node,
-        style: {
-          ...(node.style ?? {}),
-          opacity: activePresentationNodeIds.has(node.id) ? 1 : 0.055,
-          transition: "opacity 260ms ease",
-          pointerEvents: "none" as const,
-        },
-      }));
-    }
-
-    if (!relationshipSelection || presentationMode) return resolvedNodes;
-    return resolvedNodes.map((node) => {
-      const data = (node.data ?? {}) as Record<string, unknown>;
-      const isActiveChart = node.type === "sunburst" && data.rootId === relationshipSelection.chartRootNodeId;
-      if (isActiveChart || node.hidden) return node;
-      return {
-        ...node,
-        style: {
-          ...(node.style ?? {}),
-          opacity: 0.2,
-          pointerEvents: "none" as const,
-        },
-      };
-    });
+    return presentationNodes.map(projectDisplayNode);
   }, [
-    activePresentationNodeIds,
     activePresentationStop,
-    canEdit,
     layerResolvedNodes,
-    layersById,
     presentationMode,
-    relationshipSelection,
+    projectDisplayNode,
   ]);
 
   const displayEdges = useMemo(() => {
@@ -573,12 +502,12 @@ function VidyaCanvasInner({
   // Serialize saves so an edit made during an in-flight request cannot be
   // overwritten by an older response. Every queued job verifies its board id
   // before reading the global store, which also prevents cross-board writes.
-  const backupQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const backupQueueRef = useRef(new BoardBackupQueue<BoardBackup>());
   const backupEditRef = useRef(0);
   const flushLocalBackupRef = useRef<() => void>(() => {});
   const preserveBackup = useCallback((snapshot: ReturnType<typeof useCanvasStore.getState>) => {
     const edit = backupEditRef.current;
-    const job = backupQueueRef.current.catch(() => undefined).then(async () => {
+    const job = backupQueueRef.current.enqueue(snapshot, async () => {
       const userId = await getRecoveryUserId();
       const board = snapshot.board!;
       const backup = await writeBoardBackup(backupKey(userId, board.id), {
@@ -587,11 +516,12 @@ function VidyaCanvasInner({
           relationships: snapshot.relationships, relationshipFans: snapshot.relationshipFans,
           layers: snapshot.layers, viewport: snapshot.viewport, settings: snapshot.settings } as BoardContent,
       }, snapshot.saveBaseUpdatedAt);
-      if (useCanvasStore.getState().board?.id === board.id && edit === backupEditRef.current) useCanvasStore.setState({ backupStatus: "saved" });
       return backup;
     });
-    backupQueueRef.current = job;
-    return job;
+    return job.then(backup => {
+      if (useCanvasStore.getState().board?.id === snapshot.board?.id && edit === backupEditRef.current) useCanvasStore.setState({ backupStatus: "saved" });
+      return backup;
+    });
   }, []);
 
   // Local persistence is independent of network progress, including edits made

@@ -23,6 +23,14 @@ function node(
   };
 }
 
+test("disabled numbering avoids reading hierarchy geometry", () => {
+  const source = node("root", 0, 0);
+  const child = node("child", 0, 100, { parentId: "root" });
+  const other = node("other", 0, 200, { parentId: "root" });
+  Object.defineProperty(child, "position", { get: () => { throw new Error("Unneeded hierarchy geometry read"); } });
+  assert.equal(hierarchyNumberMap([source, child, other], []).size, 0);
+});
+
 test("numbers only the layout diagram whose root enables a scope", () => {
   const nodes = [
     node("root", 0, 0, {

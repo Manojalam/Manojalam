@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useId, useRef, useState, useCallback, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useId, useRef, useState, useCallback, useMemo, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useEditor, EditorContent } from "@tiptap/react";
 import { sutraMeaningFontSize } from "@/lib/canvas/sutra-meaning-size";
 import { sutraOccurrences } from "@/lib/canvas/sutra-occurrences";
-import { Extension, Mark, mergeAttributes, type Editor, type Command } from "@tiptap/core";
+import { Extension, Mark, mergeAttributes, type Editor, type EditorOptions, type Command } from "@tiptap/core";
 import { ParagraphLayout, PARAGRAPH_FIELDS, PARAGRAPH_KEYS, paragraphValue, adjustParagraphIndent } from "@/lib/canvas/paragraph-layout";
 import { TemplateTextRole } from "@/lib/canvas/template-text-role";
 import { templateInputFields } from "@/lib/canvas/card-templates";
@@ -88,6 +88,8 @@ import { Label } from "@/components/ui/label";
 import { ColorPickerPanel } from "@/components/canvas/AppColorPicker";
 
 // ── FontSize attribute (added via TextStyle global attributes, no custom commands) ──
+const RICH_TEXT_PARSE_OPTIONS = { preserveWhitespace: "full" } as const;
+
 const FontSize = Extension.create({
   name: "fontSize",
   addOptions() { return { types: ["textStyle"] }; },
@@ -872,14 +874,17 @@ export function RichTextEditor({
     contentReportFrameRef.current = 0;
   }, []);
 
-  const editor = useEditor({
-    extensions: EXTENSIONS,
-    parseOptions: { preserveWhitespace: "full" },
-    editorProps: {
+  // These options configure the editor view. Fresh objects make TipTap reconfigure
+  // that view on every React render, including each echoed keystroke.
+  const editorProps = useMemo<EditorOptions["editorProps"]>(() => {
+    const attributes: Record<string, string> = inputId
+      ? { id: inputId, role: "textbox", "aria-label": inputLabel || "Text", "aria-multiline": "true" }
+      : {};
+    return {
       // Canvas coordinates belong to React Flow. ProseMirror's browser scroll
       // can scroll its transformed ancestors and make the entire board jump.
       handleScrollToSelection: () => !!nodeId && !valueInput,
-      attributes: inputId ? { id: inputId, role: "textbox", "aria-label": inputLabel || "Text", "aria-multiline": "true" } : {},
+      attributes,
       handleKeyDown: (view, event) => {
         if (!valueInput || event.key !== "Tab") return false;
         // Include row actions and skip collapsed/disabled controls. Returning
@@ -896,8 +901,16 @@ export function RichTextEditor({
       },
       transformPastedHTML: html => sanitizePastedHtml(html),
       transformPastedText: normalizePastedText,
-    },
-    content: initialContent || "",
+    };
+  }, [nodeId, valueInput, inputId, inputLabel]);
+  // Later content changes (including undo and imported text) are reconciled by
+  // the content-sync effect, which also protects active IME compositions.
+  const [editorInitialContent] = useState(() => initialContent || "");
+  const editor = useEditor({
+    extensions: EXTENSIONS,
+    parseOptions: RICH_TEXT_PARSE_OPTIONS,
+    editorProps,
+    content: editorInitialContent,
     editable,
     immediatelyRender: false,
     onUpdate({ editor }) {
@@ -1359,7 +1372,7 @@ export function RichTextEditor({
       const nextContent = initialContent || "";
       if (!contentSyncRef.current.shouldApply(nextContent, editor.getHTML(), editor.view.composing)) return;
       const previousSelection = editor.state.selection;
-      editor.commands.setContent(nextContent, { emitUpdate: false, parseOptions: { preserveWhitespace: "full" } });
+      editor.commands.setContent(nextContent, { emitUpdate: false, parseOptions: RICH_TEXT_PARSE_OPTIONS });
       if (editable) {
         const maximumPosition = Math.max(1, editor.state.doc.content.size);
         editor.commands.setTextSelection({

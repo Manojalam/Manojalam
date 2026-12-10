@@ -188,6 +188,51 @@ test("collects board colors once and returns them in neutral then hue order", ()
   assert.equal(colorsUsedOnBoard(nodes, edges), colorsUsedOnBoard(nodes, edges));
 });
 
+test("used colors follow cell edits, insertion and removal across board snapshots", () => {
+  const richText = (color: string) => `<p style="color:${color}">${"भूवादयो धातवः । ".repeat(20)}</p>`;
+  const first = { data: { richText: richText("#123456") } };
+  const unchanged = { data: { richText: richText("#654321") } };
+  assert.deepEqual(colorsUsedOnBoard([first, unchanged], []), arrangeColorPalette(["#123456", "#654321"]));
+  const edited = { ...first, data: { richText: richText("#abcdef") } };
+  assert.deepEqual(colorsUsedOnBoard([edited, unchanged], []), arrangeColorPalette(["#abcdef", "#654321"]));
+  assert.deepEqual(colorsUsedOnBoard([unchanged], []), ["#654321"], "removed cell colors must not remain in the palette");
+  const added = { data: { richText: richText("rgb(255, 0, 0)") } };
+  assert.deepEqual(colorsUsedOnBoard([unchanged, added], []), arrangeColorPalette(["#654321", "#ff0000"]));
+  assert.deepEqual(colorsUsedOnBoard([first, unchanged], []), arrangeColorPalette(["#123456", "#654321"]), "undo must restore the previous colors");
+});
+
+test("cached rich text never hides nested table, template, gradient or edge edits", () => {
+  const richText = (color: string) => `<span style="color:${color}">${"Independent cell meaning ".repeat(10)}</span>`;
+  const nested = {
+    table: { rows: [{ richCells: { cell: richText("#123456") } }] },
+    template: { fields: [{ richText: richText("#654321") }] },
+    fillGradient: `linear-gradient(90deg, #abcdef 0%, #fedcba 100%) ${" ".repeat(50)}`,
+  };
+  const node = { data: nested };
+  const edge = { data: { label: { richText: richText("#102030") } } };
+  const initial = colorsUsedOnBoard([node], [edge]);
+  assert.deepEqual(initial, arrangeColorPalette(["#123456", "#654321", "#abcdef", "#fedcba", "#102030"]));
+  // New snapshot arrays must observe mutations even when callers retain nested
+  // object identities. The extraction cache must never trust those identities.
+  nested.table.rows[0].richCells.cell = richText("#aabbcc");
+  nested.template.fields[0].richText = richText("#ddeeff");
+  nested.fillGradient = `linear-gradient(90deg, #112233 0%, #445566 100%) ${" ".repeat(50)}`;
+  edge.data.label.richText = richText("#778899");
+  assert.deepEqual(colorsUsedOnBoard([node], [edge]), arrangeColorPalette(["#aabbcc", "#ddeeff", "#112233", "#445566", "#778899"]));
+  assert.deepEqual(initial, arrangeColorPalette(["#123456", "#654321", "#abcdef", "#fedcba", "#102030"]), "earlier results remain unchanged");
+});
+
+test("long-string cache eviction preserves extraction and the source-length limit", () => {
+  const original = `<p style="color:#765432">${"Original meaning ".repeat(30)}</p>`;
+  assert.deepEqual(colorsUsedOnBoard([{ data: { richText: original } }], []), ["#765432"]);
+  for (let index = 0; index < 1100; index += 1) {
+    const source = `<p style="color:#abcdef">${index}: ${"Temporary meaning ".repeat(120)}</p>`;
+    assert.deepEqual(colorsUsedOnBoard([{ data: { richText: source } }], []), ["#abcdef"]);
+  }
+  assert.deepEqual(colorsUsedOnBoard([{ data: { richText: original } }], []), ["#765432"]);
+  assert.deepEqual(colorsUsedOnBoard([{ data: { richText: `${"x".repeat(50_001)}#ff0000` } }], []), []);
+});
+
 test("general palettes offer varied solid colors separately from metals", () => {
   assert.deepEqual(COLOR_SWATCH_GROUPS.map(({ name }) => name),
     ["Neutral", "Red", "Orange", "Yellow", "Lime", "Green", "Emerald", "Cyan", "Azure", "Blue", "Violet", "Magenta", "Rose", "Earth"]);

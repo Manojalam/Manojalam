@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { Handle, Position, useConnection, useUpdateNodeInternals } from "@xyflow/react";
 import {
   shapeConnectionPoint,
@@ -16,6 +16,7 @@ import {
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
 import { connectorHandleInteractionState } from "@/lib/canvas/connector-handle-interaction";
+import { needsAnchorHandleRefresh } from "@/lib/canvas/node-handle-refresh";
 
 /**
  * Renders one loose-mode handle on each side. In React Flow's loose connection
@@ -110,8 +111,11 @@ export function NodeHandles({
     `${edgeId}:${endpoint}:${point.x}:${point.y}:${point.side}`
   )).join("|");
 
+  const previousAnchors = useRef<{ nodeId: string; key: string } | null>(null);
   useEffect(() => {
-    updateNodeInternals(nodeId);
+    const previousKey = previousAnchors.current?.nodeId === nodeId ? previousAnchors.current.key : undefined;
+    previousAnchors.current = { nodeId, key: anchorKey };
+    if (needsAnchorHandleRefresh(previousKey, anchorKey)) updateNodeInternals(nodeId);
   }, [anchorKey, nodeId, updateNodeInternals]);
 
   return (

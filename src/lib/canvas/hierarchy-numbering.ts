@@ -25,6 +25,10 @@ export function hierarchyNumberMap(
   edges: Edge[]
 ): Map<string, string> {
   const contentNodes = nodes.filter(participatesInHierarchyNumbering);
+  const scopes = contentNodes.filter((node) => (
+    node.data as { hierarchicalNumbering?: unknown } | undefined
+  )?.hierarchicalNumbering === true);
+  if (!scopes.length) return new Map();
   const contentNodeIds = new Set(contentNodes.map((node) => node.id));
   const hierarchy = buildHierarchy(
     contentNodes,
@@ -42,11 +46,7 @@ export function hierarchyNumberMap(
     return depth;
   };
 
-  const scopes = contentNodes
-    .filter((node) => (
-      node.data as { hierarchicalNumbering?: unknown } | undefined
-    )?.hierarchicalNumbering === true)
-    .sort((left, right) => depthOf(left.id) - depthOf(right.id));
+  scopes.sort((left, right) => depthOf(left.id) - depthOf(right.id));
 
   const visit = (
     nodeId: string,
