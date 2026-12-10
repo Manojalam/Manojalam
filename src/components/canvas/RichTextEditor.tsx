@@ -803,8 +803,12 @@ export function RichTextEditor({
     activeEditor: Editor | null | undefined,
     reason: ContentResizeReason = "layout"
   ) => {
+    // Blur can need a synchronous final measurement. It replaces any queued
+    // report for the same editor instead of measuring the same DOM twice.
+    cancelAnimationFrame(contentReportFrameRef.current);
+    contentReportFrameRef.current = 0;
     const report = onContentSizeChangeRef.current;
-    if (!report) return;
+    if (!report || !activeEditor || activeEditor.isDestroyed) return;
     const element = activeEditor?.view.dom as HTMLElement | undefined;
     if (!element) return;
     const measured = {
@@ -863,7 +867,10 @@ export function RichTextEditor({
     });
   }, [reportContentSize]);
 
-  useEffect(() => () => cancelAnimationFrame(contentReportFrameRef.current), []);
+  useEffect(() => () => {
+    cancelAnimationFrame(contentReportFrameRef.current);
+    contentReportFrameRef.current = 0;
+  }, []);
 
   const editor = useEditor({
     extensions: EXTENSIONS,
@@ -1792,16 +1799,15 @@ export function RichTextEditor({
       });
       return () => cancelAnimationFrame(frame);
     } else {
+      // All passive reports share one queue with input/font/resize reports.
+      scheduleContentReport(editor, wasEditable ? "blur" : "layout");
       const frame = requestAnimationFrame(() => {
         if (editor.isDestroyed) return;
-        // The first non-editable render is board hydration, not a user blur.
-        // Only a true editable -> non-editable transition may settle/shrink.
-        reportContentSize(editor, wasEditable ? "blur" : "layout");
         hideToolbar();
       });
       return () => cancelAnimationFrame(frame);
     }
-  }, [editor, editable, hideToolbar, initialFocusPoint, reportContentSize, scheduleContentReport, valueInput]);
+  }, [editor, editable, hideToolbar, initialFocusPoint, scheduleContentReport, valueInput]);
 
   // Whole-object alignment: when the inspector changes blockAlign, apply it to
   // EVERY paragraph so it overrides any per-paragraph alignment. Skip the first
@@ -1850,9 +1856,8 @@ export function RichTextEditor({
       : measurementWidthChanged
         ? "fit"
         : "layout";
-    const frame = requestAnimationFrame(() => reportContentSize(editor, reason));
-    return () => cancelAnimationFrame(frame);
-  }, [editor, editable, measurementKey, measurementWidth, reportContentSize]);
+    scheduleContentReport(editor, reason);
+  }, [editor, editable, measurementKey, measurementWidth, scheduleContentReport]);
 
   useEffect(() => {
     if (!editor) return;
@@ -1866,17 +1871,14 @@ export function RichTextEditor({
   useEffect(() => {
     const element = editor?.view.dom as HTMLElement | undefined;
     if (!editor || !element || typeof ResizeObserver === "undefined") return;
-    let frame = 0;
     const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => reportContentSize(editor, "layout"));
+      scheduleContentReport(editor, "layout");
     });
     observer.observe(element);
     return () => {
-      cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [editor, reportContentSize]);
+  }, [editor, scheduleContentReport]);
 
   const updateToolbar = useCallback(() => {
     if (!editor || !isOnlySelectedNode) { hideToolbar(); return; }
@@ -2398,28 +2400,31 @@ export function RichTextEditor({
   const effectiveSelectionRanges = additiveSelectionRanges.length
     ? additiveSelectionRanges
     : undefined;
-  const visibleFont = editor ? renderedSelectionFont(editor, effectiveSelectionRanges) : null;
+  // Read computed selection styles only for an editing surface. Display-only
+  // cells have no text toolbar, and these reads can force browser layout.
+  const formattingEditor = editable ? editor : null;
+  const visibleFont = formattingEditor ? renderedSelectionFont(formattingEditor, effectiveSelectionRanges) : null;
   const selectedFontSize = visibleFont?.size ?? null;
   const selectedFamily = visibleFont?.family ?? null;
-  const selectedColor = editor
-    ? renderedSelectionTextColor(editor, effectiveSelectionRanges)
+  const selectedColor = formattingEditor
+    ? renderedSelectionTextColor(formattingEditor, effectiveSelectionRanges)
     : null;
-  const selectedHighlight = editor
-    ? selectedMarkValue(editor, "highlight", "color", effectiveSelectionRanges)
+  const selectedHighlight = formattingEditor
+    ? selectedMarkValue(formattingEditor, "highlight", "color", effectiveSelectionRanges)
     : null;
   const currentFontSize = selectedFontSize === "mixed"
     ? null
-    : selectedFontSize ? parseFloat(selectedFontSize) : editor?.getAttributes("textStyle").fontSize
-      ? parseInt(String(editor.getAttributes("textStyle").fontSize)) : null;
+    : selectedFontSize ? parseFloat(selectedFontSize) : formattingEditor?.getAttributes("textStyle").fontSize
+      ? parseInt(String(formattingEditor.getAttributes("textStyle").fontSize)) : null;
   const currentFamily = selectedFamily === "mixed"
     ? null
-    : selectedFamily ?? editor?.getAttributes("textStyle").fontFamily ?? null;
+    : selectedFamily ?? formattingEditor?.getAttributes("textStyle").fontFamily ?? null;
   const currentColor = selectedColor === "mixed"
     ? null
-    : selectedColor ?? editor?.getAttributes("textStyle").color ?? null;
+    : selectedColor ?? formattingEditor?.getAttributes("textStyle").color ?? null;
   const currentHighlight = selectedHighlight === "mixed"
     ? null
-    : selectedHighlight ?? editor?.getAttributes("highlight").color ?? null;
+    : selectedHighlight ?? formattingEditor?.getAttributes("highlight").color ?? null;
   const capturedPickerTextColor = showColors
     ? pickerTextColorSnapshot
     : selectedColor;
@@ -2432,22 +2437,22 @@ export function RichTextEditor({
   const highlightPickerValue = capturedPickerHighlightColor === "mixed"
     ? null
     : capturedPickerHighlightColor ?? currentHighlight;
-  const boldState = editor
-    ? selectedMarkValue(editor, "bold", undefined, effectiveSelectionRanges)
+  const boldState = formattingEditor
+    ? selectedMarkValue(formattingEditor, "bold", undefined, effectiveSelectionRanges)
     : null;
-  const italicState = editor
-    ? selectedMarkValue(editor, "italic", undefined, effectiveSelectionRanges)
+  const italicState = formattingEditor
+    ? selectedMarkValue(formattingEditor, "italic", undefined, effectiveSelectionRanges)
     : null;
-  const underlineState = editor
-    ? selectedMarkValue(editor, "underline", undefined, effectiveSelectionRanges)
+  const underlineState = formattingEditor
+    ? selectedMarkValue(formattingEditor, "underline", undefined, effectiveSelectionRanges)
     : null;
-  const superscriptState = editor
-    ? selectedMarkValue(editor, "superscript", undefined, effectiveSelectionRanges)
+  const superscriptState = formattingEditor
+    ? selectedMarkValue(formattingEditor, "superscript", undefined, effectiveSelectionRanges)
     : null;
-  const subscriptState = editor
-    ? selectedMarkValue(editor, "subscript", undefined, effectiveSelectionRanges)
+  const subscriptState = formattingEditor
+    ? selectedMarkValue(formattingEditor, "subscript", undefined, effectiveSelectionRanges)
     : null;
-  const linkActive = editor?.isActive("link") ?? false;
+  const linkActive = formattingEditor?.isActive("link") ?? false;
   const openPopoversBelow = drag
     ? drag.top < window.innerHeight / 2
     : !!anchor && autoTop >= anchor.bottom;

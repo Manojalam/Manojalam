@@ -47,8 +47,8 @@ function ToolBtn({
   shortcut?: string;
   onClick?: () => void;
 }) {
-  const { activeTool, setActiveTool } = useUIStore();
-  const isActive = tool !== undefined && activeTool === tool;
+  const isActive = useUIStore(state => tool !== undefined && state.activeTool === tool);
+  const setActiveTool = useUIStore(state => state.setActiveTool);
   const tooltipSide = useDeviceProfile().kind === "phone" ? "top" : "right";
 
   const handleClick = () => {
@@ -87,7 +87,10 @@ function ToolBtn({
 
 /* ── Shapes popover button ── */
 function ShapesBtn() {
-  const { activeTool, setActiveTool, shapeVariant, setShapeVariant } = useUIStore();
+  const isActive = useUIStore(state => state.activeTool === "shape");
+  const setActiveTool = useUIStore(state => state.setActiveTool);
+  const shapeVariant = useUIStore(state => state.shapeVariant);
+  const setShapeVariant = useUIStore(state => state.setShapeVariant);
   const [open, setOpen] = useState(false);
   useEffect(() => {
     try {
@@ -96,7 +99,6 @@ function ShapesBtn() {
       if (shape) setShapeVariant(shape.variant);
     } catch { /* Storage may be unavailable; the in-memory selection still works. */ }
   }, [setShapeVariant]);
-  const isActive = activeTool === "shape";
   const currentShape = FLOWCHART_SHAPES.find((s) => s.variant === shapeVariant) ?? FLOWCHART_SHAPES[1];
   const panelSide = useDeviceProfile().kind === "phone" ? "top" : "right";
 
@@ -158,7 +160,8 @@ function ShapesBtn() {
 
 /* ── Sanskrit popover button ── */
 function SanskritBtn() {
-  const { activeTool, setActiveTool } = useUIStore();
+  const activeTool = useUIStore(state => state.activeTool);
+  const setActiveTool = useUIStore(state => state.setActiveTool);
   const [open, setOpen] = useState(false);
   const isSanskritTool = activeTool === "sanskrit" || activeTool === "shloka" || activeTool === "grammar";
   const panelSide = useDeviceProfile().kind === "phone" ? "top" : "right";
@@ -291,7 +294,7 @@ export function CanvasToolbar() {
     }
     finally { setAddingImage(false); }
   };
-  const { setActiveTool } = useUIStore();
+  const setActiveTool = useUIStore(state => state.setActiveTool);
 
   return (
     <TooltipProvider delayDuration={300}>

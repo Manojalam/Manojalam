@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { ContentCollapseControls } from "./ContentCollapseControls";
 import { CellSutraLookup } from "./CellSutraLookup";
 import { BoardSutraMeaningSize } from "./BoardSutraMeaningSize";
@@ -50,7 +51,19 @@ function ObjectPosition({ nodeId }: { nodeId: string }) {
 
 /** One fixed navigation header. Each tool uses the available panel height. */
 export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: HTMLDivElement | null) => void }) {
-  const ui = useUIStore();
+  const ui = useUIStore(useShallow(state => ({
+    boardPanel: state.boardPanel,
+    propertiesTab: state.propertiesTab,
+    layoutPanelOpen: state.layoutPanelOpen,
+    layersPanelOpen: state.layersPanelOpen,
+    fillingCardNodeId: state.fillingCardNodeId,
+    pinnedCardNodeId: state.pinnedCardNodeId,
+    fillingTableColumn: state.fillingTableColumn,
+    setBoardPanel: state.setBoardPanel,
+    setLayoutPanelOpen: state.setLayoutPanelOpen,
+    setLayersPanelOpen: state.setLayersPanelOpen,
+    setFillingCardNodeId: state.setFillingCardNodeId,
+  })));
   const nodes = useCanvasStore(state => state.nodes);
   const edges = useCanvasStore(state => state.edges);
   const ids = useCanvasStore(state => state.selectedNodeIds);
@@ -91,7 +104,12 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
       const mark = element?.closest<HTMLElement>("[data-field-instance]")
         ?? Array.from((element?.closest("p") ?? node).querySelectorAll<HTMLElement>("[data-field-instance]")).find(item => range.intersectsNode(item))
         ?? (selection.isCollapsed ? element?.closest("p")?.querySelector<HTMLElement>("[data-field-instance]") : null);
-      if (!mark) { useUIStore.setState({ templateTextTarget: null }); return; }
+      if (!mark) {
+        if (useUIStore.getState().templateTextTarget !== null) {
+          useUIStore.setState({ templateTextTarget: null });
+        }
+        return;
+      }
       try {
         const identity: unknown = JSON.parse(mark.dataset.fieldInstance!);
         if (!Array.isArray(identity) || identity.length !== 3 || !identity.every(value => typeof value === "string")) return;

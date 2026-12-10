@@ -30,6 +30,7 @@ import {
   type OnNodesChange,
   type NodeChange,
   type OnEdgesChange,
+  type SelectionDragHandler,
   type FinalConnectionState,
   type OnConnectStartParams,
   applyNodeChanges,
@@ -153,6 +154,17 @@ interface Guides { h: number[]; v: number[] }
 const ALIGNMENT_SNAP_SCREEN_PX = 12;
 const CONNECTED_CENTER_SNAP_SCREEN_PX = 24;
 const MIN_CANVAS_ZOOM = 0.02;
+// React Flow publishes each changed option to its store separately. Keep these
+// identities stable so a text edit doesn't notify every canvas subscriber again.
+const CANVAS_FIT_OPTIONS = { padding: 0.2, maxZoom: 2 };
+const CANVAS_EDGE_OPTIONS = {
+  type: "branch",
+  markerEnd: { type: MarkerType.ArrowClosed, color: "#6366f1" },
+};
+const CANVAS_CONNECTION_STYLE = { stroke: "#4f46e5", strokeWidth: 2 };
+const CANVAS_MULTI_SELECTION_KEYS = ["Meta", "Control", "Shift"];
+const PAN_ALL_BUTTONS = [0, 1, 2];
+const PAN_AUXILIARY_BUTTONS = [1, 2];
 const MAX_CANVAS_ZOOM = 6;
 const MIN_RADIAL_FIT_ZOOM = 0.25;
 const MAX_RADIAL_FIT_ZOOM = 1.5;
@@ -2400,6 +2412,19 @@ function VidyaCanvasInner({
     if (!presentationMode) setStoredViewport(getViewport());
   }, [getViewport, presentationMode, setStoredViewport]);
 
+  const onSelectionDragStart = useCallback<SelectionDragHandler>((event, selected) => {
+    if (selected[0]) onNodeDragStart(event.nativeEvent ?? event, selected[0]);
+  }, [onNodeDragStart]);
+  const onSelectionDrag = useCallback<SelectionDragHandler>((event, selected) => {
+    if (selected[0]) onNodeDrag(event.nativeEvent ?? event, selected[0]);
+  }, [onNodeDrag]);
+  const onSelectionDragStop = useCallback<SelectionDragHandler>((event, selected) => {
+    if (selected[0]) onNodeDragStop(event.nativeEvent ?? event, selected[0]);
+  }, [onNodeDragStop]);
+  const onMoveEnd = useCallback((_event: MouseEvent | TouchEvent | null, viewport: Viewport) => {
+    if (!presentationMode) setStoredViewport(viewport);
+  }, [presentationMode, setStoredViewport]);
+
   return (
     <>
     <ReactFlow
@@ -2424,20 +2449,14 @@ function VidyaCanvasInner({
       onNodeDragStart={onNodeDragStart}
       onNodeDrag={onNodeDrag}
       onNodeDragStop={onNodeDragStop}
-      onSelectionDragStart={(event, selected) => {
-        if (selected[0]) onNodeDragStart(event.nativeEvent ?? event, selected[0]);
-      }}
-      onSelectionDrag={(event, selected) => {
-        if (selected[0]) onNodeDrag(event.nativeEvent ?? event, selected[0]);
-      }}
-      onSelectionDragStop={(event, selected) => {
-        if (selected[0]) onNodeDragStop(event.nativeEvent ?? event, selected[0]);
-      }}
+      onSelectionDragStart={onSelectionDragStart}
+      onSelectionDrag={onSelectionDrag}
+      onSelectionDragStop={onSelectionDragStop}
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
       connectionMode={ConnectionMode.Loose}
       connectOnClick
-      connectionLineStyle={{ stroke: "#4f46e5", strokeWidth: 2 }}
+      connectionLineStyle={CANVAS_CONNECTION_STYLE}
       nodesDraggable={canEdit && !presentationMode && !relationshipSelection}
       nodesConnectable={canEdit && !presentationMode && !relationshipSelection}
       elementsSelectable={canEdit && !presentationMode && !relationshipSelection}
@@ -2446,20 +2465,20 @@ function VidyaCanvasInner({
       maxZoom={MAX_CANVAS_ZOOM}
       onlyRenderVisibleElements={!boardExportRequest}
       defaultViewport={initialViewport}
-      fitViewOptions={{ padding: 0.2, maxZoom: 2 }}
+      fitViewOptions={CANVAS_FIT_OPTIONS}
       snapToGrid={false}
       panOnDrag={presentationMode
-        ? [0, 1, 2]
+        ? PAN_ALL_BUTTONS
         : !canEdit
-        ? [0, 1, 2]
+        ? PAN_ALL_BUTTONS
         : relationshipSelection
-        ? [0, 1, 2]
+        ? PAN_ALL_BUTTONS
         : isTouchDevice
           ? !touchSelectionMode
-          : activeTool === "pan" || spacePressed ? [0, 1, 2] : [1, 2]}
+          : activeTool === "pan" || spacePressed ? PAN_ALL_BUTTONS : PAN_AUXILIARY_BUTTONS}
       selectionOnDrag={canEdit && !presentationMode && !relationshipSelection && (touchSelectionMode || (!isTouchDevice && activeTool === "select"))}
       selectionMode={SelectionMode.Partial}
-      multiSelectionKeyCode={["Meta", "Control", "Shift"]}
+      multiSelectionKeyCode={CANVAS_MULTI_SELECTION_KEYS}
       panOnScroll
       zoomOnScroll
       zoomOnPinch
@@ -2481,13 +2500,8 @@ function VidyaCanvasInner({
       onTouchMoveCapture={onTouchMoveCapture}
       onTouchEndCapture={onTouchEndCapture}
       onTouchCancelCapture={onTouchEndCapture}
-      defaultEdgeOptions={{
-        type: "branch",
-        markerEnd: { type: MarkerType.ArrowClosed, color: "#6366f1" },
-      }}
-      onMoveEnd={(_, viewport) => {
-        if (!presentationMode) setStoredViewport(viewport);
-      }}
+      defaultEdgeOptions={CANVAS_EDGE_OPTIONS}
+      onMoveEnd={onMoveEnd}
       className="vidya-canvas-bg"
       data-board-link-color={normalizeHexColor(settings.linkColor) ?? undefined}
       style={{
