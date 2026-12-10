@@ -64,7 +64,7 @@ async function newMockPage({ pauseInsert = false, insertError = null, saveFailur
   page.on("pageerror", error => errors.push(error.message));
   const state = {
     rows: new Map([[sourceId, sourceRow()]]), assignments: new Map([[sourceId, folderId]]),
-    inserts: [], saves: [], events: [], unexpected: [], insertError, saveFailures, sequence: 0, releaseInsert: () => {},
+    inserts: [], saves: [], events: [], unexpected: [], authRequests: 0, insertError, saveFailures, sequence: 0, releaseInsert: () => {},
   };
   const insertGate = pauseInsert ? new Promise(resolve => { state.releaseInsert = resolve; }) : Promise.resolve();
   await page.evaluateOnNewDocument(({ cookieName, cookieValue }) => {
@@ -96,7 +96,11 @@ async function newMockPage({ pauseInsert = false, insertError = null, saveFailur
       const respond = (status, value) => request.respond({ status, headers, body: value === undefined ? "" : JSON.stringify(value) });
       if (url.pathname.startsWith("/auth/v1/") || url.pathname.startsWith("/rest/v1/")) {
         if (request.method() === "OPTIONS") return respond(204);
-        if (url.pathname === "/auth/v1/user" && request.method() === "GET") return respond(200, user);
+        if (url.pathname === "/auth/v1/user" && request.method() === "GET") {
+          state.authRequests++;
+          await delay(200); // Account menus, board list and folders mount together.
+          return respond(200, user);
+        }
         if (url.pathname === "/rest/v1/boards" && request.method() === "GET") {
           const id = url.searchParams.get("id")?.replace(/^eq\./, "");
           state.events.push({ type: "read", id });
@@ -155,6 +159,7 @@ async function newMockPage({ pauseInsert = false, insertError = null, saveFailur
   await page.goto(`${base}/app/boards`, { waitUntil: "networkidle0" });
   await page.waitForSelector(duplicateButton);
   await page.waitForFunction(selector => document.querySelector(selector)?.value === "00000000-0000-4000-8000-000000000201", {}, `[aria-label="Folder for ${sourceTitle}"]`);
+  assert.equal(state.authRequests, 1, "initial board listing shares one account verification across all mounted consumers");
   return { page, context, state };
 }
 

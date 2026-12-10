@@ -8,6 +8,7 @@ import type { BoardAccessRole, BoardContent, VidyaBoard } from "@/lib/types";
 import { instantiateTemplate } from "@/lib/templates";
 import { ensureTemplateBoardContent } from "@/lib/templates/persistence";
 import { createClient, requireSupabaseClient } from "@/lib/supabase/client";
+import { getVerifiedUser } from "@/lib/supabase/verified-user";
 import { addLocalBoard, getLocalBoard, listLocalBoards, updateLocalBoard, deleteLocalBoard, isLocalBoardId } from "./local-boards";
 import { generateId } from "@/lib/utils";
 import { normalizePersistedEdges, normalizePersistedNodes } from "@/lib/canvas/node-persistence";
@@ -198,7 +199,7 @@ export async function getStorageUserId(): Promise<string | null> {
   const { data: { session }, error } = await client.auth.getSession();
   if (error) throw error;
   if (!session) return null;
-  const { data: { user }, error: userError } = await client.auth.getUser();
+  const { data: { user }, error: userError } = await getVerifiedUser(client);
   if (userError) throw userError;
   if (!user) throw new Error("Please sign in again to access your cloud boards.");
   return user.id;
@@ -217,7 +218,7 @@ async function getCurrentUserId(): Promise<string> {
   const supabase = requireSupabaseClient();
   const {
     data: { user },
-  } = await supabase.auth.getUser();
+  } = await getVerifiedUser(supabase);
   if (!user) {
     throw new Error("You must be signed in to do that.");
   }

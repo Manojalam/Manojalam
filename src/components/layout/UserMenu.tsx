@@ -15,6 +15,7 @@ import {
   DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { createClient } from "@/lib/supabase/client";
+import { getVerifiedUser } from "@/lib/supabase/verified-user";
 import { getUserIdentity } from "@/lib/auth/user-identity";
 import { isSupabaseConfigured } from "@/lib/config";
 import { cn } from "@/lib/utils";
@@ -39,7 +40,7 @@ export function UserMenu({
 
     let active = true;
 
-    supabase.auth.getUser().then(({ data }) => {
+    getVerifiedUser(supabase).then(({ data }) => {
       if (!active) return;
       setUser(data.user);
       setLoading(false);

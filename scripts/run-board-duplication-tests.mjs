@@ -22,6 +22,7 @@ const config = transpile('src/lib/config.ts');
 const types = transpile('src/lib/types.ts');
 const persistence = transpile('src/lib/canvas/node-persistence.ts');
 const templatePersistence = transpile('src/lib/templates/persistence.ts');
+const verifiedUser = transpile('src/lib/supabase/verified-user.ts');
 const db = new PGlite();
 const owner = '10000000-0000-0000-0000-000000000001';
 const other = '10000000-0000-0000-0000-000000000002';
@@ -109,6 +110,7 @@ function createStorage() {
     if (name === '@/lib/utils') return { generateId: () => crypto.randomUUID() };
     if (name === '@/lib/templates/persistence') return templatePersistence;
     if (name === '@/lib/supabase/client') return { requireSupabaseClient: () => client, createClient: () => client };
+    if (name === '@/lib/supabase/verified-user') return verifiedUser;
     if (name === './local-boards') return { isLocalBoardId: id => id.startsWith('guest-'), listLocalBoards: async () => [] };
     if (name === '@/lib/canvas/node-persistence') return persistence;
     if (name === '@/lib/canvas/layers') return { normalizeCanvasLayers: layers => layers ?? [], normalizeCanvasLayerMembership: (nodes, edges) => ({ nodes, edges }) };

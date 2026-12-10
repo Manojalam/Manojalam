@@ -29,15 +29,20 @@ export function BoardSaveRecovery() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [savedCopy, setSavedCopy] = useState<Pick<VidyaBoard, "id" | "storageMode"> | null>(null);
+  const needsRecovery = status === "error" || conflict;
+  if (recovery && (!needsRecovery || recovery.board.id !== boardId)) setRecovery(null);
   useEffect(() => {
+    // Healthy autosave status changes do not need to deserialize a full board
+    // from IndexedDB just to discard it. Read recovery data only for a problem.
+    if (!boardId || !needsRecovery) return;
     let active = true;
-    if (boardId) void getRecoveryUserId().then(user => readBoardBackup(backupKey(user, boardId))).then(backup => {
-      if (active) setRecovery((status === "error" || conflict) && backup?.pending ? backup : null);
+    void getRecoveryUserId().then(user => readBoardBackup(backupKey(user, boardId))).then(backup => {
+      if (active) setRecovery(backup?.pending ? backup : null);
     }).catch(error => {
       if (active) useCanvasStore.setState({ backupStatus: "error", saveError: `Cannot read local recovery: ${saveErrorMessage(error)}` });
     });
     return () => { active = false; };
-  }, [boardId, status, conflict, backupStatus]);
+  }, [boardId, needsRecovery, backupStatus]);
   const currentBackup = () => {
     try {
       const snapshot = currentBoardSnapshot();

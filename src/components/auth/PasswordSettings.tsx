@@ -5,6 +5,7 @@ import Link from "next/link";
 import { KeyRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
+import { getVerifiedUser } from "@/lib/supabase/verified-user";
 import { isSupabaseConfigured } from "@/lib/config";
 
 export function PasswordSettings() {
@@ -14,7 +15,7 @@ export function PasswordSettings() {
     const client = createClient();
     if (!client) return;
     let active = true;
-    void client.auth.getUser().then(({ data }) => {
+    void getVerifiedUser(client).then(({ data }) => {
       if (active) setSignedIn(!!data.user);
     }).catch(() => { if (active) setSignedIn(false); });
     const { data: { subscription } } = client.auth.onAuthStateChange((_event, session) => {

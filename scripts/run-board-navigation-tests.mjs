@@ -22,6 +22,7 @@ const parts = transpile('src/lib/storage/board-parts.ts');
 const retry = transpile('src/lib/storage/save-retry.ts');
 const persistence = transpile('src/lib/canvas/node-persistence.ts');
 const templatePersistence = transpile('src/lib/templates/persistence.ts');
+const verifiedUser = transpile('src/lib/supabase/verified-user.ts');
 
 function storage() {
   const entries = new Map();
@@ -136,6 +137,7 @@ function createStorageTab() {
     if (name === '@/lib/utils') return { generateId: () => crypto.randomUUID() };
     if (name === '@/lib/templates/persistence') return templatePersistence;
     if (name === '@/lib/supabase/client') return { requireSupabaseClient: () => client, createClient: () => client };
+    if (name === '@/lib/supabase/verified-user') return verifiedUser;
     if (name === './local-boards') return { isLocalBoardId: () => false, listLocalBoards: async () => [] };
     if (name === './board-backup') return { backupKey: (owner, id) => `${owner}:${id}`, readBoardBackup: async () => null,
       writeBoardBackup: async (id, board) => ({ id, board, revision: 'test' }), acknowledgeBoardBackup: async () => {} };
