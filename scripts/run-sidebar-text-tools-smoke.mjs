@@ -27,7 +27,7 @@ try{
  assert.equal(await page.$$eval('#board-properties [role="tablist"]',els=>els.length),1);
  assert.equal(await page.$$eval('#board-properties [aria-label="Object properties tabs"]',els=>els.filter(el=>el.getBoundingClientRect().height).length),0);
  await page.screenshot({path:'.tmp/properties-template-tabs.png'});
- assert.deepEqual(await page.$$eval('[data-properties-header] [role=tab]',els=>els.map(el=>el.textContent)),['Style','Text','Template','Table','Arrange','More']);
+ assert.deepEqual(await page.$$eval('[data-properties-header] [role=tab]',els=>els.map(el=>el.textContent)),['Style','Text','Template','Sūtra lookup','Table','Arrange','More']);
  await tab('Table');assert.ok(await page.$('#board-properties [aria-label="Selected item width"]'));await page.waitForSelector('#properties-table-tools [aria-label="Table tools"]');
  assert.ok(await page.$eval('#properties-table-tools',el=>el.getBoundingClientRect().height>100));
  assert.ok(await page.$eval('#properties-table-tools',el=>el.scrollWidth<=el.clientWidth+1),'Table controls fit the sidebar');
@@ -45,7 +45,7 @@ try{
  assert.equal(await page.evaluate(()=>getSelection().toString()),'भवति');
 
  const toolbar='#board-properties [data-universal-text-tools="editor-toolbar"]';
- assert.deepEqual(await page.$$eval(toolbar+' > section > h3',els=>els.map(el=>el.textContent)),['Character','Paragraph','Font & size','Colour','Tools']);
+ assert.deepEqual(await page.$$eval(toolbar+' > section > h3',els=>els.map(el=>el.textContent)),['Character','Lists','Paragraph','Font & size','Colour','Tools']);
  const fits=async()=>{
   const geometry=await page.evaluate(()=>{
    const sidebar=document.querySelector('#board-properties').getBoundingClientRect();

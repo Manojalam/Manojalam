@@ -5,7 +5,7 @@ import { SvgSurfacePaint } from "../SvgSurfacePaint";
 import { textEntryPoint } from "@/lib/canvas/text-entry";
 
 import { memo, useState, useEffect, useRef, useCallback, useMemo, useId, type CSSProperties, type ReactNode } from "react";
-import { NodeResizer, useViewport, type NodeProps } from "@xyflow/react";
+import { NodeResizer, useStore, type NodeProps } from "@xyflow/react";
 import { Layers2, Plus } from "lucide-react";
 import { cn, generateId } from "@/lib/utils";
 import { NodeHandles } from "./NodeHandles";
@@ -1086,7 +1086,6 @@ function ShapeNodeComponent({ id, data, selected, width, height }: NodeProps) {
   const pushHistory    = useCanvasStore((s) => s.pushHistory);
   const createChildNode = useCanvasStore((s) => s.createChildNode);
   const showLabelBoxGuides = useCanvasStore((s) => s.settings.showLabelBoxGuides === true);
-  const viewport = useViewport();
 
   const drawingModeNodeId   = useUIStore((s) => s.drawingModeNodeId);
   const drawingRegionColor  = useUIStore((s) => s.drawingRegionColor);
@@ -1272,8 +1271,11 @@ function ShapeNodeComponent({ id, data, selected, width, height }: NodeProps) {
     ? { clipPath: SHAPE_POLYGON_CLIP_PATHS[renderedShapeType as ShapeType] }
     : { borderRadius: bRadius };
   const activeChartTextEdit = selected && radialChart?.enabled ? chartTextEdit : null;
+  // Only the active chart editor needs screen-space sizing. Ordinary shapes
+  // must not rerender their rich text whenever the canvas pans or zooms.
+  const chartEditorZoom = useStore(state => activeChartTextEdit ? state.transform[2] : 1);
   const chartEditorScale = activeChartTextEdit
-    ? Math.min(5, Math.max(1, 1 / Math.max(0.2, viewport.zoom)))
+    ? Math.min(5, Math.max(1, 1 / Math.max(0.2, chartEditorZoom)))
     : 1;
   const visualRotationStyle: CSSProperties = objectRotationStyle("shape", dd);
   const objectRotation = resolveObjectRotation("shape", dd);

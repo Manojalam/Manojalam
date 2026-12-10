@@ -631,10 +631,11 @@ export function RichTextEditor({
   onBlur,
 }: RichTextEditorProps) {
   const editorId = useId();
-  const activeEditorId = useUIStore(state => state.activeTextSelection?.editorId);
-  const textToolbarHost = useUIStore(state => state.inlineTextToolbarHost);
-  const propertiesOpen = useUIStore(state => state.boardPanel === "selection" || state.boardPanel === "templates");
-  const dockedToolbar = textToolbarHost && textToolbarHost.nodeId === nodeId && !valueInput ? textToolbarHost.element : null;
+  // A selection in another cell must not rerender every text surface.
+  const isActiveEditor = useUIStore(state => editable && state.activeTextSelection?.editorId === editorId);
+  const dockedToolbar = useUIStore(state => editable && !valueInput && state.inlineTextToolbarHost && state.inlineTextToolbarHost.nodeId === nodeId
+    ? state.inlineTextToolbarHost.element : null);
+  const propertiesOpen = useUIStore(state => editable && (state.boardPanel === "selection" || state.boardPanel === "templates"));
   const setActiveTextSelection = useUIStore((state) => state.setActiveTextSelection);
   const clearOwnedTextSelection = useCallback(() => {
     if (useUIStore.getState().activeTextSelection?.editorId === editorId) setActiveTextSelection(null);
@@ -645,31 +646,25 @@ export function RichTextEditor({
     if (!editable || !nodeId) clearOwnedTextSelection();
     return clearOwnedTextSelection;
   }, [editable, nodeId, clearOwnedTextSelection]);
-  const inlineFormatPainter = useUIStore((state) => state.inlineFormatPainter);
+  const inlineFormatPainter = useUIStore((state) => editable ? state.inlineFormatPainter : null);
   const setInlineFormatPainter = useUIStore((state) => state.setInlineFormatPainter);
-  const activeStyleTemplate = useCanvasStore(state => {
-    const id = state.nodes.find(node => node.id === nodeId)?.data.styleTemplateId;
-    return state.settings.styleTemplates?.find(template => template.id === id);
-  });
-  const fieldNode = useCanvasStore(state => state.nodes.find(node => node.id === nodeId));
+  const fieldData = useCanvasStore(state => nodeId ? state.nodes.find(node => node.id === nodeId)?.data : undefined);
   const fieldSettings = useCanvasStore(state => state.settings);
-  const fieldLabels = fieldNode?.data.freeCardLayout ? flexibleCardLabels(fieldNode.data, fieldSettings) : [];
-  const defaultBoardLinkColor = useCanvasStore((state) => normalizeHexColor(state.settings.linkColor));
-  const activeSampleTemplate = useCanvasStore(state => {
-    const id = state.nodes.find(node => node.id === nodeId)?.data.sampleDesignId;
-    return state.settings.sampleTemplates?.find(template => template.id === id);
-  });
+  const activeStyleTemplate = fieldSettings.styleTemplates?.find(template => template.id === fieldData?.styleTemplateId);
+  const fieldLabels = fieldData?.freeCardLayout ? flexibleCardLabels(fieldData, fieldSettings) : [];
+  const defaultBoardLinkColor = normalizeHexColor(fieldSettings.linkColor);
+  const activeSampleTemplate = fieldSettings.sampleTemplates?.find(template => template.id === fieldData?.sampleDesignId);
   const [sampleTagSelection, setSampleTagSelection] = useState<{ from: number; to: number; width: number; format: Partial<SampleLabel> } | null>(null);
   const sampleTagOpen = useRef(false);
-  const nodeLinkColor = useCanvasStore(state => normalizeHexColor(state.nodes.find(node => node.id === nodeId)?.data.linkColor));
-  const isFillableCard = useCanvasStore(state => templateText || !!state.nodes.find(node => node.id === nodeId)?.data.cardTemplateId || !!state.nodes.find(node => node.id === nodeId)?.data.sampleTemplateId);
+  const nodeLinkColor = normalizeHexColor(fieldData?.linkColor);
+  const isFillableCard = templateText || !!fieldData?.cardTemplateId || !!fieldData?.sampleTemplateId;
   const boardLinkColor = isFillableCard ? undefined : activeStyleTemplate?.roles.find(role => role.id === "reference")?.color ?? nodeLinkColor ?? defaultBoardLinkColor;
   const customTextColors = useCanvasStore((state) => state.settings.customTextColors ?? []);
   const customHighlightColors = useCanvasStore((state) => state.settings.customHighlightColors ?? []);
   const legacyCustomColors = useCanvasStore((state) => state.settings.customColors ?? []);
   const customColors = useUIStore((state) => state.appSettings.customColors);
   const updateAppSettings = useUIStore((state) => state.updateAppSettings);
-  const selectedNodeIds = useCanvasStore((state) => state.selectedNodeIds);
+  const isOnlySelectedNode = useCanvasStore((state) => !nodeId || (state.selectedNodeIds.length === 1 && state.selectedNodeIds[0] === nodeId));
   const setSettings = useCanvasStore((state) => state.setSettings);
   const contentSyncRef = useRef(new RichTextContentSync(initialContent || ""));
   useLayoutEffect(() => {
@@ -792,7 +787,7 @@ export function RichTextEditor({
   }, [setHighlightPickerOpen, setTextColorPickerOpen]);
 
   useEffect(() => {
-    if (!nodeId || (selectedNodeIds.length === 1 && selectedNodeIds[0] === nodeId)) return;
+    if (!nodeId || isOnlySelectedNode) return;
     const frame = requestAnimationFrame(() => {
       linkDialogOpenRef.current = false;
       setShowLink(false);
@@ -802,7 +797,7 @@ export function RichTextEditor({
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [hideToolbar, nodeId, selectedNodeIds, setActiveTextSelection]);
+  }, [hideToolbar, nodeId, isOnlySelectedNode, setActiveTextSelection]);
 
   const reportContentSize = useCallback((
     activeEditor: Editor | null | undefined,
@@ -1624,10 +1619,10 @@ export function RichTextEditor({
   useEffect(() => {
     if (
       editable
-      && (!nodeId || (selectedNodeIds.length === 1 && selectedNodeIds[0] === nodeId))
+      && isOnlySelectedNode
     ) return;
     clearAdditiveSelectionRanges();
-  }, [clearAdditiveSelectionRanges, editable, nodeId, selectedNodeIds]);
+  }, [clearAdditiveSelectionRanges, editable, isOnlySelectedNode]);
 
   useEffect(() => {
     const element = editor?.view.dom as HTMLElement | undefined;
@@ -1884,7 +1879,7 @@ export function RichTextEditor({
   }, [editor, reportContentSize]);
 
   const updateToolbar = useCallback(() => {
-    if (!editor) { hideToolbar(); return; }
+    if (!editor || !isOnlySelectedNode) { hideToolbar(); return; }
     // Numeric inputs need keyboard focus without losing the selected text or
     // unmounting their toolbar when ProseMirror emits its blur transaction.
     if (toolbarRef.current?.contains(document.activeElement)) return;
@@ -1894,7 +1889,7 @@ export function RichTextEditor({
     const selectedRanges = currentTextSelectionRanges();
     if (!canShowInlineTextToolbar({
       nodeId,
-      selectedNodeIds,
+      selectedNodeIds: useCanvasStore.getState().selectedNodeIds,
       editorEditable: editor.isEditable,
       editorFocused: editor.isFocused || !!toolbarRef.current,
       hasTextSelection: selectedRanges.length > 0 || (propertiesOpen && !valueInput),
@@ -1918,7 +1913,7 @@ export function RichTextEditor({
     hideToolbar,
     nodeId,
     publishTextSelection,
-    selectedNodeIds,
+    isOnlySelectedNode,
     propertiesOpen,
     valueInput,
   ]);
@@ -2476,7 +2471,7 @@ export function RichTextEditor({
 
   return (
     <>
-      {mounted && editor && (anchor || (dockedToolbar && editable && activeEditorId === editorId)) && (dockedToolbar || valueInput || !nodeId || !propertiesOpen) && createPortal(
+      {mounted && editor && (anchor || (dockedToolbar && editable && isActiveEditor)) && (dockedToolbar || valueInput || !nodeId || !propertiesOpen) && createPortal(
         <div
           ref={toolbarRef}
           data-universal-text-tools="editor-toolbar"

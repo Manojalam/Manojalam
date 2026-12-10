@@ -418,8 +418,8 @@ function VidyaCanvasInner({
   ), [edges, layersById]);
 
   const presentationStops = useMemo(
-    () => buildPresentationStops(layerResolvedNodes, layerResolvedEdges, presentationOrder),
-    [layerResolvedEdges, layerResolvedNodes, presentationOrder]
+    () => presentationMode ? buildPresentationStops(layerResolvedNodes, layerResolvedEdges, presentationOrder) : [],
+    [layerResolvedEdges, layerResolvedNodes, presentationMode, presentationOrder]
   );
   const activePresentationStop = presentationStops[
     Math.min(presentationStep, Math.max(0, presentationStops.length - 1))
