@@ -107,10 +107,9 @@ const client = {
       async maybeSingle() {
         return { data: (await db.query('select to_jsonb(b) row from public.boards b where id=$1', [filterId])).rows[0]?.row ?? null, error: null };
       },
-      async single() {
-        filterId = crypto.randomUUID();
-        await db.query('insert into public.boards(id,user_id,content,title) values($1,$2,$3,$4)', [filterId, inserted.user_id, inserted.content, inserted.title]);
-        return query.maybeSingle();
+      then(resolve, reject) {
+        return db.query('insert into public.boards(id,user_id,content,title) values($1,$2,$3,$4)', [inserted.id, inserted.user_id, inserted.content, inserted.title])
+          .then(() => ({ data: null, error: null })).then(resolve, reject);
       },
       async order() { return { data: (await db.query('select to_jsonb(b) row from public.boards b')).rows.map(row => row.row), error: null }; },
     };

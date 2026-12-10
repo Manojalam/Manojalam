@@ -11,7 +11,6 @@ const base = process.env.BOARD_TEST_URL ?? "http://localhost:3105";
 const supabaseUrl = process.env.BOARD_TEST_SUPABASE_URL ?? "https://save-smoke.supabase.invalid";
 const cookieName = `sb-${new URL(supabaseUrl).hostname.split(".")[0]}-auth-token`;
 const boardId = "00000000-0000-4000-8000-000000000101";
-const copyId = "00000000-0000-4000-8000-000000000102";
 const userId = "00000000-0000-4000-8000-000000000001";
 const r1 = "2026-12-01T10:00:00.000Z";
 const r2 = "2026-12-01T11:00:00.000Z";
@@ -123,9 +122,10 @@ async function newMockPage(updatedAt = r2, shared) {
         if (url.pathname === "/rest/v1/boards" && request.method() === "POST") {
           const payload = JSON.parse(request.postData());
           state.inserts.push(payload);
-          const row = { ...cloudRow(r2), ...payload, id: copyId };
-          state.rows.set(copyId, row);
-          return respond(201, row);
+          assert.equal(typeof payload.id, "string", "creation supplies the destination board ID");
+          const row = { ...cloudRow(r2), ...payload };
+          state.rows.set(payload.id, row);
+          return respond(201);
         }
         if (url.pathname === "/rest/v1/rpc/save_board_parts" && request.method() === "POST") {
           const body = JSON.parse(request.postData());
@@ -319,6 +319,9 @@ try {
   assert.equal(state.saves.length, 0, "reload must preserve the conflict block");
   await page.screenshot({ path: ".tmp/cloud-save-conflict-smoke.png" });
   await page.click('button::-p-text(Save as separate board)');
+  await page.waitForSelector('a::-p-text(Open saved copy)');
+  const copyId = state.inserts[0]?.id;
+  assert.equal(typeof copyId, "string");
   await page.waitForSelector(`a[href="/app/boards/${copyId}"]`);
   await expectLocal(page, "Local draft after conflict");
   await expectConflict(page);

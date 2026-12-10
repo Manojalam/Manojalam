@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Plus, Copy, Trash2, Users, FolderPlus, Pencil } from "lucide-react";
+import { Plus, Copy, Trash2, Users, FolderPlus, Pencil, LoaderCircle } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -15,12 +15,15 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { changeOrganization, loadOrganization, canParentFolder, folderOptions, folderPath, type BoardOrganization, type OrganizationAction } from "@/lib/storage/board-organization";
 import { filterBoards, type BoardSort } from "@/lib/storage/board-list";
 import { BoardFolderPicker } from "@/components/layout/BoardFolderPicker";
+import { saveErrorMessage } from "@/lib/storage/board-backup";
 
 export default function BoardsPage() {
   const [boards, setBoards] = useState<BoardSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [signedIn, setSignedIn] = useState(false);
   const [moving, setMoving] = useState<string | null>(null);
+  const [duplicating, setDuplicating] = useState<string | null>(null);
+  const duplicateInProgress = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [organization, setOrganization] = useState<BoardOrganization>({ folders: [], assignments: {} });
   const [folderError, setFolderError] = useState<string | null>(null);
@@ -101,18 +104,23 @@ export default function BoardsPage() {
   };
 
   const handleDuplicate = async (id: string) => {
+    if (duplicateInProgress.current) return;
+    duplicateInProgress.current = true;
+    setDuplicating(id);
     try {
       const copy = await duplicateBoard(id);
-      if (copy) {
-        const folderId = organization.assignments[id];
-        if (folderId) {
-          try { await changeOrganization({ type: "move", boardId: copy.id, folderId }); await refreshFolders(); }
-          catch { toast.error("Board duplicated, but its folder could not be copied."); }
-        }
-        toast.success("Board duplicated"); await refresh();
+      if (!copy) throw new Error("The source board could not be found. Refresh the board list and try again.");
+      const folderId = organization.assignments[id];
+      if (folderId) {
+        try { await changeOrganization({ type: "move", boardId: copy.id, folderId }); await refreshFolders(); }
+        catch { toast.error("Board duplicated, but its folder could not be copied."); }
       }
+      toast.success("Board duplicated"); await refresh();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not duplicate board.");
+      toast.error(`Could not duplicate board. ${saveErrorMessage(error)}`);
+    } finally {
+      duplicateInProgress.current = false;
+      setDuplicating(null);
     }
   };
 
@@ -229,8 +237,9 @@ export default function BoardsPage() {
                       {moving === board.id ? "Uploading..." : "Save to account"}
                     </Button>
                   )}
-                  <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`Duplicate ${board.title}`} onClick={() => handleDuplicate(board.id)}>
-                    <Copy className="h-4 w-4" />
+                  {duplicating === board.id && <span role="status" className="text-sm text-muted-foreground">Duplicating…</span>}
+                  <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`Duplicate ${board.title}`} disabled={duplicating !== null} aria-busy={duplicating === board.id} onClick={() => handleDuplicate(board.id)}>
+                    {duplicating === board.id ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Copy className="h-4 w-4" />}
                   </Button>
                   {board.accessRole === "owner" && (
                     <Button
