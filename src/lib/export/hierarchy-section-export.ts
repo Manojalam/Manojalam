@@ -5,6 +5,7 @@ import {
   collectPdfLinkAnnotations,
   createMultiPageBoardPdf,
   type PdfPaperSize,
+  type PdfPageOrientation,
 } from "./pdf";
 import {
   exportBoardVisual,
@@ -25,6 +26,7 @@ export interface ExportHierarchySectionsOptions {
   appearanceBackground?: string | null;
   viewportTransform?: ExportViewportTransform;
   pdfPaperSize?: PdfPaperSize;
+  pdfOrientation?: PdfPageOrientation;
   signal?: AbortSignal;
   onProgress?: (completed: number, total: number) => void;
 }
@@ -128,7 +130,7 @@ export async function exportHierarchySections(
           : [],
       })),
       paperSize: options.pdfPaperSize ?? "letter",
-      orientation: "auto",
+      orientation: options.pdfOrientation ?? "auto",
       margin: 24,
       title: options.title || options.filename,
     });

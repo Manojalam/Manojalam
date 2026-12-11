@@ -25,6 +25,7 @@ import { createPngExportPlan } from "@/lib/export/limits";
 import { exportBoardVisual } from "@/lib/export/pipeline";
 import { downloadBoardPdf } from "@/lib/export/browser-pdf";
 import { exportHierarchySections } from "@/lib/export/hierarchy-section-export";
+import { orderExportPages, resolveObjectPageExportPlan, type ExportPageOrder } from "@/lib/export/object-pages";
 import {
   resolveHierarchySectionExportPlan,
   type HierarchySectionExportPlan,
@@ -35,7 +36,7 @@ import {
   resolveElementExportBackground,
 } from "@/lib/export/background";
 import { boardTextureStyle } from "@/lib/canvas/board-textures";
-import { resolvePdfPageSize, type PdfPaperSize } from "@/lib/export/pdf";
+import { resolvePdfPageSize, resolvePrintPdfPagePlacement, type PdfPaperSize, type PdfPageOrientation } from "@/lib/export/pdf";
 import type { ExportFormat, ExportPlan, ExportScope } from "@/lib/export/types";
 import { resolvedFoldSectionCount } from "@/lib/layout/child-group-wrap";
 import { buildHierarchy } from "@/lib/layout/hierarchy";
@@ -170,6 +171,10 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
   const requestedFormat = request.format ?? "png";
   const [format, setFormat] = useState<ExportFormat>(requestedFormat);
   const [rasterPdfFallback, setRasterPdfFallback] = useState(false);
+  const [pdfObjectPages, setPdfObjectPages] = useState(false);
+  const [pageOrder, setPageOrder] = useState<ExportPageOrder>("left-to-right");
+  const [reversePageOrder, setReversePageOrder] = useState(false);
+  const pdfOrientation: PdfPageOrientation = "auto";
   const [scaleChoice, setScaleChoice] = useState<ScaleChoice>("2");
   const [customScale, setCustomScale] = useState(2);
   const [padding, setPadding] = useState(DEFAULT_PADDING);
@@ -190,6 +195,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
   );
   const [pdfPaperSize, setPdfPaperSize] = useState<PdfPaperSize>("letter");
   const [exporting, setExporting] = useState(false);
+  const objectMode = format === "pdf" && pdfObjectPages;
   const abortControllerRef = useRef<AbortController | null>(null);
   const sectionParentNodes = scopeKind === "subtree"
     ? selectedSectionParentNodes
@@ -343,9 +349,12 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
     hierarchyOutputMode === "folds"
     && (hierarchySectionPlan?.folds.length ?? 0) < 2
   ) ? "children" : hierarchyOutputMode;
-  const selectedHierarchySections = effectiveHierarchyOutputMode === "folds"
+  const unorderedHierarchySections = effectiveHierarchyOutputMode === "folds"
     ? selectedHierarchyFolds
     : selectedHierarchyChildSections;
+  const selectedHierarchySections = useMemo(() => format === "pdf"
+    ? orderExportPages(unorderedHierarchySections, pageOrder, reversePageOrder)
+    : unorderedHierarchySections, [format, unorderedHierarchySections, pageOrder, reversePageOrder]);
   const availableHierarchySections = effectiveHierarchyOutputMode === "folds"
     ? hierarchySectionPlan?.folds ?? []
     : hierarchySectionPlan?.sections ?? [];
@@ -353,10 +362,24 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
     ? "fold"
     : "child section";
   const sectionMode = (
-    effectiveHierarchyOutputMode !== "whole"
+    !objectMode && effectiveHierarchyOutputMode !== "whole"
     && (scopeKind === "subtree" || scopeKind === "board")
     && !!hierarchySectionPlan
   );
+  const objectPagePlanning = useMemo(() => {
+    if (!objectMode || !root || !exportScope) return { pages: [], error: null };
+    try {
+      return { pages: resolveObjectPageExportPlan(exportScope, nodes, edges, {
+        padding, order: pageOrder, reverse: reversePageOrder,
+        dom: { root, flowContainer: root, viewport: viewportTransform },
+      }), error: null };
+    } catch (error) {
+      return { pages: [], error: reportPreparationFailure(error) };
+    }
+  }, [objectMode, root, exportScope, nodes, edges, padding, pageOrder, reversePageOrder, viewportTransform]);
+  const outputPages = objectMode ? objectPagePlanning.pages : selectedHierarchySections;
+  const pagedMode = objectMode || sectionMode;
+  const outputItemLabel = objectMode ? "object" : hierarchyOutputItemLabel;
 
   const browserPdf = format === "pdf" && !sectionMode && !rasterPdfFallback;
   const rasterPlanning = useMemo(() => {
@@ -375,10 +398,10 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
   }, [format, requestedScale, resolved.value]);
   const rasterPlan = rasterPlanning.plan;
   const hierarchyRasterPlanning = useMemo(() => {
-    if (!sectionMode || format === "svg") return { plans: [], error: null };
+    if (!pagedMode || browserPdf || format === "svg") return { plans: [], error: null };
     try {
       return {
-        plans: selectedHierarchySections.map((section) =>
+        plans: outputPages.map((section) =>
           createPngExportPlan(section.bounds, requestedScale)),
         error: null,
       };
@@ -390,7 +413,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
           : "Choose a valid export scale greater than zero.",
       };
     }
-  }, [format, requestedScale, sectionMode, selectedHierarchySections]);
+  }, [format, requestedScale, pagedMode, outputPages, browserPdf]);
 
   const boardBackground = useMemo(() => {
     if (!root) return { background: "#ffffff", appearanceBackground: "#ffffff" };
@@ -416,7 +439,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
   };
 
   const fitToSafeSize = () => {
-    const safeScale = sectionMode
+    const safeScale = pagedMode
       ? Math.min(...hierarchyRasterPlanning.plans.map((plan) => plan.effectiveScale))
       : rasterPlan?.effectiveScale;
     if (!safeScale || !Number.isFinite(safeScale)) return;
@@ -426,24 +449,24 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
 
   const submit = async () => {
     if (browserPdf) { await printSelectablePdf(); return; }
-    if (!root || (!sectionMode && !resolved.value)) {
+    if (!root || (!pagedMode && !resolved.value)) {
       toast.error(
-        hierarchySectionPlanning.error?.userMessage
+        objectPagePlanning.error?.userMessage ?? hierarchySectionPlanning.error?.userMessage
         ?? resolved.error?.userMessage
         ?? "The board export area is not ready."
       );
       return;
     }
-    if (sectionMode && selectedHierarchySections.length === 0) {
-      toast.error(`Select at least one hierarchy ${hierarchyOutputItemLabel} to export.`);
+    if (pagedMode && outputPages.length === 0) {
+      toast.error(objectPagePlanning.error?.userMessage ?? `Select at least one ${outputItemLabel} to export.`);
       return;
     }
     if (
       format !== "svg"
-      && (sectionMode ? hierarchyRasterPlanning.plans.length === 0 : !rasterPlan)
+      && (pagedMode ? hierarchyRasterPlanning.plans.length === 0 : !rasterPlan)
     ) {
       toast.error(
-        sectionMode
+        pagedMode
           ? hierarchyRasterPlanning.error ?? "Choose a valid export scale greater than zero."
           : rasterPlanning.error ?? "Choose a valid export scale greater than zero."
       );
@@ -455,10 +478,10 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
     abortControllerRef.current = abortController;
     const toastId = toast.loading(`Preparing ${format.toUpperCase()} export…`);
     try {
-      if (sectionMode) {
+      if (pagedMode) {
         const result = await exportHierarchySections({
           viewport: root,
-          sections: selectedHierarchySections,
+          sections: outputPages,
           format,
           requestedScale,
           filename: request.title || boardTitle,
@@ -468,10 +491,11 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
           appearanceBackground: boardBackground.appearanceBackground,
           viewportTransform,
           pdfPaperSize,
+          pdfOrientation,
           signal: abortController.signal,
           onProgress: (completed, total) => {
             toast.loading(
-              `Preparing ${format.toUpperCase()} ${hierarchyOutputItemLabel} ${completed} of ${total}…`,
+              `Preparing ${format.toUpperCase()} ${outputItemLabel} ${completed} of ${total}…`,
               { id: toastId }
             );
           },
@@ -531,18 +555,26 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
   };
 
   const printSelectablePdf = async () => {
-    if (!root || !resolved.value || sectionMode) return;
+    const target = objectMode ? outputPages[0] : resolved.value && {
+      bounds: resolved.value.bounds,
+      nodeIds: resolved.value.target.renderNodeIds,
+      edgeIds: resolved.value.target.edgeIds,
+    };
+    if (!root || !target || sectionMode) return;
     setExporting(true);
     const controller = new AbortController();
     abortControllerRef.current = controller;
     const toastId = toast.loading("Preparing PDF download...");
     try {
       await downloadBoardPdf({
-        viewport: root, bounds: resolved.value.bounds,
-        nodeIds: resolved.value.target.renderNodeIds, edgeIds: resolved.value.target.edgeIds,
+        viewport: root, bounds: target.bounds,
+        nodeIds: target.nodeIds, edgeIds: target.edgeIds,
         title: request.title || boardTitle, background: exportBackground,
         backgroundTexture: includeBackground ? boardTextureStyle(canvasTexture) : null,
         appearanceBackground: boardBackground.appearanceBackground,
+        pages: objectMode ? outputPages : undefined,
+        pdfPaperSize, pdfOrientation,
+        onProgress: (completed, total) => toast.loading(`Preparing PDF page ${completed} of ${total}…`, { id: toastId }),
         signal: controller.signal,
       });
       toast.success("PDF download started.", { id: toastId });
@@ -559,22 +591,27 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
     close();
   };
 
-  const sectionBounds = sectionMode && selectedHierarchySections.length > 0
+  const sectionBounds = pagedMode && outputPages.length > 0
     ? {
-        width: Math.max(...selectedHierarchySections.map((section) => section.bounds.width)),
-        height: Math.max(...selectedHierarchySections.map((section) => section.bounds.height)),
+        width: Math.max(...outputPages.map((section) => section.bounds.width)),
+        height: Math.max(...outputPages.map((section) => section.bounds.height)),
       }
     : null;
   const bounds = sectionBounds ?? resolved.value?.bounds;
-  const printPage = browserPdf && bounds ? resolvePdfPageSize(bounds.width, bounds.height) : null;
-  const outputWidth = printPage ? printPage.width : sectionMode
+  const printPlacement = browserPdf && pagedMode && bounds
+    ? resolvePrintPdfPagePlacement(bounds.width, bounds.height, pdfPaperSize, pdfOrientation)
+    : null;
+  const printPage = printPlacement
+    ? { width: printPlacement.pageWidth, height: printPlacement.pageHeight }
+    : browserPdf && bounds ? resolvePdfPageSize(bounds.width, bounds.height) : null;
+  const outputWidth = printPage ? printPage.width : pagedMode
     ? format !== "svg"
       ? Math.max(0, ...hierarchyRasterPlanning.plans.map((plan) => plan.outputWidth))
       : sectionBounds ? Math.ceil(sectionBounds.width) : null
     : format !== "svg"
       ? rasterPlan?.outputWidth
       : bounds ? Math.ceil(bounds.width) : null;
-  const outputHeight = printPage ? printPage.height : sectionMode
+  const outputHeight = printPage ? printPage.height : pagedMode
     ? format !== "svg"
       ? Math.max(0, ...hierarchyRasterPlanning.plans.map((plan) => plan.outputHeight))
       : sectionBounds ? Math.ceil(sectionBounds.height) : null
@@ -582,11 +619,11 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
       ? rasterPlan?.outputHeight
       : bounds ? Math.ceil(bounds.height) : null;
   const megapixels = format !== "svg" && !browserPdf
-    ? sectionMode
+    ? pagedMode
       ? hierarchyRasterPlanning.plans.reduce((total, plan) => total + plan.megapixels, 0)
       : rasterPlan?.megapixels
     : null;
-  const activeRasterPlans = browserPdf ? [] : sectionMode ? hierarchyRasterPlanning.plans : rasterPlan ? [rasterPlan] : [];
+  const activeRasterPlans = browserPdf ? [] : pagedMode ? hierarchyRasterPlanning.plans : rasterPlan ? [rasterPlan] : [];
   const activeAdjusted = activeRasterPlans.some((plan) => plan.adjusted);
   const activeEffectiveScale = activeRasterPlans.length > 0
     ? Math.min(...activeRasterPlans.map((plan) => plan.effectiveScale))
@@ -595,11 +632,13 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
     (limiting, plan) => !limiting || plan.effectiveScale < limiting.effectiveScale ? plan : limiting,
     null as ExportPlan | null
   );
-  const preparationError = sectionMode
+  const preparationError = objectMode
+    ? objectPagePlanning.error?.userMessage ?? (browserPdf ? undefined : hierarchyRasterPlanning.error)
+    : sectionMode
     ? hierarchySectionPlanning.error?.userMessage ?? hierarchyRasterPlanning.error
     : resolved.error?.userMessage ?? (browserPdf ? undefined : rasterPlanning.error);
   const canExport = !!root
-    && (sectionMode ? selectedHierarchySections.length > 0 : !!resolved.value)
+    && (pagedMode ? outputPages.length > 0 : !!resolved.value)
     && (browserPdf || format === "svg" || activeRasterPlans.length > 0);
 
   return (
@@ -669,7 +708,11 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
                 );
               })}
             </div>
-            {sectionMode ? (
+            {objectMode ? (
+              <p className="text-[10px] text-muted-foreground">
+                {outputPages.length} object{outputPages.length === 1 ? "" : "s"} · one per page
+              </p>
+            ) : sectionMode ? (
               <p className="text-[10px] text-muted-foreground">
                 {selectedHierarchySections.length} of {availableHierarchySections.length} {
                   hierarchyOutputItemLabel
@@ -694,7 +737,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
             )}
           </section>
 
-          {hierarchySectionPlan && (scopeKind === "subtree" || scopeKind === "board") && (
+          {hierarchySectionPlan && (scopeKind === "subtree" || scopeKind === "board") && (format !== "pdf" || sectionMode) && (
             <section className="space-y-2.5">
               <Label className="text-xs">Hierarchy output</Label>
               {sectionParentNodes.length > 1 && (
@@ -722,7 +765,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
                   </select>
                 </label>
               )}
-              <div
+              {format !== "pdf" && <div
                 className={cn(
                   "grid gap-2",
                   hierarchySectionPlan.folds.length > 1 ? "sm:grid-cols-3" : "grid-cols-2"
@@ -784,7 +827,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
                     {hierarchySectionPlan.sections.length} direct child pages
                   </span>
                 </button>
-              </div>
+              </div>}
               {sectionMode && (
                 <div className="rounded-lg border p-3">
                   <div className="mb-2 flex items-center justify-between gap-3">
@@ -916,17 +959,69 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
             </div>
           </section>
 
+          {format === "pdf" && (
+            <section className="space-y-2.5">
+              <label className="block space-y-1.5 text-xs">
+                <span className="font-medium">PDF pages</span>
+                <select
+                  aria-label="PDF pages"
+                  value={objectMode ? "objects" : sectionMode ? effectiveHierarchyOutputMode : "whole"}
+                  onChange={(event) => {
+                    const mode = event.target.value;
+                    setPdfObjectPages(mode === "objects");
+                    setHierarchyOutputMode(mode === "objects" ? "whole" : mode as HierarchyOutputMode);
+                  }}
+                  className="h-9 w-full rounded-md border border-border bg-background px-2 outline-none focus:border-primary"
+                >
+                  <option value="whole">Continuous board</option>
+                  <option value="objects">One object per page</option>
+                  {hierarchySectionPlan && (scopeKind === "board" || scopeKind === "subtree") && <>
+                    {hierarchySectionPlan.folds.length > 1 && <option value="folds">One fold per page</option>}
+                    <option value="children">One child section per page</option>
+                  </>}
+                </select>
+              </label>
+              {objectMode && <p className="text-[10px] text-muted-foreground">
+                Each object gets its own page. Tables, frames, and parents with their children stay together.
+              </p>}
+              {pagedMode && <>
+                <label className="block space-y-1.5 text-xs">
+                  <span className="font-medium">Page order</span>
+                  <select
+                    aria-label="Page order"
+                    value={pageOrder}
+                    onChange={(event) => setPageOrder(event.target.value as ExportPageOrder)}
+                    className="h-9 w-full rounded-md border border-border bg-background px-2 outline-none focus:border-primary"
+                  >
+                    <option value="left-to-right">Left to right, then down</option>
+                    <option value="top-to-bottom">Top to bottom, then right</option>
+                  </select>
+                </label>
+                <label className="flex items-center gap-2 text-xs">
+                  <input type="checkbox" checked={reversePageOrder} onChange={(event) => setReversePageOrder(event.target.checked)} />
+                  Reverse page order
+                </label>
+                <div className="rounded-lg border bg-muted/20 p-3">
+                  <p className="mb-2 text-[10px] font-medium">Page preview · {outputPages.length} pages</p>
+                  <ol aria-label="PDF page preview" className="max-h-32 list-decimal space-y-1 overflow-y-auto pl-5 text-[10px]">
+                    {outputPages.map((page) => <li key={page.id}>{page.label}</li>)}
+                  </ol>
+                </div>
+              </>}
+            </section>
+          )}
+
           {!sectionMode && format === "pdf" && (
             <section className="space-y-2 rounded-lg border p-3" aria-label="Selectable PDF">
-              <p className="text-xs font-semibold">Download a continuous PDF</p>
+              <p className="text-xs font-semibold">{objectMode ? "Download a PDF with separate object pages" : "Download a continuous PDF"}</p>
               <p className="text-xs text-muted-foreground">Export PDF downloads the file directly. Text and simple shapes stay vector; glows and some effects may be images. The board is processed by our server to create the PDF.</p>
               <p className="text-[10px] text-muted-foreground">Vector text has no resolution setting. Choose the image fallback below to set its pixel resolution or export without signing in.</p>
               <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={rasterPdfFallback} disabled={exporting} onChange={event => setRasterPdfFallback(event.target.checked)} />Use image-based PDF fallback with searchable text</label>
-              <p className="text-[10px] text-muted-foreground">Original text is included for searching and copying. Very long boards are scaled proportionally to fit one custom page.</p>
+              <p className="text-[10px] text-muted-foreground">Original text is included for searching and copying. {objectMode ? "Each object is fitted to its own printable page." : "Very long boards are scaled proportionally to fit one custom page."}</p>
               <p className="text-[10px] text-muted-foreground">PDF preserves your selected fonts. For device fonts, Chrome or Edge may ask for local font access; only the required font files are sent with this export. If a font cannot be embedded, choose image PDF to keep its appearance. Fonts are never silently replaced.</p>
             </section>
           )}
-          {sectionMode && format === "pdf" && (
+          {pagedMode && format === "pdf" && (
             <section className="space-y-2.5">
               <Label className="text-xs">Print paper</Label>
               <div className="grid grid-cols-2 gap-2" role="group" aria-label="PDF paper size">
@@ -952,7 +1047,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
                 ))}
               </div>
               <p className="text-[9px] text-muted-foreground">
-                Each {hierarchyOutputItemLabel} is fitted to its own page; portrait or landscape is chosen automatically. Text remains searchable and copyable.
+                Each {outputItemLabel} is fitted to its own page; portrait or landscape is chosen automatically. Text remains searchable and copyable.
               </p>
             </section>
           )}
@@ -1062,14 +1157,14 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
             </div>
             {preparationError ? (
               <p className="text-xs text-destructive" role="alert">{preparationError}</p>
-            ) : sectionMode && selectedHierarchySections.length === 0 ? (
+            ) : pagedMode && outputPages.length === 0 ? (
               <p className="text-xs text-destructive" role="alert">
-                Select at least one hierarchy {hierarchyOutputItemLabel}.
+                Select at least one {outputItemLabel}.
               </p>
             ) : bounds && outputWidth && outputHeight ? (
               <div className="grid grid-cols-2 gap-x-5 gap-y-2 text-[11px]">
                 <span className="text-muted-foreground">
-                  {sectionMode ? `Largest ${hierarchyOutputItemLabel}` : "Content"}
+                  {pagedMode ? `Largest ${outputItemLabel}` : "Content"}
                 </span>
                 <span className="text-right font-medium">{formatDimension(bounds.width)} × {formatDimension(bounds.height)}</span>
                 <span className="text-muted-foreground">Scale</span>
@@ -1077,25 +1172,27 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
                   {browserPdf ? "Vector text" : format !== "svg" && activeEffectiveScale ? formatScale(activeEffectiveScale) : "Vector"}
                 </span>
                 <span className="text-muted-foreground">
-                  {browserPdf ? "Custom page" : sectionMode ? "Largest image" : format === "pdf" ? "Embedded image" : "Output"}
+                  {browserPdf ? pagedMode ? "Print paper" : "Custom page" : pagedMode ? "Largest image" : format === "pdf" ? "Embedded image" : "Output"}
                 </span>
                 <span className="text-right font-medium">
-                  {outputWidth.toLocaleString()} × {outputHeight.toLocaleString()}{browserPdf ? " pt" : format === "pdf" ? " px" : ""}
+                  {browserPdf && pagedMode
+                    ? `${pdfPaperSize === "letter" ? "Letter" : "A4"} · auto orientation`
+                    : `${outputWidth.toLocaleString()} × ${outputHeight.toLocaleString()}${browserPdf ? " pt" : format === "pdf" ? " px" : ""}`}
                 </span>
                 {megapixels !== null && megapixels !== undefined && (
                   <>
                     <span className="text-muted-foreground">
-                      {sectionMode ? "Combined pixels" : "Pixels"}
+                      {pagedMode ? "Combined pixels" : "Pixels"}
                     </span>
                     <span className="text-right font-medium">{megapixels.toFixed(1)} MP</span>
                   </>
                 )}
                 <span className="text-muted-foreground">Status</span>
                 <span className={cn("text-right font-semibold", activeAdjusted ? "text-amber-600" : "text-emerald-600")}>
-                  {sectionMode
+                  {pagedMode
                     ? format === "pdf"
-                      ? `${selectedHierarchySections.length} page${selectedHierarchySections.length === 1 ? "" : "s"} · ${pdfPaperSize === "letter" ? "Letter" : "A4"}`
-                      : `${selectedHierarchySections.length} separate ${format.toUpperCase()} file${selectedHierarchySections.length === 1 ? "" : "s"}`
+                      ? `${outputPages.length} page${outputPages.length === 1 ? "" : "s"} · ${pdfPaperSize === "letter" ? "Letter" : "A4"}`
+                      : `${outputPages.length} separate ${format.toUpperCase()} file${outputPages.length === 1 ? "" : "s"}`
                     : format === "svg"
                       ? "Vector · no canvas limit"
                       : format === "pdf"
@@ -1108,7 +1205,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
             )}
             {activeAdjusted && limitingRasterPlan && (
               <div className="mt-3 rounded-lg bg-amber-500/10 p-3 text-[10px] leading-relaxed text-amber-800 dark:text-amber-200">
-                {sectionMode ? `At least one selected ${hierarchyOutputItemLabel} is` : "This content is"} too large for {formatScale(limitingRasterPlan.requestedScale)} {format.toUpperCase()} export. It will export at the safe {formatScale(limitingRasterPlan.effectiveScale)} scale, with the largest constrained image producing {limitingRasterPlan.outputWidth.toLocaleString()} × {limitingRasterPlan.outputHeight.toLocaleString()} pixels.
+                {pagedMode ? `At least one selected ${outputItemLabel} is` : "This content is"} too large for {formatScale(limitingRasterPlan.requestedScale)} {format.toUpperCase()} export. It will export at the safe {formatScale(limitingRasterPlan.effectiveScale)} scale, with the largest constrained image producing {limitingRasterPlan.outputWidth.toLocaleString()} × {limitingRasterPlan.outputHeight.toLocaleString()} pixels.
                 <div className="mt-2 flex flex-wrap gap-2">
                   <Button type="button" variant="outline" size="sm" className="h-7 text-[10px]" onClick={fitToSafeSize}>
                     Fit to safe {format.toUpperCase()} size
@@ -1127,8 +1224,8 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
             {format === "pdf" && (
               <p className="mt-3 flex items-center gap-2 rounded-lg bg-blue-500/10 p-2 text-[10px] text-blue-700 dark:text-blue-200">
                 <Link2 className="h-3.5 w-3.5" />
-                {sectionMode
-                  ? `Each selected ${hierarchyOutputItemLabel} is fitted to its own printable page; chart links remain clickable.`
+                {pagedMode
+                  ? `Each selected ${outputItemLabel} is fitted to its own printable page; chart links remain clickable.`
                   : "Links in chart text remain clickable in the PDF."}
               </p>
             )}
@@ -1152,8 +1249,10 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
             <Button className="max-sm:flex-1" onClick={() => void submit()} disabled={exporting || !canExport}>
               {exporting
                 ? "Exporting…"
-                : sectionMode
-                  ? `Export ${selectedHierarchySections.length} ${hierarchyOutputItemLabel}${selectedHierarchySections.length === 1 ? "" : "s"}`
+                : pagedMode
+                  ? format === "pdf"
+                    ? `Export ${outputPages.length} page${outputPages.length === 1 ? "" : "s"}`
+                    : `Export ${outputPages.length} ${outputItemLabel}${outputPages.length === 1 ? "" : "s"}`
                   : `Export ${format.toUpperCase()}`}
             </Button>
           </div>

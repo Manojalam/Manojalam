@@ -51,6 +51,16 @@ test("rejects unexpected pagination rather than hiding additional pages", async 
   await assert.rejects(addPdfSourceText(await original.save(), []), /one PDF page/);
 });
 
+test("native multipage source mapping requires the exact planned page count", async () => {
+  const original = await PDFDocument.create();
+  original.addPage([792, 612]); original.addPage([612, 792]);
+  const bytes = await original.save();
+  await assert.rejects(addPdfSourceTextPages(bytes, [{ pageIndex: 0, words: [] }], { expectedPageCount: 1 }), /expected 1 PDF page/);
+  await assert.rejects(addPdfSourceTextPages(bytes, [], { expectedPageCount: 3 }), /expected 3 PDF page/);
+  const result = await PDFDocument.load(await addPdfSourceTextPages(bytes, [{ pageIndex: 0, words: [] }, { pageIndex: 1, words: [] }], { expectedPageCount: 2, neutralizeExistingText: true }));
+  assert.deepEqual(result.getPages().map(page => page.getSize()), [{ width: 792, height: 612 }, { width: 612, height: 792 }]);
+});
+
 test("PDF.js extracts intact searchable Sanskrit from multiple source fonts", async () => {
   const original = await PDFDocument.create(); original.addPage([600, 14400]);
   const words = Array.from({ length: 260 }, (_, index) => ({

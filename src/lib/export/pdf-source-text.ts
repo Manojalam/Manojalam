@@ -12,6 +12,8 @@ export interface PdfSourceTextOptions {
   /** Replace native extraction mappings throughout the document. Use for shaped
    * Chromium artwork, not raster PDFs or documents with other searchable text. */
   neutralizeExistingText?: boolean;
+  /** Fail closed if CSS printing created an unexpected blank or overflow page. */
+  expectedPageCount?: number;
 }
 
 // TextDecoder("latin1") uses Windows-1252, which changes binary content-stream
@@ -150,6 +152,9 @@ export async function addPdfSourceTextPages(
   options: PdfSourceTextOptions = {},
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.load(bytes);
+  if (options.expectedPageCount !== undefined && doc.getPageCount() !== options.expectedPageCount) {
+    throw new Error(`The board did not fit on the expected ${options.expectedPageCount} PDF page(s).`);
+  }
   if (options.neutralizeExistingText) neutralizeNativeText(doc);
   addSourcePages(doc, pages);
   return doc.save();

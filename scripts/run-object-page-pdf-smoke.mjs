@@ -1,0 +1,217 @@
+// Disposable guest boards only; native PDF requests run through the real renderer
+// via a test-page bridge, without changing the application's authentication.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { gunzipSync } from 'node:zlib';
+import ts from 'typescript';
+import puppeteer from 'puppeteer-core';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { PDFDocument, PDFDict, PDFName } from 'pdf-lib';
+
+const base = process.env.BOARD_TEST_URL ?? 'http://localhost:3106';
+const executablePath = process.env.BOARD_TEST_BROWSER ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+process.env.PDF_CHROMIUM_EXECUTABLE_PATH ??= executablePath;
+const output = path.resolve('tmp/pdfs/object-page-smoke');
+const runtime = path.join(output, 'runtime');
+fs.mkdirSync(runtime, { recursive: true });
+for (const name of ['pdf-source-text', 'server-pdf']) {
+  const source = fs.readFileSync(`src/lib/export/${name}.ts`, 'utf8').replaceAll('"./pdf-source-text"', '"./pdf-source-text.mjs"');
+  fs.writeFileSync(path.join(runtime, `${name}.mjs`), ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+  }).outputText);
+}
+const { renderBoardPdf } = await import(pathToFileURL(path.join(runtime, 'server-pdf.mjs')));
+const browser = await puppeteer.launch({ executablePath, headless: true, protocolTimeout: 120_000 });
+const page = await browser.newPage();
+browser.on('targetcreated', target => { if (target.type() === 'page' && target !== page.target()) void target.page().then(extra => extra?.close()).catch(() => {}); });
+page.setDefaultTimeout(30_000);
+const errors = [];
+const reports = [];
+let nativeRequests = 0;
+let currentName = 'setup';
+page.on('pageerror', error => errors.push(error.message));
+await page.setRequestInterception(true);
+page.on('request', request => {
+  const url = request.url();
+  if (url.startsWith('data:') || url.startsWith('blob:') || new URL(url).origin === new URL(base).origin) void request.continue();
+  else void request.abort('blockedbyclient');
+});
+await page.exposeFunction('__renderSmokePdf', async zipped => {
+  nativeRequests++;
+  const html = gunzipSync(Buffer.from(zipped)).toString('utf8');
+  fs.writeFileSync(path.join(output, `${currentName}.html`), html);
+  return Array.from(await renderBoardPdf(html));
+});
+await page.evaluateOnNewDocument(() => {
+  const originalFetch = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (new URL(url, location.href).pathname !== '/api/export-pdf') return originalFetch(input, init);
+    const body = input instanceof Request && !init?.body ? await input.arrayBuffer() : await new Response(init?.body).arrayBuffer();
+    const bytes = await window.__renderSmokePdf(Array.from(new Uint8Array(body)));
+    return new Response(new Uint8Array(bytes), { status: 200, headers: { 'content-type': 'application/pdf' } });
+  };
+  const originalClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () {
+    if (this.download.toLowerCase().endsWith('.pdf')) {
+      window.__downloadedPdf = originalFetch(this.href).then(response => response.arrayBuffer()).then(buffer => Array.from(new Uint8Array(buffer)));
+    } else originalClick.call(this);
+  };
+});
+
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const shape = (id, x, y, text, fillColor, extra = {}) => ({
+  id, type: 'shape', position: { x, y }, style: { width: 400, height: 150 }, data: {
+    text, richText: `<p>${text}</p>`, shapeType: 'rectangle', fontFamily: 'Noto Serif Devanagari', fontSize: 24,
+    fillColor, fillOpacity: 1, borderColor: '#334155', borderWidth: 2, autoSizeMode: 'fixed', ...extra,
+  },
+});
+async function seed(folded = false) {
+  const id = folded ? 'guest-object-pages-folds' : 'guest-object-pages';
+  const first = shape('first', 60, 80, 'आदिः', '#dbeafe', { richText: '<p><a href="https://example.com/first">आदिः</a></p><p>क्षत्रियः ज्ञानम्</p>' });
+  const table = { id: 'table', type: 'table', position: { x: 850, y: 80 }, style: { width: 420, height: 220 }, data: {
+    text: 'तालिका', fontFamily: 'Noto Serif Devanagari', fontSize: 24, textColor: '#111827', fillColor: '#fef3c7', fillOpacity: 1,
+    table: { columns: [{ id: 'col', name: 'तालिका', width: 420 }], rows: [
+      { id: 'row1', cells: ['पठति'], richCells: { col: '<p><a href="https://example.com/table">पठति</a></p>' } },
+      { id: 'row2', cells: ['लिखति'] },
+    ] },
+  } };
+  const root = shape('hierarchy', 60, 650, 'समूहः', '#dcfce7', {
+    layoutMode: 'matrix', childOrder: ['child1', 'child2'], matrixSizingMode: 'children', matrixLeafWidth: 280,
+    matrixLeafHeight: 90, matrixLeafGap: 5, matrixBorderFillGaps: true, matrixBorderColor: '#64748b', layoutAutoFill: false,
+  });
+  const children = ['उपदेशः प्रथमः', 'उपदेशः द्वितीयः'].map((text, index) => shape(`child${index + 1}`, 280, 650 + index * 95, text, '#dcfce7', {
+    parentId: 'hierarchy', matrixRootId: 'hierarchy', childOrder: [], layoutAutoFill: false,
+    ...(index === 0 ? { richText: `<p><a href="https://example.com/hierarchy">${text}</a></p>` } : {}),
+  }));
+  let nodes = [first, table, root, ...children, shape('last', 850, 650, 'अन्तिमः', '#fce7f3')];
+  let edges = children.map(child => ({ id: `e-${child.id}`, source: 'hierarchy', target: child.id, type: 'branch' }));
+  if (folded) {
+    nodes = [shape('foldroot', 60, 100, 'सूत्राणि', '#ffffff', {
+      layoutMode: 'matrix', childOrder: ['group1', 'group2'], matrixSizingMode: 'children', matrixLeafWidth: 300,
+      matrixLeafHeight: 85, matrixLeafGap: 5, layoutFoldCount: 2, matrixFoldRootMode: 'divided', matrixBorderFillGaps: true, matrixBorderColor: '#64748b', layoutAutoFill: false,
+    })];
+    for (let group = 1; group <= 2; group++) {
+      nodes.push(shape(`group${group}`, 60, 180, group === 1 ? 'प्रथमवर्गः' : 'द्वितीयवर्गः', '#ffffff', {
+        parentId: 'foldroot', matrixRootId: 'foldroot', childOrder: [`leaf${group}a`, `leaf${group}b`], layoutAutoFill: false,
+      }));
+      for (const suffix of ['a', 'b']) nodes.push(shape(`leaf${group}${suffix}`, 280, 180, `${group === 1 ? 'पूर्वम्' : 'परम्'} ${suffix === 'a' ? 'भूवादयो धातवः' : 'कर्तरि शप्'}`, '#ffffff', {
+        parentId: `group${group}`, matrixRootId: 'foldroot', childOrder: [], layoutAutoFill: false,
+      }));
+    }
+    edges = nodes.filter(node => node.data.parentId).map(node => ({ id: `e-${node.id}`, source: node.data.parentId, target: node.id, type: 'branch' }));
+  }
+  await page.evaluate(async ({ id, nodes, edges }) => {
+    const request = indexedDB.open('manojalam-guest-boards', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('boards', { keyPath: 'id' });
+    const db = await new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('boards', 'readwrite'); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      tx.objectStore('boards').put({ id, title: 'Object page PDF regression', storageMode: 'local', accessRole: 'owner', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), content: {
+        nodes, edges, settings: {}, viewport: { x: 20, y: 20, zoom: .65 },
+      } });
+    }); db.close();
+  }, { id, nodes, edges });
+  await page.goto(`${base}/app/boards/${id}`, { waitUntil: 'networkidle0' });
+  await page.bringToFront();
+  await page.waitForSelector(folded ? '[data-matrix-repeated-cell]' : '[data-id="last"]');
+  await page.evaluate(() => document.fonts.ready); await pause(500);
+}
+
+async function geometry() {
+  return page.$$eval('.react-flow__node', nodes => nodes.map(node => [node.dataset.id, node.style.transform, node.style.width, node.style.height]).sort((a, b) => a[0].localeCompare(b[0])));
+}
+async function inspectPdf(bytes, expected, native) {
+  if (native) {
+    const structure = await PDFDocument.load(bytes);
+    const fonts = structure.context.enumerateIndirectObjects().map(([, value]) => value instanceof PDFDict ? (value.get(PDFName.of('BaseFont')) ?? value.get(PDFName.of('FontName')))?.toString() ?? '' : '');
+    assert.ok(fonts.some(name => name.replaceAll('-', '').includes('NotoSerifDevanagari')), 'Native visible Sanskrit retains its embedded font');
+  }
+  const task = getDocument({ data: new Uint8Array(bytes) });
+  try {
+    const pdf = await task.promise;
+    assert.equal(pdf.numPages, expected.length, 'One page for each logical object, with no blank pages');
+    const pages = [];
+    for (let index = 1; index <= pdf.numPages; index++) {
+      const sheet = await pdf.getPage(index);
+      const text = (await sheet.getTextContent()).items.map(item => 'str' in item ? item.str + (item.hasEOL ? ' ' : '') : '').join('').replace(/\s+/g, ' ').trim();
+      const links = (await sheet.getAnnotations()).filter(annotation => annotation.url).map(annotation => annotation.url);
+      assert.ok(text.includes(expected[index - 1]), `Page ${index} has expected object ${expected[index - 1]}: ${text}`);
+      for (const marker of ['आदिः', 'तालिका', 'समूहः', 'अन्तिमः']) if (marker !== expected[index - 1]) assert.ok(!text.includes(marker), `Page ${index} excludes other logical object ${marker}`);
+      assert.ok(!/Move object|React Flow|Select an object/.test(text), 'Editor controls are absent');
+      assert.ok(!text.includes('\u0000') && !text.includes('\u200b'), 'Search/copy has no spurious hidden glyphs');
+      if (expected[index - 1] === 'आदिः') { assert.ok(text.includes('क्षत्रियः ज्ञानम्')); assert.ok(links.includes('https://example.com/first')); }
+      if (expected[index - 1] === 'तालिका') { assert.ok(text.includes('पठति') && text.includes('लिखति')); assert.ok(links.includes('https://example.com/table')); }
+      if (expected[index - 1] === 'समूहः') { assert.ok(text.includes('उपदेशः प्रथमः') && text.includes('उपदेशः द्वितीयः')); assert.ok(links.includes('https://example.com/hierarchy')); }
+      pages.push({ text, links, width: sheet.view[2] - sheet.view[0], height: sheet.view[3] - sheet.view[1] });
+    }
+    return pages;
+  } finally { await task.destroy(); }
+}
+
+async function exportPages({ name, order = 'left-to-right', reverse = false, fallback = false, mode = 'objects', scope = 'Whole board', expected }) {
+  currentName = name;
+  const native = !fallback && mode === 'objects';
+  console.log(`CHECK ${name}`);
+  const before = await geometry(); const requestCount = nativeRequests;
+  await page.evaluate(() => { window.__downloadedPdf = null; });
+  await page.locator('button::-p-text(Export)').click();
+  await page.locator('[role="menuitem"]::-p-text(Visual board or selection)').click();
+  await page.locator('[aria-label="Export file format"] button::-p-text(PDF)').click();
+  await page.locator(`[aria-label="Export content scope"] button::-p-text(${scope})`).click();
+  await page.select('[aria-label="PDF pages"]', mode);
+  await page.select('[aria-label="Page order"]', order);
+  assert.equal(await page.$('[aria-label="PDF orientation"]'), null, 'Page order does not expose an unrelated orientation control');
+  if (reverse) await page.locator('label::-p-text(Reverse page order)').click();
+  if (fallback) await page.locator('label::-p-text(Use image-based PDF fallback)').click();
+  if (mode === 'objects') {
+    const preview = await page.$$eval('[aria-label="PDF page preview"] li', rows => rows.map(row => row.textContent));
+    assert.equal(preview.length, expected.length, 'The preview lists every logical object');
+    expected.forEach((marker, index) => assert.ok(preview[index].includes(marker), `Preview page ${index + 1} matches the requested order`));
+  }
+  await page.$eval('[role="dialog"]', dialog => {
+    const buttons = Array.from(dialog.querySelectorAll('button')).filter(button => /^Export\s/.test(button.textContent.trim()) && !button.disabled);
+    if (buttons.length !== 1) throw new Error(`Expected one export action, found ${buttons.map(button => button.textContent).join(', ')}`);
+    buttons[0].click();
+  });
+  await page.waitForFunction(() => !!window.__downloadedPdf, { timeout: 120_000 });
+  const bytes = new Uint8Array(await page.evaluate(() => window.__downloadedPdf));
+  fs.writeFileSync(path.join(output, `${name}.pdf`), bytes);
+  assert.equal(nativeRequests - requestCount, native ? 1 : 0, 'Native object pages reach the real renderer; image and fold exports remain local');
+  const pages = await inspectPdf(bytes, expected, native);
+  assert.ok(pages.every(page => Math.abs(Math.min(page.width, page.height) - 612) < 1
+    && Math.abs(Math.max(page.width, page.height) - 792) < 1), 'Each object fits one automatically oriented Letter sheet');
+  assert.deepEqual(await geometry(), before, 'Export does not mutate source canvas geometry');
+  reports.push({ name, pages, byteLength: bytes.length, native });
+  if (await page.$('[role="dialog"]')) await page.locator('[role="dialog"] button::-p-text(Cancel)').click();
+  await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
+  console.log(`PASS ${name}: ${pages.length} searchable pages, ${native ? 'native fonts, ' : ''}ordered content, unchanged canvas`);
+  return pages;
+}
+
+try {
+  await page.setViewport({ width: 1700, height: 1100 });
+  await page.goto(base, { waitUntil: 'networkidle0' });
+  await seed();
+  await exportPages({ name: 'objects-left-to-right', expected: ['आदिः', 'तालिका', 'समूहः', 'अन्तिमः'] });
+  await exportPages({ name: 'objects-top-to-bottom', order: 'top-to-bottom', expected: ['आदिः', 'समूहः', 'तालिका', 'अन्तिमः'] });
+  await exportPages({ name: 'objects-reverse', reverse: true, expected: ['अन्तिमः', 'समूहः', 'तालिका', 'आदिः'] });
+  await exportPages({ name: 'objects-image-fallback', fallback: true, expected: ['आदिः', 'तालिका', 'समूहः', 'अन्तिमः'] });
+  await page.$eval('[data-id="first"]', element => element.click());
+  await exportPages({ name: 'objects-selection', scope: 'Selection', expected: ['आदिः'] });
+  await seed(true);
+  const forward = await exportPages({ name: 'folds-forward', mode: 'folds', expected: ['प्रथमवर्गः', 'द्वितीयवर्गः'] });
+  const reversed = await exportPages({ name: 'folds-reverse', mode: 'folds', reverse: true, expected: ['द्वितीयवर्गः', 'प्रथमवर्गः'] });
+  assert.deepEqual(reversed.map(page => page.text), forward.map(page => page.text).reverse(), 'Reverse preserves each fold and changes only page order');
+  assert.deepEqual(errors, [], 'No uncaught application errors');
+  console.log(`PASS ${reports.length} actual PDF exports covering objects, tables, hierarchies, folds, order, selection, Sanskrit, and links`);
+} catch (error) {
+  await page.screenshot({ path: path.join(output, 'failure.png') }).catch(() => {});
+  console.error((await page.evaluate(() => document.body.innerText).catch(() => '')).slice(-5000));
+  throw error;
+} finally {
+  fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ reports, errors }, null, 2));
+  await browser.close();
+}

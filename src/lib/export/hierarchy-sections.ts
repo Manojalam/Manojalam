@@ -35,7 +35,7 @@ import type { ExportBounds } from "./types";
 export interface HierarchySectionExport {
   id: string;
   index: number;
-  kind: "child" | "fold";
+  kind: "child" | "fold" | "object";
   label: string;
   childIds: string[];
   nodeIds: string[];
