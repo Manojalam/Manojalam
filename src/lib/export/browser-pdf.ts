@@ -1,19 +1,64 @@
 import { prepareReactFlowDomSvg, DOM_EXPORT_EDITOR_UI_SELECTORS, type PrepareDomExportSvgOptions } from "./dom-renderer";
-import { resolvePdfPageSize } from "./pdf";
+import { resolvePdfPageSize, resolvePrintPdfPagePlacement, type PdfPageOrientation, type PdfPaperSize } from "./pdf";
 import { documentFontFaces } from "./resources";
 import { firstFontFamily } from "./portable-fonts";
 import { readLocalPdfFonts, type LocalFontData } from "./local-fonts";
+import type { ExportBounds } from "./types";
 
-/** Browser printing must receive HTML, not an image containing foreignObject. */
-export function createBrowserPdfDocument(source: string, width: number, height: number, title = "Board") {
-  const page = resolvePdfPageSize(width, height);
+export interface DownloadBoardPdfPage {
+  bounds: ExportBounds;
+  nodeIds: readonly string[];
+  edgeIds: readonly string[];
+}
+
+export interface DownloadBoardPdfOptions extends PrepareDomExportSvgOptions {
+  /** Omit for the existing continuous, naturally sized page. */
+  pages?: readonly DownloadBoardPdfPage[];
+  pdfPaperSize?: PdfPaperSize;
+  pdfOrientation?: PdfPageOrientation;
+  onProgress?: (completed: number, total: number) => void;
+}
+
+export interface BrowserPdfPageSource { source: string; width: number; height: number }
+
+function printableContent(doc: Document, source: string) {
   const parsed = new DOMParser().parseFromString(source, "image/svg+xml");
   const wrapper = parsed.querySelector("svg > foreignObject > div");
   if (!wrapper || parsed.querySelector("parsererror")) throw new Error("The printable board could not be prepared.");
+  const content = doc.createElement("div");
+  content.append(doc.importNode(wrapper, true));
+  // Exported user content must remain inert even in a same-origin print frame.
+  content.querySelectorAll("script,iframe,object,embed,base,meta,link").forEach(node => node.remove());
+  content.querySelectorAll("*").forEach(element => {
+    for (const attribute of Array.from(element.attributes)) {
+      if (/^on/i.test(attribute.name) || attribute.name === "contenteditable" || attribute.name === "autofocus") element.removeAttribute(attribute.name);
+    }
+  });
+  return content;
+}
+
+function printDocument(title: string) {
   const doc = document.implementation.createHTMLDocument(title);
   const charset = doc.createElement("meta");
   charset.setAttribute("charset", "utf-8");
   doc.head.append(charset);
+  return doc;
+}
+
+function printStyleSheet(doc: Document, css: string): CSSStyleSheet {
+  const parsingStyle = doc.createElement("style");
+  parsingStyle.textContent = css;
+  const sheet = typeof CSSStyleSheet !== "undefined" && typeof CSSStyleSheet.prototype.replaceSync === "function"
+    ? new CSSStyleSheet() : parsingStyle.sheet;
+  if (!sheet) throw new Error("The styles could not be prepared for PDF export.");
+  if (typeof sheet.replaceSync === "function") sheet.replaceSync(css);
+  return sheet;
+}
+
+/** Browser printing must receive HTML, not an image containing foreignObject. */
+export function createBrowserPdfDocument(source: string, width: number, height: number, title = "Board") {
+  const page = resolvePdfPageSize(width, height);
+  const doc = printDocument(title);
   const style = doc.createElement("style");
   const scale = page.pointsPerPixel / 0.75;
   style.textContent = `
@@ -26,19 +71,100 @@ export function createBrowserPdfDocument(source: string, width: number, height: 
   doc.head.append(style);
   const sheet = doc.createElement("div");
   sheet.id = "board-print-sheet";
-  const content = doc.createElement("div");
+  const content = printableContent(doc, source);
   content.id = "board-print-content";
-  content.append(doc.importNode(wrapper, true));
-  // Exported user content must remain inert even in a same-origin print frame.
-  content.querySelectorAll("script,iframe,object,embed,base,meta,link").forEach(node => node.remove());
-  content.querySelectorAll("*").forEach(element => {
-    for (const attribute of Array.from(element.attributes)) {
-      if (/^on/i.test(attribute.name) || attribute.name === "contenteditable" || attribute.name === "autofocus") element.removeAttribute(attribute.name);
-    }
-  });
   sheet.append(content);
   doc.body.append(sheet);
   return { html: "<!doctype html>" + doc.documentElement.outerHTML, ...page };
+}
+
+/** Each sheet remains real HTML/SVG so Chromium retains shaped vector text and links. */
+export function createBrowserPdfPagesDocument(
+  pages: readonly BrowserPdfPageSource[],
+  title = "Board",
+  paperSize: PdfPaperSize = "letter",
+  orientation: PdfPageOrientation = "auto",
+) {
+  if (!pages.length) throw new RangeError("Select at least one object for PDF export.");
+  const placements = pages.map(page => resolvePrintPdfPagePlacement(page.width, page.height, paperSize, orientation, 24));
+  const doc = printDocument(title);
+  const style = doc.createElement("style");
+  style.textContent = `
+    @page { margin: 0; }
+    html, body { margin: 0; padding: 0; }
+    *, *::before, *::after { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    .board-print-page { position: relative; overflow: hidden; break-inside: avoid; break-after: page; }
+    .board-print-page:last-child { break-after: auto; }
+    .board-print-page-content { position: absolute; transform-origin: 0 0; }
+    ${placements.map((page, index) => `@page boardPage${index} { size: ${page.pageWidth}pt ${page.pageHeight}pt; margin: 0; }`).join("\n")}
+  `;
+  doc.head.append(style);
+  const sheets = doc.createElement("div");
+  sheets.id = "board-print-sheet";
+  const fontFaces = new Set<string>();
+  pages.forEach((page, index) => {
+    const placement = placements[index];
+    const sheet = doc.createElement("section");
+    sheet.className = "board-print-page";
+    sheet.setAttribute("data-board-print-page", String(index));
+    sheet.style.cssText = `page:boardPage${index};width:${placement.pageWidth / .75}px;height:${placement.pageHeight / .75}px;`;
+    const content = printableContent(doc, page.source);
+    content.className = "board-print-page-content";
+    content.style.cssText = `left:${placement.imageX / .75}px;top:${placement.imageY / .75}px;width:${page.width}px;height:${page.height}px;transform:scale(${placement.pointsPerPixel / .75});`;
+    // SVG paint-server IDs are document-wide. Repeated object decorations must
+    // not accidentally reference the first page's gradient, clip or mask.
+    const ids = new Map<string, string>();
+    content.querySelectorAll("svg [id]").forEach(element => {
+      const id = element.id;
+      if (id) { const next = `pdf-page-${index}-${id}`; ids.set(id, next); element.id = next; }
+    });
+    const rewritePaintReferences = (value: string) => value.replace(/url\(\s*(["']?)#([^)'"\s]+)\1\s*\)/g, (original, quote: string, id: string) => ids.has(id) ? `url(${quote}#${ids.get(id)}${quote})` : original);
+    content.querySelectorAll("*").forEach(element => {
+      for (const attribute of Array.from(element.attributes)) {
+        const value = rewritePaintReferences(attribute.value);
+        if (value !== attribute.value) element.setAttribute(attribute.name, value);
+        else if ((attribute.name === "href" || attribute.name === "xlink:href") && element.namespaceURI === "http://www.w3.org/2000/svg" && ids.has(value.slice(1)) && value.startsWith("#")) element.setAttribute(attribute.name, `#${ids.get(value.slice(1))}`);
+      }
+      if (element.localName === "style") {
+        const css = rewritePaintReferences(element.textContent ?? "");
+        const sheet = printStyleSheet(doc, css);
+        // Export font faces share a style block with editor-neutralizing rules.
+        // Deduplicate individual exact declarations, including weight/range,
+        // so one large embedded font is not sent once for every object page.
+        for (let ruleIndex = sheet.cssRules.length - 1; ruleIndex >= 0; ruleIndex--) {
+          const rule = sheet.cssRules[ruleIndex];
+          if (rule.type !== 5 /* FONT_FACE_RULE */) continue;
+          if (fontFaces.has(rule.cssText)) sheet.deleteRule(ruleIndex);
+          else fontFaces.add(rule.cssText);
+        }
+        if (element.closest("svg")) {
+          // Inline SVG style selectors are global in an HTML print document.
+          // Keep page 2's .painted/!important rules from repainting page 1.
+          const escapeId = (value: string) => typeof CSS !== "undefined" && CSS.escape ? CSS.escape(value) : value.replace(/([^a-zA-Z0-9_-])/g, "\\$1");
+          const scopeRules = (rules: CSSRuleList) => {
+            for (const rule of Array.from(rules)) {
+              if ("selectorText" in rule) {
+                const styleRule = rule as CSSStyleRule;
+                let selector = styleRule.selectorText;
+                for (const [id, next] of ids) {
+                  const escaped = escapeId(id).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                  selector = selector.replace(new RegExp(`#${escaped}(?![\\w-])`, "g"), `#${escapeId(next)}`);
+                }
+                styleRule.selectorText = `:where([data-board-print-page="${index}"]) :is(${selector})`;
+              }
+              if ("cssRules" in rule) scopeRules((rule as CSSGroupingRule).cssRules);
+            }
+          };
+          scopeRules(sheet.cssRules);
+        }
+        element.textContent = Array.from(sheet.cssRules, rule => rule.cssText).join("\n");
+      }
+    });
+    sheet.append(content);
+    sheets.append(sheet);
+  });
+  doc.body.append(sheets);
+  return { html: "<!doctype html>" + doc.documentElement.outerHTML, placements };
 }
 
 function abortable<T>(work: Promise<T>, signal?: AbortSignal, timeout = 30_000): Promise<T> {
@@ -77,9 +203,11 @@ export async function waitForBrowserPdfResources(doc: Document, signal?: AbortSi
   if (failedFonts.length) throw new Error("A required font could not be loaded. Retry before exporting Sanskrit text.");
 }
 
-export async function downloadBoardPdf(options: PrepareDomExportSvgOptions) {
-  const nodeIds = options.nodeIds ? Array.from(options.nodeIds) : undefined;
-  const edgeIds = options.edgeIds ? new Set(options.edgeIds) : undefined;
+export async function downloadBoardPdf(options: DownloadBoardPdfOptions) {
+  if (options.pages?.length === 0) throw new RangeError("Select at least one object for PDF export.");
+  const pages = options.pages?.map(page => ({ ...page, bounds: { ...page.bounds }, nodeIds: [...page.nodeIds], edgeIds: [...page.edgeIds] }));
+  const nodeIds = pages ? [...new Set(pages.flatMap(page => page.nodeIds))] : options.nodeIds ? Array.from(options.nodeIds) : undefined;
+  const edgeIds = pages ? new Set(pages.flatMap(page => page.edgeIds)) : options.edgeIds ? new Set(options.edgeIds) : undefined;
   const webFonts = new Set(documentFontFaces([]).map(face => face.family));
   const needed = new Set<string>();
   const walker = document.createTreeWalker(options.viewport, NodeFilter.SHOW_TEXT);
@@ -99,10 +227,18 @@ export async function downloadBoardPdf(options: PrepareDomExportSvgOptions) {
   const fontWindow = window as Window & { queryLocalFonts?: () => Promise<LocalFontData[]> };
   const localFontFaces = await readLocalPdfFonts(needed, fontWindow.queryLocalFonts?.bind(window));
   await waitForBrowserPdfResources(document, options.signal, options.viewport);
-  const prepared = await prepareReactFlowDomSvg({ ...options, nodeIds, localFontFaces, preserveNativeEffects: true, portableFonts: true, strictFontEmbedding: true });
-  if (nodeIds?.some(id => !prepared.includedNodeIds.includes(id))) throw new Error("Some board objects are still rendering. Retry in a moment.");
-  if (prepared.assets.warnings.length) throw new Error("Some board fonts or images could not be prepared. Retry or use the image PDF fallback.");
-  const output = createBrowserPdfDocument(prepared.source, prepared.width, prepared.height, options.title);
+  const preparedPages: BrowserPdfPageSource[] = [];
+  for (const [index, target] of (pages ?? [{ bounds: options.bounds, nodeIds, edgeIds: edgeIds ? [...edgeIds] : undefined }]).entries()) {
+    options.signal?.throwIfAborted();
+    const prepared = await prepareReactFlowDomSvg({ ...options, ...target, localFontFaces, preserveNativeEffects: true, portableFonts: true, strictFontEmbedding: true });
+    if (target.nodeIds?.some(id => !prepared.includedNodeIds.includes(id))) throw new Error("Some board objects are still rendering. Retry in a moment.");
+    if (prepared.assets.warnings.length) throw new Error("Some board fonts or images could not be prepared. Retry or use the image PDF fallback.");
+    preparedPages.push(prepared);
+    options.onProgress?.(index + 1, pages?.length ?? 1);
+  }
+  const output = pages
+    ? createBrowserPdfPagesDocument(preparedPages, options.title, options.pdfPaperSize, options.pdfOrientation)
+    : createBrowserPdfDocument(preparedPages[0].source, preparedPages[0].width, preparedPages[0].height, options.title);
   const source = new Blob([output.html]);
   if (source.size > 40_000_000) throw new Error("This board is too large for vector PDF. Use the image PDF fallback.");
   const compressed = await new Response(source.stream().pipeThrough(new CompressionStream("gzip"))).blob();
