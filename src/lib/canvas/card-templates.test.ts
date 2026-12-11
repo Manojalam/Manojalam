@@ -11,7 +11,7 @@ import { DOMParser as ProseMirrorParser, DOMSerializer } from "@tiptap/pm/model"
 import { parseHTML } from "linkedom";
 import { TemplateRowCollapse } from "./template-row-collapse";
 import { ParagraphLayout } from "./paragraph-layout";
-import { repeatCardSectionRow, clearTemplateValues, expandedCardRows, insertCardRowRepeat, cardSections, cardTemplateNodeData, detachCardTemplateData, newHomeworkTemplate, normalizeCardTemplates, renderCardSections, renderCardTemplate, savedHomeworkTemplate } from "./card-templates";
+import { repeatCardSectionRow, clearTemplateValues, expandedCardRows, insertCardRowRepeat, cardSections, cardSectionsFromText, cardTemplateNodeData, detachCardTemplateData, newHomeworkTemplate, normalizeCardTemplates, renderCardSections, renderCardTemplate, savedHomeworkTemplate } from "./card-templates";
 
 test("template paragraph typography survives editor round trips independently of object defaults", () => {
   const template = newHomeworkTemplate("paragraph-basis");
@@ -27,6 +27,8 @@ test("template paragraph typography survives editor round trips independently of
   assert.equal(doc.child(0).attrs.templateFontSize, "15px");
   assert.equal(doc.child(1).attrs.templateFontSize, "15px");
   assert.equal(doc.child(1).attrs.paragraphIndent, 2);
+  assert.equal(doc.child(0).attrs.firstLineIndent, 0);
+  assert.equal(doc.child(1).attrs.firstLineIndent, 0);
   const output = document.getElementById("output")!;
   output.setAttribute("style", "font-size: 60px");
   output.appendChild(DOMSerializer.fromSchema(schema).serializeFragment(doc.content, { document: document as unknown as Document }) as unknown as Node);
@@ -625,3 +627,67 @@ test("typing defaults are not paragraph overrides, but intentional formatting is
   assert.equal(valueParagraphOverrides("line-height: 1.5; padding-left: 0em", "line-height: 1.5; padding-left: 0px"), "");
   assert.equal(valueParagraphOverrides("line-height: 2; padding-left: 3em", "line-height: 1.5"), "line-height: 2; padding-left: 3em");
 });
+
+function withTemplateDom(run: (parse: (html: string) => Document) => void) {
+  const previous = globalThis.DOMParser;
+  const parse = (html: string) => parseHTML(`<html><head></head><body>${html}</body></html>`).document as unknown as Document;
+  globalThis.DOMParser = class {
+    parseFromString(html: string) { return parse(html); }
+  } as unknown as typeof DOMParser;
+  try { run(parse); }
+  finally {
+    if (previous) globalThis.DOMParser = previous;
+    else delete (globalThis as { DOMParser?: typeof DOMParser }).DOMParser;
+  }
+}
+
+test("retyping an empty field inherits template fonts, marks and row layout without local overrides", () => withTemplateDom(() => {
+  const template = newHomeworkTemplate("retype");
+  Object.assign(template.rows[0], { indent: 2, lineSpacing: 1.75, textAlign: "center" });
+  Object.assign(template.rows[0].fields[0], { fontFamily: "Noto Serif Devanagari", fontSize: 28, bold: true, italic: true, underline: true });
+  const empty: CardSection[] = [{ id: "first", values: { question: { text: "" } }, extraRows: [] }];
+  const typed = renderCardTemplate(template, { question: { text: "भवति" } }).richText;
+  const captured = cardSectionsFromText(template, empty, typed);
+  const value = captured[0].values.question;
+  assert.equal(value.text, "भवति");
+  assert.doesNotMatch(value.richText ?? "", /style=|<(strong|em|u)\b/);
+  assert.equal(value.paragraphStyle, undefined);
+  assert.deepEqual(empty[0].values, { question: { text: "" } });
+  // Later template changes still govern this value; typing did not freeze its size.
+  template.rows[0].fields[0].fontSize = 32;
+  assert.match(renderCardSections(template, captured).richText, /font-size: 32px/);
+}));
+
+test("new text in an empty repeated field retains its section identity and no inherited style overrides", () => withTemplateDom(() => {
+  const template = newHomeworkTemplate("repeat-typing");
+  const before: CardSection[] = [
+    { id: "one", values: { answer: { text: "first answer" } }, extraRows: [], rowRepeats: [{ id: "copy", rowId: "answer_row", newLine: true, values: {} }] },
+    { id: "two", values: { answer: { text: "other section" } }, extraRows: [] },
+  ];
+  const visible = structuredClone(before);
+  visible[0].rowRepeats![0].values.answer = { text: "प्रत्ययः" };
+  const captured = cardSectionsFromText(template, before, renderCardSections(template, visible).richText);
+  assert.equal(captured[0].values.answer.text, "first answer");
+  assert.equal(captured[1].values.answer.text, "other section");
+  const repeated = captured[0].rowRepeats![0].values.answer;
+  assert.equal(repeated.text, "प्रत्ययः");
+  assert.doesNotMatch(repeated.richText ?? "", /style=/);
+  assert.equal(repeated.paragraphStyle, undefined);
+  assert.equal(captured[0].values.question, undefined);
+}));
+
+test("intentional formatting on a newly typed field is preserved while inherited defaults are removed", () => withTemplateDom(parse => {
+  const template = newHomeworkTemplate("local-format");
+  const body = parse(renderCardTemplate(template, { question: { text: "धातुः" } }).richText).body;
+  const field = body.querySelector<HTMLElement>("[data-field-instance]")!;
+  field.style.fontSize = "40px";
+  field.innerHTML = "<strong>धातुः</strong>";
+  field.closest("p")!.style.lineHeight = "2";
+  const captured = cardSectionsFromText(template, [{ id: "first", values: {}, extraRows: [] }], body.innerHTML);
+  const value = captured[0].values.question;
+  assert.equal(value.text, "धातुः");
+  assert.match(value.richText ?? "", /font-size:\s*40px/);
+  assert.match(value.richText ?? "", /<strong>/);
+  assert.doesNotMatch(value.richText ?? "", /color:/);
+  assert.equal(value.paragraphStyle, "line-height: 2");
+}));

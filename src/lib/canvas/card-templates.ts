@@ -223,7 +223,7 @@ export function renderCardTemplate(template: BoardCardTemplate, values: CardFiel
     const rowKey = escapeHtml(JSON.stringify([sectionId, row.id]));
     const parent = row.collapseParentId && template.rows.slice(0, template.rows.indexOf(row)).find(candidate => candidate.id === row.collapseParentId && candidate.collapsible);
     const collapse = ` data-template-row="${rowKey}"${row.collapsible ? ` data-template-collapsible="true" data-template-collapsed="${row.collapsedByDefault === true}"` : ""}${parent ? ` data-template-parent="${escapeHtml(JSON.stringify([sectionId, parent.id]))}"` : ""}`;
-    return `<p${collapse} style="${textStyle} text-align: ${row.textAlign || "left"}; white-space: pre-wrap; padding-left: ${row.indent}em; line-height: ${row.lineSpacing ?? template.style.lineSpacing}; ${localParagraph}">${fields}</p>`;
+    return `<p${collapse} style="${textStyle} text-align: ${row.textAlign || "left"}; white-space: pre-wrap; padding-left: ${row.indent}em; text-indent: 0em; line-height: ${row.lineSpacing ?? template.style.lineSpacing}; ${localParagraph}">${fields}</p>`;
   }).join("") + filledExtraRows.map(row => `<p style="${textStyle} text-align: left; white-space: pre-wrap; line-height: ${template.style.lineSpacing}"><span style="${textStyle}">${escapeHtml(row).replace(/\r?\n/g, "<br>")}</span></p>`).join("");
   const text = paragraphs.map(entries => entries.map(({ row, values }) => fieldEntries(row, values).map(({ value }) => value?.text ?? "").join("")).join("")).concat(filledExtraRows).join("\n");
   return { richText, text };
@@ -310,6 +310,15 @@ export function cardSectionsFromText(template: BoardCardTemplate, sections: Card
   const inputFields = template.rows.flatMap(row => templateInputFields(row.fields)).filter(field => field.kind !== "constant");
   const withoutParagraphOverrides = (values: CardFieldValues): CardFieldValues => Object.fromEntries(Object.entries(values).map(([id, value]) => [id, { ...value, paragraphStyle: undefined }]));
   const defaults = new DOMParser().parseFromString(sections.map(section => renderCardTemplate(template, withoutParagraphOverrides(section.values), section.extraRows, section.rowRepeats?.map(repeat => ({ ...repeat, values: withoutParagraphOverrides(repeat.values) })), section.id).richText).join(""), "text/html").body;
+  let definitionDefaults: HTMLElement | undefined;
+  const defaultFieldStyle = (fieldId: string): HTMLElement | undefined => {
+    // Empty fields are absent from rendered defaults. Retyping one still
+    // inherits its template typography, rather than creating local formatting.
+    definitionDefaults ??= new DOMParser().parseFromString(renderCardTemplate(template,
+      Object.fromEntries(inputFields.map(field => [field.id, { text: "x" }]))).richText, "text/html").body;
+    return Array.from(definitionDefaults.querySelectorAll<HTMLElement>("[data-field-label]"))
+      .find(span => span.dataset.fieldLabel === fieldId);
+  };
   for (const section of next) for (const entry of [{ id: "", values: section.values }, ...(section.rowRepeats ?? [])]) {
     for (const field of inputFields) {
       const key = JSON.stringify([section.id, entry.id, field.id]);
@@ -319,11 +328,12 @@ export function cardSectionsFromText(template: BoardCardTemplate, sections: Card
       const selector = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>("[data-field-instance]")).filter(span => span.dataset.fieldInstance === key && !span.parentElement?.closest("[data-field-instance]"));
       const fragments = selector(body), original = selector(defaults)[0];
       if (!fragments.length && !original) continue;
+      const inherited = original ?? defaultFieldStyle(field.id);
       const local = fragments.map(fragment => {
         const clone = fragment.cloneNode(true) as HTMLElement;
         for (const element of [clone, ...Array.from(clone.querySelectorAll<HTMLElement>("span"))]) {
           for (const attribute of Array.from(element.attributes)) if (attribute.name.startsWith("data-field-")) element.removeAttribute(attribute.name);
-          if (original) for (const property of Array.from(element.style)) if (element.style.getPropertyValue(property) === original.style.getPropertyValue(property)) element.style.removeProperty(property);
+          if (inherited) for (const property of Array.from(element.style)) if (element.style.getPropertyValue(property) === inherited.style.getPropertyValue(property)) element.style.removeProperty(property);
           if (!element.getAttribute("style")) element.removeAttribute("style");
         }
         // TipTap moves bold/italic/link marks outside the label span. Keep those local marks.
@@ -347,7 +357,7 @@ export function cardSectionsFromText(template: BoardCardTemplate, sections: Card
         return { html: result, paragraph: fragment.closest("p") };
       });
       const richText = inlineValueHtml(local.map((item, index) => (index && item.paragraph !== local[index - 1].paragraph ? "<br>" : "") + item.html).join(""));
-      const paragraph = fragments[0]?.closest("p"), baseParagraph = original?.closest("p");
+      const paragraph = fragments[0]?.closest("p"), baseParagraph = inherited?.closest("p");
       const paragraphStyle = valueParagraphOverrides(paragraph?.getAttribute("style") || "", baseParagraph?.getAttribute("style") || "");
       entry.values[field.id] = { ...entry.values[field.id], text: templateValueText(richText), richText, paragraphStyle: paragraphStyle || undefined };
     }
