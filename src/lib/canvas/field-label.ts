@@ -1,6 +1,39 @@
 import { Extension } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
-import type { Mark } from "@tiptap/pm/model";
+import type { Mark, Node as ProseMirrorNode } from "@tiptap/pm/model";
+
+const FIELD_IDENTITY_ATTRIBUTES = ["fieldInstance", "fieldLabel", "fieldOwner", "fieldName"] as const;
+type FieldIdentity = Record<(typeof FIELD_IDENTITY_ATTRIBUTES)[number], unknown>;
+
+function fieldIdentity(marks: readonly Mark[]): FieldIdentity | undefined {
+  const mark = marks.find(mark => mark.type.name === "textStyle");
+  if (!mark?.attrs.fieldInstance) return undefined;
+  return Object.fromEntries(FIELD_IDENTITY_ATTRIBUTES.map(key => [key, mark.attrs[key] ?? null])) as FieldIdentity;
+}
+
+function sameField(a: FieldIdentity | undefined, b: FieldIdentity | undefined): boolean {
+  return !!a && !!b && FIELD_IDENTITY_ATTRIBUTES.every(key => a[key] === b[key]);
+}
+
+/** Only an unambiguous destination may lend its identity to external pasted text. */
+function replacedField(doc: ProseMirrorNode, from: number, to: number): FieldIdentity | undefined {
+  if (!doc.resolve(from).parent.inlineContent || !doc.resolve(from).sameParent(doc.resolve(to))) return undefined;
+  if (from === to) {
+    const position = doc.resolve(from);
+    const left = position.nodeBefore?.isText ? fieldIdentity(position.nodeBefore.marks) : undefined;
+    const right = position.nodeAfter?.isText ? fieldIdentity(position.nodeAfter.marks) : undefined;
+    return sameField(left, right) ? left : undefined;
+  }
+  let identity: FieldIdentity | undefined;
+  let mixed = false;
+  doc.nodesBetween(from, to, node => {
+    if (!node.isText) return;
+    const current = fieldIdentity(node.marks);
+    if (!current || (identity && !sameField(identity, current))) mixed = true;
+    identity ??= current;
+  });
+  return mixed ? undefined : identity;
+}
 
 /** Labels are inline metadata, so clipboard slices retain them even across paragraphs. */
 export const FieldLabel = Extension.create({
@@ -8,12 +41,12 @@ export const FieldLabel = Extension.create({
   addProseMirrorPlugins() {
     return [new Plugin({
       appendTransaction(transactions, _oldState, state) {
-        if (!state.selection.empty) return null;
         // Once the last character disappears there is no inline node left to
         // carry its identity. Keep its marks for the next keystroke instead of
         // inheriting the neighbouring prefix/field at the collapsed cursor.
         let pending: { position: number; marks: readonly Mark[] } | undefined;
         const repairs: { from: number; to: number; mark: Mark }[] = [];
+        const pastedFields: { from: number; to: number; identity: FieldIdentity }[] = [];
         for (const transaction of transactions) {
           transaction.steps.forEach((step, index) => {
             const map = step.getMap();
@@ -22,10 +55,30 @@ export const FieldLabel = Extension.create({
               repair.from = map.map(repair.from, 1);
               repair.to = map.map(repair.to, -1);
             }
-            if (transaction.getMeta("uiEvent") === "paste" || transaction.getMeta("uiEvent") === "drop") return;
+            for (const repair of pastedFields) {
+              repair.from = map.map(repair.from, 1);
+              repair.to = map.map(repair.to, -1);
+            }
             map.forEach((from, to, nextFrom, nextTo) => {
               const doc = transaction.docs[index];
               const after = transaction.docs[index + 1] ?? transaction.doc;
+              if (transaction.getMeta("uiEvent") === "paste" || transaction.getMeta("uiEvent") === "drop") {
+                if (nextFrom === nextTo) return;
+                const identity = replacedField(doc, from, to)
+                  ?? (from === to && doc === _oldState.doc && _oldState.selection.empty && _oldState.selection.from === from
+                    ? fieldIdentity(_oldState.storedMarks ?? []) : undefined);
+                if (!identity) return;
+                let alreadyLabeled = false;
+                after.nodesBetween(nextFrom, nextTo, node => {
+                  const attrs = node.marks.find(mark => mark.type.name === "textStyle")?.attrs;
+                  if (attrs && FIELD_IDENTITY_ATTRIBUTES.some(key => attrs[key])) alreadyLabeled = true;
+                });
+                // Internal field copies keep their own labels. External rich
+                // text keeps its formatting, but belongs to the field replaced.
+                if (!alreadyLabeled) pastedFields.push({ from: nextFrom, to: nextTo, identity });
+                return;
+              }
+              if (!state.selection.empty) return;
               if (from === to || !doc.resolve(from).parent.inlineContent || !doc.resolve(from).sameParent(doc.resolve(to))) return;
               const beforeText = doc.textBetween(from, to, "", "\ufffc");
               const afterText = after.textBetween(nextFrom, nextTo, "", "\ufffc");
@@ -69,6 +122,17 @@ export const FieldLabel = Extension.create({
           });
         }
         const result = state.tr;
+        for (const repair of pastedFields) {
+          if (repair.from >= repair.to) continue;
+          result.doc.nodesBetween(repair.from, repair.to, (node, position) => {
+            if (!node.isText) return;
+            const textStyle = node.marks.find(mark => mark.type.name === "textStyle");
+            const markType = state.schema.marks.textStyle;
+            if (!markType) return;
+            result.addMark(Math.max(position, repair.from), Math.min(position + node.nodeSize, repair.to),
+              markType.create({ ...textStyle?.attrs, ...repair.identity }));
+          });
+        }
         for (const repair of repairs) {
           if (repair.from >= repair.to) continue;
           result.doc.nodesBetween(repair.from, repair.to, (node, position) => {

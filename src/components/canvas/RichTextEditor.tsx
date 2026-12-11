@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { useEditor, EditorContent } from "@tiptap/react";
 import { sutraMeaningFontSize } from "@/lib/canvas/sutra-meaning-size";
 import { sutraOccurrences } from "@/lib/canvas/sutra-occurrences";
-import { Extension, Mark, mergeAttributes, type Editor, type EditorOptions, type Command } from "@tiptap/core";
+import { Extension, Mark, createDocument, mergeAttributes, type Editor, type EditorOptions, type Command } from "@tiptap/core";
 import { ParagraphLayout, PARAGRAPH_FIELDS, PARAGRAPH_KEYS, paragraphValue, adjustParagraphIndent } from "@/lib/canvas/paragraph-layout";
 import { TemplateTextRole } from "@/lib/canvas/template-text-role";
 import { templateInputFields } from "@/lib/canvas/card-templates";
@@ -30,6 +30,7 @@ import type { InlineTextFormatDetail, InlineTextFormatSnapshot, SampleLabel } fr
 import { useUIStore } from "@/store/ui-store";
 import { useCanvasStore } from "@/store/canvas-store";
 import { RichTextContentSync, textEditingSessions } from "@/lib/canvas/text-editing-session";
+import { sameRichTextDocument } from "@/lib/canvas/rich-text-document-sync";
 import {
   measureRichTextElement,
   textMeasurementFontsReady,
@@ -1371,8 +1372,13 @@ export function RichTextEditor({
       if (editor.isDestroyed) return;
       const nextContent = initialContent || "";
       if (!contentSyncRef.current.shouldApply(nextContent, editor.getHTML(), editor.view.composing)) return;
+      // Templates normalize HTML when echoing an edit. Replacing an equivalent
+      // document would erase the stored field marks after its last letter is
+      // deleted, so the next keystroke could belong to the neighbouring field.
+      const nextDocument = createDocument(nextContent, editor.schema, RICH_TEXT_PARSE_OPTIONS);
+      if (sameRichTextDocument(nextDocument, editor.state.doc)) return;
       const previousSelection = editor.state.selection;
-      editor.commands.setContent(nextContent, { emitUpdate: false, parseOptions: RICH_TEXT_PARSE_OPTIONS });
+      editor.commands.setContent(nextDocument.content, { emitUpdate: false, parseOptions: RICH_TEXT_PARSE_OPTIONS });
       if (editable) {
         const maximumPosition = Math.max(1, editor.state.doc.content.size);
         editor.commands.setTextSelection({
