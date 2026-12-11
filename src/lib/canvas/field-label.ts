@@ -1,6 +1,19 @@
 import { Extension } from "@tiptap/core";
+import { TextStyle } from "@tiptap/extension-text-style";
 import { Plugin } from "@tiptap/pm/state";
 import type { Mark, Node as ProseMirrorNode } from "@tiptap/pm/model";
+
+/** Field ownership is meaningful even when a run inherits all its typography. */
+export const FieldTextStyle = TextStyle.extend({
+  priority: 1001,
+  parseHTML() {
+    return [
+      { tag: "span[data-field-instance]", getAttrs: element => element.hasAttribute("style") ? false : {} },
+      { tag: "span[data-field-label]", getAttrs: element => element.hasAttribute("style") ? false : {} },
+      ...(this.parent?.() ?? []),
+    ];
+  },
+});
 
 const FIELD_IDENTITY_ATTRIBUTES = ["fieldInstance", "fieldLabel", "fieldOwner", "fieldName"] as const;
 type FieldIdentity = Record<(typeof FIELD_IDENTITY_ATTRIBUTES)[number], unknown>;
