@@ -1,4 +1,4 @@
-import { valueParagraphOverrides } from "./template-value-html";
+import { decorateTemplateValue, inlineValueHtml, refreshEditedTemplate, valueParagraphOverrides } from "./template-value-html";
 import { removeAppliedTemplateData } from "./remove-applied-template";
 import { hiddenTemplateRows } from "./template-row-collapse";
 import { placeTemplateField } from "./template-field-order";
@@ -690,4 +690,147 @@ test("intentional formatting on a newly typed field is preserved while inherited
   assert.match(value.richText ?? "", /<strong>/);
   assert.doesNotMatch(value.richText ?? "", /color:/);
   assert.equal(value.paragraphStyle, "line-height: 2");
+}));
+
+test("long repeated cards index field identities once while retaining edits and deleted rows", () => withTemplateDom(parse => {
+  const template = newHomeworkTemplate("long-card");
+  const values = (index: number) => ({ answer: { text: `भवति ${index}` }, sutram: { text: "हलन्त्यम्", href: "https://example.com/sutra" }, example: { text: "उपदेशे अन्त्यं व्यञ्जनम्" } });
+  const sections: CardSection[] = [{ id: "one", values: values(0), extraRows: [], rowRepeats: Array.from({ length: 79 }, (_, index) => ({ id: `repeat${index}`, rowId: "answer_row", newLine: true, values: values(index + 1) })) }];
+  const body = parse(renderCardSections(template, sections).richText).body;
+  const fields = Array.from(body.querySelectorAll<HTMLElement>("[data-field-instance]"));
+  const field = (repeat: string, id: string) => fields.find(span => span.dataset.fieldInstance === JSON.stringify(["one", repeat, id]))!;
+  field("repeat20", "answer").innerHTML = "<strong>भवतः</strong>";
+  field("repeat20", "answer").style.fontSize = "34px";
+  field("repeat50", "answer").closest("p")!.remove();
+  const source = body.innerHTML;
+  let documentScans = 0;
+  globalThis.DOMParser = class {
+    parseFromString(html: string) {
+      const document = parse(html);
+      const query = document.body.querySelectorAll.bind(document.body);
+      document.body.querySelectorAll = ((selector: string) => {
+        if (selector === "[data-field-instance]") documentScans++;
+        return query(selector);
+      }) as typeof document.body.querySelectorAll;
+      return document;
+    }
+  } as unknown as typeof DOMParser;
+  const captured = cardSectionsFromText(template, sections, source);
+  assert.ok(documentScans <= 8, `one edit must not rescan the whole card per field (${documentScans} scans)`);
+  assert.equal(captured[0].rowRepeats![20].values.answer.text, "भवतः");
+  assert.match(captured[0].rowRepeats![20].values.answer.richText!, /<strong>भवतः<\/strong>/);
+  assert.match(captured[0].rowRepeats![20].values.answer.richText!, /font-size:\s*34px/);
+  assert.ok(captured[0].deletedRowIds?.includes("repeat50"));
+  assert.equal(captured[0].rowRepeats![21].values.answer.text, "भवति 22");
+  assert.equal(captured[0].rowRepeats![21].values.sutram.href, "https://example.com/sutra");
+  assert.equal(sections[0].rowRepeats![20].values.answer.text, "भवति 21", "capture does not mutate prior history");
+}));
+
+test("plain formatted values skip decoration parsing while nested spans keep identity and defaults", () => withTemplateDom(parse => {
+  const attributes = { "data-field-instance": '["one","","answer"]', "data-field-label": "answer" };
+  const style = "color: #166534; font-size: 22px; font-family: Noto Serif Devanagari";
+  let parses = 0;
+  globalThis.DOMParser = class { parseFromString(html: string) { parses++; return parse(html); } } as unknown as typeof DOMParser;
+  for (const content of ["भवति", "अ &amp; ब &lt; ग", "<strong><em>भवति</em></strong>", '<a href="https://example.com/?a=1&amp;b=2">हलन्त्यम्</a>', "प्रथमः<br>द्वितीयः", "<mark style=\"background-color: yellow\">उत्तरम्</mark>"]) {
+    const expected = parse(`<span style="${style}">${content}</span>`).body.firstElementChild!.innerHTML;
+    const actual = decorateTemplateValue(content, attributes, style);
+    assert.equal(parse(actual).body.innerHTML, parse(expected).body.innerHTML, "rendered content and formatting remain identical");
+  }
+  assert.equal(parses, 0, "no nested span means there is no decoration work");
+  const decorated = parse(decorateTemplateValue('<strong><span style="font-size: 32px">उत्तरम्</span></strong>', attributes, style)).body;
+  const span = decorated.querySelector<HTMLElement>("span")!;
+  assert.equal(parses, 1);
+  assert.equal(span.dataset.fieldInstance, attributes["data-field-instance"]);
+  assert.equal(span.style.fontSize, "32px");
+  assert.equal(span.style.color, "#166534");
+  assert.equal(span.style.fontFamily, "Noto Serif Devanagari");
+}));
+
+test("cloned equivalent table cards reuse rendering and content or style updates invalidate it", () => withTemplateDom(parse => {
+  let parses = 0;
+  globalThis.DOMParser = class { parseFromString(html: string) { parses++; return parse(html); } } as unknown as typeof DOMParser;
+  const template = newHomeworkTemplate("cached-card");
+  const sections: CardSection[] = [{ id: "one", values: { answer: { text: "भवति", richText: '<span style="font-size: 32px">भवति</span>' } }, extraRows: [] }];
+  const rendered = renderCardSections(template, sections);
+  const initialParses = parses;
+  assert.ok(initialParses > 0);
+  assert.deepEqual(renderCardSections(structuredClone(template), structuredClone(sections)), rendered);
+  assert.equal(parses, initialParses, "normalizing/cloning a table must not render all its unchanged cells again");
+  sections[0].values.answer = { text: "भवतः" };
+  assert.equal(renderCardSections(template, sections).text, "भवतः");
+  template.rows[1].fields[0].fontSize = 40;
+  assert.match(renderCardSections(template, sections).richText, /font-size: 40px/);
+  sections.push({ id: "two", values: { answer: { text: "भवन्ति" } }, extraRows: [] });
+  assert.equal(renderCardSections(template, sections).text, "भवतः\n\nभवन्ति");
+}));
+
+test("cached inline values stay sanitized and fresh while template typography can change", () => withTemplateDom(parse => {
+  let parses = 0;
+  globalThis.DOMParser = class { parseFromString(html: string) { parses++; return parse(html); } } as unknown as typeof DOMParser;
+  const input = '<span><strong onclick="alert(1)">भवति</strong><script>alert(1)</script><a href="javascript:alert(1)">क</a></span>';
+  const safe = inlineValueHtml(input);
+  assert.doesNotMatch(safe, /script|onclick|javascript|alert/);
+  for (let count = 0; count < 10; count++) assert.equal(inlineValueHtml(input), safe);
+  assert.equal(parses, 1, "identical input is sanitized once");
+  assert.match(inlineValueHtml(input.replace("भवति", "भवतः")), /भवतः/);
+  assert.equal(parses, 2, "a changed value cannot reuse stale sanitized text");
+  const template = newHomeworkTemplate("sanitize-style");
+  const values = { answer: { text: "भवति", richText: "<span><strong>भवति</strong></span>" } };
+  let rendered = parse(renderCardTemplate(template, values).richText);
+  assert.equal(rendered.querySelector<HTMLElement>("strong")!.closest("span")!.style.fontSize, "22px");
+  template.rows[1].fields[0].fontSize = 40;
+  rendered = parse(renderCardTemplate(template, values).richText);
+  assert.equal(rendered.querySelector<HTMLElement>("strong")!.closest("span")!.style.fontSize, "40px", "cached values still receive the current template defaults");
+}));
+
+test("refreshing one sidebar value does not rescan every field in a long edited card", () => withTemplateDom(parse => {
+  const baseline = Array.from({ length: 100 }, (_, index) => `<p data-template-row="row${index}"><span data-field-instance="answer${index}">भवति ${index}</span><span data-field-instance="source${index}"><a href="https://example.com/${index}">हलन्त्यम्</a></span></p>`).join("");
+  const authored = baseline.replace("भवति 10", "<em>भवति 10</em>");
+  const generated = baseline.replace("भवति 70", "भवतः 70");
+  let documentScans = 0;
+  globalThis.DOMParser = class {
+    parseFromString(html: string) {
+      const document = parse(html);
+      const query = document.body.querySelectorAll.bind(document.body);
+      document.body.querySelectorAll = ((selector: string) => {
+        if (selector === "[data-field-instance]") documentScans++;
+        return query(selector);
+      }) as typeof document.body.querySelectorAll;
+      return document;
+    }
+  } as unknown as typeof DOMParser;
+  const result = refreshEditedTemplate(authored, baseline, generated);
+  assert.ok(documentScans <= 6, `one changed value must not cause full-card scans per field (${documentScans})`);
+  const body = parse(result).body;
+  assert.equal(body.querySelector('[data-field-instance="answer70"]')!.textContent, "भवतः 70");
+  assert.equal(body.querySelector('[data-field-instance="answer10"] em')!.textContent, "भवति 10");
+  assert.equal(body.querySelectorAll("[data-field-instance]").length, 200);
+  assert.equal(body.querySelector('[data-field-instance="source70"] a')!.getAttribute("href"), "https://example.com/70");
+}));
+
+test("refresh indexes follow sequential field and whole paragraph insertions", () => withTemplateDom(parse => {
+  const field = (key: string, text: string) => `<span data-field-instance="${key}">${text}</span>`;
+  const baseline = `<p>${field("a", "A")}</p><p>${field("c", "C")}</p>`;
+  const authored = `<p>My note: <strong>${field("a", "A")}</strong></p><p>${field("c", "C")}</p>`;
+  const generated = `<p>${field("f", "F")}${field("a", "A")}${field("b", "B")}</p><p>${field("d", "D")}${field("e", "E")}</p><p>${field("c", "C")}</p>`;
+  const body = parse(refreshEditedTemplate(authored, baseline, generated)).body;
+  assert.deepEqual(Array.from(body.querySelectorAll("[data-field-instance]")).map(span => span.getAttribute("data-field-instance")), ["f", "a", "b", "d", "e", "c"]);
+  assert.equal(body.querySelectorAll("p").length, 3, "new multi-field paragraph is inserted only once");
+  assert.match(body.firstElementChild!.textContent!, /My note:/);
+  assert.equal(body.querySelector('[data-field-instance="a"]')!.parentElement!.tagName, "STRONG");
+  assert.equal(body.querySelector('[data-field-instance="f"]')!.parentElement!.tagName, "P", "new fields do not inherit the adjacent field's wrapper");
+  assert.equal(body.querySelector('[data-field-instance="b"]')!.parentElement!.tagName, "P");
+}));
+
+test("refresh indexes remove or replace all split fragments without losing neighbors", () => withTemplateDom(parse => {
+  const field = (key: string, text: string) => `<span data-field-instance="${key}">${text}</span>`;
+  const baseline = `<p>${field("a", "Old answer")}${field("b", "Neighbor")}</p>`;
+  const authored = `<p><strong>${field("a", "Old ")}</strong><em>${field("a", "answer")}</em>${field("b", "Neighbor")}</p>`;
+  const replaced = parse(refreshEditedTemplate(authored, baseline, `<p>${field("a", "नवीनम्")}${field("b", "Neighbor")}</p>`)).body;
+  assert.equal(replaced.querySelectorAll('[data-field-instance="a"]').length, 1);
+  assert.equal(replaced.querySelector('[data-field-instance="a"]')!.textContent, "नवीनम्");
+  assert.equal(replaced.querySelector('[data-field-instance="b"]')!.textContent, "Neighbor");
+  const removed = parse(refreshEditedTemplate(authored, baseline, `<p>${field("b", "Neighbor")}</p>`)).body;
+  assert.equal(removed.querySelectorAll('[data-field-instance="a"]').length, 0);
+  assert.equal(removed.querySelector('[data-field-instance="b"]')!.textContent, "Neighbor");
 }));

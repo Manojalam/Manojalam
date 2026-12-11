@@ -42,7 +42,7 @@ export class RichTextContentSync {
     this.echoes.push(html);
   }
 
-  shouldApply(html: string, currentHtml: string, composing: boolean): boolean {
+  shouldApply(html: string, currentHtml: string | (() => string), composing: boolean): boolean {
     if (composing) return false;
     if (html === this.incoming) return false;
     this.incoming = html;
@@ -52,6 +52,8 @@ export class RichTextContentSync {
       return false;
     }
     this.echoes = [];
-    return html !== currentHtml;
+    // Serializing a long editor document is unnecessary for unchanged props,
+    // known typing echoes, or an active IME draft.
+    return html !== (typeof currentHtml === "function" ? currentHtml() : currentHtml);
   }
 }
