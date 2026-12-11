@@ -2,6 +2,8 @@ import { decorateTemplateValue, valueParagraphStyle, inlineValueHtml, refreshEdi
 import type { BoardCardTemplate, CardTemplateRow, CardTemplateField, CardFieldValues, CardRowRepeat, CardSection } from "../types";
 import { normalizeHexColor } from "./custom-colors";
 import { TemplateRenderCache } from "./template-render-cache";
+import { recoverTemplateFieldsInBody, type TemplateFieldAmbiguity } from "./template-field-recovery";
+export type { TemplateFieldAmbiguity } from "./template-field-recovery";
 
 const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 const templateColor = (value: unknown, fallback: string) => value === "" ? "" : normalizeHexColor(value) ?? fallback;
@@ -311,6 +313,7 @@ export function detachCardTemplateData(data: Record<string, unknown>) {
 export function cardSectionsFromText(template: BoardCardTemplate, sections: CardSection[], html: string): CardSection[] {
   if (typeof DOMParser === "undefined") return sections;
   const body = new DOMParser().parseFromString(html, "text/html").body;
+  recoverTemplateFieldsInBody(body, template, sections, templateInputFields);
   const next = structuredClone(sections);
   const inputFields = template.rows.flatMap(row => templateInputFields(row.fields)).filter(field => field.kind !== "constant");
   const withoutParagraphOverrides = (values: CardFieldValues): CardFieldValues => Object.fromEntries(Object.entries(values).map(([id, value]) => [id, { ...value, paragraphStyle: undefined }]));
@@ -432,4 +435,22 @@ export function cardSectionsFromText(template: BoardCardTemplate, sections: Card
   }
   for (const section of next) section.editedText = { html: chunks.get(section.id) || "", baseline: renderCardTemplate(template, section.values, section.extraRows, section.rowRepeats, section.id, section.deletedRowIds).richText };
   return next;
+}
+
+/** Explicitly recognize old visible text without scanning or modifying other objects. */
+export function recoverCardSections(template: BoardCardTemplate, sections: CardSection[]): {
+  sections: CardSection[]; recoveredCount: number; ambiguities: TemplateFieldAmbiguity[];
+} {
+  let recoveredCount = 0;
+  const ambiguities: TemplateFieldAmbiguity[] = [];
+  if (typeof DOMParser === "undefined") return { sections, recoveredCount, ambiguities };
+  const recovered = sections.map(section => {
+    if (!section.editedText?.html) return section;
+    const body = new DOMParser().parseFromString(section.editedText.html, "text/html").body;
+    const result = recoverTemplateFieldsInBody(body, template, [section], templateInputFields);
+    ambiguities.push(...result.ambiguities);
+    recoveredCount += result.recoveredCount;
+    return result.recoveredCount ? cardSectionsFromText(template, [section], body.innerHTML)[0] : section;
+  });
+  return { sections: recoveredCount ? recovered : sections, recoveredCount, ambiguities };
 }

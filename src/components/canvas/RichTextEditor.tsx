@@ -8,16 +8,17 @@ import { sutraOccurrences } from "@/lib/canvas/sutra-occurrences";
 import { Extension, Mark, createDocument, mergeAttributes, type Editor, type EditorOptions, type Command } from "@tiptap/core";
 import { ParagraphLayout, PARAGRAPH_FIELDS, PARAGRAPH_KEYS, paragraphValue, adjustParagraphIndent } from "@/lib/canvas/paragraph-layout";
 import { TemplateTextRole } from "@/lib/canvas/template-text-role";
-import { templateInputFields } from "@/lib/canvas/card-templates";
+import { cardSections, normalizeCardTemplates, templateInputFields } from "@/lib/canvas/card-templates";
+import { normalizeTable } from "@/lib/canvas/table";
+import { assignTemplateField, TEMPLATE_FIELD_ASSIGN_EVENT, type TemplateFieldAssignDetail } from "@/lib/canvas/template-field-command";
 import { TemplateRowCollapse } from "@/lib/canvas/template-row-collapse";
-import { FieldLabel } from "@/lib/canvas/field-label";
+import { FieldLabel, FieldTextStyle } from "@/lib/canvas/field-label";
 import { flexibleCardLabels } from "@/lib/canvas/flexible-card";
 import { SampleField } from "@/lib/canvas/sample-field";
 import { TextToolGroup, TextToolPanel } from "./TextToolbarLayout";
 import { SampleTagDialog } from "./SampleTagDialog";
 import { LiteralDashStarterKit } from "@/lib/canvas/literal-dash-starter-kit";
 import { Color } from "@tiptap/extension-color";
-import { TextStyle } from "@tiptap/extension-text-style";
 import { FontFamily } from "@tiptap/extension-font-family";
 import Underline from "@tiptap/extension-underline";
 import TextAlign from "@tiptap/extension-text-align";
@@ -324,7 +325,7 @@ const EXTENSIONS = [
   FieldLabel,
   SampleField,
   // Keep color and font spans outside links so their underline inherits the glyph style.
-  TextStyle.extend({ priority: 1001 }),
+  FieldTextStyle,
   Color,
   FontFamily,
   FontSize,
@@ -1286,6 +1287,38 @@ export function RichTextEditor({
       textAlign: (["left", "center", "right", "justify"] as const).find((align) => editor.isActive({ textAlign: align })),
     });
   }, [editor, nodeId, editorId, setActiveTextSelection]);
+
+  useEffect(() => {
+    if (!editor || !nodeId) return;
+    const assignField = (event: Event) => {
+      const detail = (event as CustomEvent<TemplateFieldAssignDetail>).detail;
+      if (!detail || detail.editorId !== editorId || detail.nodeId !== nodeId) return;
+      if (!editable || !editor.isEditable || editor.isDestroyed) { detail.onResult("Double-click the object text first."); return; }
+      const state = useCanvasStore.getState();
+      const owner = state.nodes.find(node => node.id === nodeId);
+      if (!owner || state.selectedNodeIds.length !== 1 || state.selectedNodeIds[0] !== nodeId || owner.data.locked || state.board?.accessRole === "viewer" || state.layers.some(layer => layer.id === owner.data.layerId && layer.locked) || useUIStore.getState().presentationMode) { detail.onResult("Select the editable object again."); return; }
+      if (additiveSelectionRangesRef.current.length > 1) { detail.onResult("Select one continuous text range for this field."); return; }
+      const cell = editor.view.dom.closest<HTMLElement>("[data-row][data-column]");
+      if (cell ? cell.dataset.row !== detail.rowId || cell.dataset.column !== detail.columnId : detail.rowId !== undefined || detail.columnId !== undefined) { detail.onResult("Select the text in this table cell first."); return; }
+      const card = cell ? normalizeTable(owner.data.table).rows.find(row => row.id === detail.rowId)?.templates?.[detail.columnId!] : undefined;
+      const snapshot = cell ? card?.template : normalizeCardTemplates([owner.data.cardTemplateSnapshot])[0];
+      const templateId = cell ? snapshot?.id : owner.data.cardTemplateId;
+      const template = state.settings.cardTemplates?.find(item => item.id === templateId) ?? snapshot;
+      if ((!cell && owner.data.freeCardLayout) || (cell && !card)) { detail.onResult("Choose a field in an attached template."); return; }
+      const result = assignTemplateField(editor.state, template, cell ? card!.sections : cardSections(owner.data), detail);
+      if (result.error) { detail.onResult(result.error); return; }
+      if (!result.transaction) return;
+      if (result.transaction.docChanged) state.pushHistory();
+      pendingReportReasonRef.current = "input";
+      editor.view.dispatch(result.transaction);
+      editor.view.focus();
+      savedSelectionRef.current = { from: editor.state.selection.from, to: editor.state.selection.to };
+      publishTextSelection();
+      detail.onResult();
+    };
+    window.addEventListener(TEMPLATE_FIELD_ASSIGN_EVENT, assignField);
+    return () => window.removeEventListener(TEMPLATE_FIELD_ASSIGN_EVENT, assignField);
+  }, [editable, editor, editorId, nodeId, publishTextSelection]);
 
   useEffect(() => {
     if (!editor || !nodeId) return;

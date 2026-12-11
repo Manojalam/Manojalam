@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { useUIStore } from "@/store/ui-store";
 import { useCanvasStore } from "@/store/canvas-store";
 import type { BoardCardTemplate, CardFieldValues, CardSection } from "@/lib/types";
-import { clearTemplateValues, templateInputFields, cardSections, expandedCardRows, repeatCardSectionRow, normalizeCardTemplates, safeCardLink } from "@/lib/canvas/card-templates";
+import { clearTemplateValues, templateInputFields, cardSections, expandedCardRows, repeatCardSectionRow, normalizeCardTemplates, safeCardLink, recoverCardSections } from "@/lib/canvas/card-templates";
 import { cellSections, normalizeTable, tablePlainText, updateCellSections } from "@/lib/canvas/table";
 import { CardTemplatePreview } from "./CardTemplatePreview";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TemplateValueEditor } from "./TemplateValueEditor";
 import { SutraLookup } from "./SutraLookup";
+import { TEMPLATE_FIELD_ASSIGN_EVENT, type TemplateFieldAssignDetail } from "@/lib/canvas/template-field-command";
 
 export function FillCardDialog({ nodeId, onClose, embedded = false }: { nodeId: string; onClose: () => void; embedded?: boolean }) {
   const [dialogNodeId, setCurrentId] = useState(nodeId);
@@ -54,12 +55,26 @@ export function CardForm({ columnId, cellRowId, initialSectionId, nodeId, templa
   }, [nodeId, columnId, cellRowId, template]);
   const [activeId, setActiveId] = useState(initialSectionId ?? sections[0].id);
   const textTarget = useUIStore(state => state.templateTextTarget);
+  const activeTextSelection = useUIStore(state => state.activeTextSelection);
   const reveal = textTarget?.nodeId === nodeId && textTarget.columnId === columnId && textTarget.rowId === cellRowId ? textTarget : null;
   useEffect(() => {
     if (reveal) { setActiveId(reveal.sectionId); setFocusRow(null); }
   }, [reveal]);
   const section = sections.find(item => item.id === activeId) ?? sections[0];
   const sectionIndex = sections.findIndex(item => item.id === section.id);
+  const assignObjectText = (fieldId: string, fieldName: string, repeatId: string) => {
+    if (!activeTextSelection?.editorId || activeTextSelection.nodeId !== nodeId || locked || savingNext) return;
+    const mode = activeTextSelection.hasSelection ? "selection" : "caret";
+    const detail: TemplateFieldAssignDetail = {
+      nodeId, editorId: activeTextSelection.editorId, templateId: template.id,
+      sectionId: section.id, repeatId, fieldId, fieldName, columnId, rowId: cellRowId, mode,
+      onResult: error => {
+        if (error) toast.error(error);
+        else toast.success(mode === "selection" ? `Selected text assigned to ${fieldName}.` : `Type on the object to fill ${fieldName}.`);
+      },
+    };
+    window.dispatchEvent(new CustomEvent(TEMPLATE_FIELD_ASSIGN_EVENT, { detail }));
+  };
   const moveSection = (direction: -1 | 1) => {
     if (locked || savingNext) return;
     setSections(current => {
@@ -113,6 +128,18 @@ export function CardForm({ columnId, cellRowId, initialSectionId, nodeId, templa
   }));
   const content = <>
     <header className="space-y-1"><h3 className="text-sm font-semibold">{template.name}</h3><p className="text-xs text-muted-foreground">Changes save automatically. Enter adds a line; Tab moves between fields.</p></header>
+      <div className="space-y-2 rounded-md border p-3">
+        <Button type="button" size="sm" variant="outline" disabled={locked || savingNext} onClick={() => {
+          setSections(current => {
+            const result = recoverCardSections(template, current);
+            if (result.ambiguities.length) toast.info(`${result.recoveredCount ? `${result.recoveredCount} field(s) recognized. ` : ""}Some text could belong to more than one field. Select that text on the object, then choose Use selected text beside its field.`);
+            else if (result.recoveredCount) toast.success(`${result.recoveredCount} field(s) recognized from the object.`);
+            else toast.info("No additional fields could be recognized. To assign text, select it on the object and choose Use selected text beside an empty field.");
+            return result.sections;
+          });
+        }}>Recognize object text</Button>
+        <p className="text-xs text-muted-foreground">Recover values from text already entered on the object. For an empty field, select its text on the object and choose Use selected text, or place the cursor and choose Type here.</p>
+      </div>
       <div className="space-y-1">
         <Button type="button" size="sm" variant="outline" disabled={locked || savingNext} onClick={() => setSections(clearTemplateValues)}>Clear template values</Button>
         <p className="text-xs text-muted-foreground">Clears all sections in this {columnId ? "cell" : "object"}. Keeps the template and repeated rows. Undo restores the values.</p>
@@ -148,6 +175,12 @@ export function CardForm({ columnId, cellRowId, initialSectionId, nodeId, templa
             </div>
             {templateInputFields(row.fields).filter(field => field.kind !== "constant").map(field => <div key={field.id} data-template-input-field={field.id} className={`space-y-1 ${reveal?.sectionId === section.id && reveal.repeatId === repeatId && reveal.fieldId === field.id ? "rounded ring-2 ring-primary ring-offset-2 ring-offset-background" : ""}`}>
               <label htmlFor={`card-field-${field.id}${repeatId ? `-${repeatId}` : ""}`} className="text-sm font-medium">{field.label || "Unlabelled field"}</label>
+              {!values[field.id]?.text.trim() && activeTextSelection?.nodeId === nodeId && (!reveal || (reveal.sectionId === section.id && reveal.repeatId === repeatId && templateInputFields(row.fields).some(input => input.id === reveal.fieldId))) && <Button
+                type="button" size="sm" variant="outline" className="ml-2 h-7 text-xs"
+                aria-label={`${activeTextSelection.hasSelection ? "Use selected text for" : "Type on object in"} ${field.label || "Unlabelled field"}`}
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => assignObjectText(field.id, field.label || "Unlabelled field", repeatId)}
+              >{activeTextSelection.hasSelection ? "Use selected text" : "Type here"}</Button>}
               {field.kind === "sutra" && <SutraLookup label={field.label || "Unlabelled field"} nextInputId={`card-field-${field.id}${repeatId ? `-${repeatId}` : ""}`} onChoose={value => patch(field.id, current => appendSutra(current, value), repeatId)} />}
               <TemplateValueEditor id={`card-field-${field.id}${repeatId ? `-${repeatId}` : ""}`} label={field.label || "Unlabelled field"} value={values[field.id]} disabled={locked || savingNext} onChange={value => patch(field.id, value, repeatId)} />
               {(field.kind === "link" || field.kind === "sutra") && <>

@@ -101,9 +101,25 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
       if (!node || !node.contains(range.endContainer)) return;
       // Most selections start inside a field. Avoid scanning a large table's
       // entire rendered template on every selectionchange while dragging.
-      const mark = element?.closest<HTMLElement>("[data-field-instance]")
-        ?? Array.from((element?.closest("p") ?? node).querySelectorAll<HTMLElement>("[data-field-instance]")).find(item => range.intersectsNode(item))
-        ?? (selection.isCollapsed ? element?.closest("p")?.querySelector<HTMLElement>("[data-field-instance]") : null);
+      let mark = element?.closest<HTMLElement>("[data-field-instance]");
+      if (!mark) {
+        const paragraph = element?.closest("p");
+        const fields = Array.from((paragraph ?? node).querySelectorAll<HTMLElement>("[data-field-instance]"));
+        mark = fields.find(item => range.intersectsNode(item));
+        if (!mark && paragraph?.contains(range.endContainer)) {
+          // Unlabelled text can sit in a later inline repeat. Use surrounding
+          // fields only when they agree, rather than the paragraph's first row.
+          const before = fields.filter(item => range.comparePoint(item, item.childNodes.length) < 0).at(-1);
+          const after = fields.find(item => range.comparePoint(item, 0) > 0);
+          const context = (field: HTMLElement | undefined) => {
+            try {
+              const key = JSON.parse(field?.dataset.fieldInstance || "null");
+              return Array.isArray(key) && key.length === 3 ? JSON.stringify(key.slice(0, 2)) : null;
+            } catch { return null; }
+          };
+          if ((!before || !after || context(before) === context(after)) && context(before ?? after)) mark = before ?? after;
+        }
+      }
       if (!mark) {
         if (useUIStore.getState().templateTextTarget !== null) {
           useUIStore.setState({ templateTextTarget: null });

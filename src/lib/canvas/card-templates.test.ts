@@ -11,7 +11,8 @@ import { DOMParser as ProseMirrorParser, DOMSerializer } from "@tiptap/pm/model"
 import { parseHTML } from "linkedom";
 import { TemplateRowCollapse } from "./template-row-collapse";
 import { ParagraphLayout } from "./paragraph-layout";
-import { repeatCardSectionRow, clearTemplateValues, expandedCardRows, insertCardRowRepeat, cardSections, cardSectionsFromText, cardTemplateNodeData, detachCardTemplateData, newHomeworkTemplate, normalizeCardTemplates, renderCardSections, renderCardTemplate, savedHomeworkTemplate } from "./card-templates";
+import { FieldLabel, FieldTextStyle } from "./field-label";
+import { recoverCardSections, repeatCardSectionRow, clearTemplateValues, expandedCardRows, insertCardRowRepeat, cardSections, cardSectionsFromText, cardTemplateNodeData, detachCardTemplateData, newHomeworkTemplate, normalizeCardTemplates, renderCardSections, renderCardTemplate, savedHomeworkTemplate } from "./card-templates";
 
 test("template paragraph typography survives editor round trips independently of object defaults", () => {
   const template = newHomeworkTemplate("paragraph-basis");
@@ -833,4 +834,186 @@ test("refresh indexes remove or replace all split fragments without losing neigh
   const removed = parse(refreshEditedTemplate(authored, baseline, `<p>${field("b", "Neighbor")}</p>`)).body;
   assert.equal(removed.querySelectorAll('[data-field-instance="a"]').length, 0);
   assert.equal(removed.querySelector('[data-field-instance="b"]')!.textContent, "Neighbor");
+}));
+
+function derivationRecoveryFixture(parse: (html: string) => Document) {
+  const template = newHomeworkTemplate("derivation-recovery");
+  template.rows = [{ id: "step", indent: 0, fields: [
+    { id: "dhatu", label: "Dhatu", kind: "text", color: "" },
+    { id: "plus", label: "Plus", kind: "constant", constantText: " + ", constantAlways: true, color: "" },
+    { id: "pratyaya", label: "Pratyaya", kind: "text", color: "" },
+    { id: "plus2", label: "Plus2", kind: "constant", constantText: " + ", constantWhenFieldId: "pratyaya2", color: "" },
+    { id: "pratyaya2", label: "Pratyaya2", kind: "text", color: "" },
+    { id: "open", label: "Open", kind: "constant", constantText: " [ ", constantWhenFieldId: "sutra", color: "" },
+    { id: "sutra", label: "Sutra", kind: "sutra", color: "" },
+    { id: "close", label: "Close", kind: "constant", constantText: " ]", constantWhenFieldId: "sutra", color: "" },
+  ] }];
+  const sections: CardSection[] = [{ id: "one", extraRows: [], values: { dhatu: { text: "खा खाद्" }, sutra: { text: "सूत्रम्", href: "https://example.com/sutra" } }, rowRepeats: [{ id: "copy", rowId: "step", newLine: true, values: { dhatu: { text: "धा" }, sutra: { text: "अन्यसूत्रम्" } } }] }];
+  const baseline = renderCardSections(template, sections).richText;
+  const body = parse(baseline).body;
+  const field = (id: string, repeat = "") => Array.from(body.querySelectorAll<HTMLElement>("[data-field-instance]")).find(span => span.dataset.fieldInstance === JSON.stringify(["one", repeat, id]))!;
+  return { template, sections, body, field, baseline };
+}
+
+test("typing into an initially empty separator-defined Pratyaya captures its own value", () => withTemplateDom(parse => {
+  for (const inheritedConstant of [true, false]) {
+    const { template, sections, body, field } = derivationRecoveryFixture(parse);
+    if (inheritedConstant) field("plus").textContent += "ए";
+    else field("plus").after(body.ownerDocument.createTextNode("ए"));
+    const beforeText = body.textContent;
+    const captured = cardSectionsFromText(template, sections, body.innerHTML);
+    assert.equal(captured[0].values.pratyaya.text, "ए");
+    assert.equal(captured[0].values.pratyaya2, undefined);
+    assert.equal(captured[0].values.dhatu.text, "खा खाद्");
+    assert.equal(captured[0].values.sutra.href, "https://example.com/sutra");
+    assert.equal(captured[0].rowRepeats![0].values.pratyaya, undefined);
+    assert.equal(parse(captured[0].editedText!.html).body.textContent, beforeText, "recognition never rewrites visible text");
+    assert.doesNotMatch(captured[0].values.pratyaya.richText!, /style=|<(strong|em)\b/, "ordinary inherited defaults are not local formatting");
+  }
+}));
+
+test("empty multipart inputs beside known anchors do not block the uniquely delimited Pratyaya", () => withTemplateDom(parse => {
+  for (const inheritedConstant of [true, false]) {
+    const { template, sections } = derivationRecoveryFixture(parse);
+    const parts = template.rows[0].fields.filter(field => !["plus2", "pratyaya2"].includes(field.id));
+    parts.splice(1, 0, { id: "dhatubodha", label: "Dhatubodha", kind: "text", color: "" });
+    parts.splice(parts.findIndex(field => field.id === "sutra"), 0, { id: "note", label: "Note", kind: "text", color: "" });
+    template.rows[0].fields = [{ id: "parts", label: "Derivation", kind: "multipart", color: "", parts }];
+    const body = parse(renderCardSections(template, sections).richText).body;
+    const plus = Array.from(body.querySelectorAll<HTMLElement>("[data-field-instance]")).find(span => span.dataset.fieldInstance === JSON.stringify(["one", "", "plus"]))!;
+    if (inheritedConstant) plus.textContent += "ए";
+    else plus.after(body.ownerDocument.createTextNode("ए"));
+    const first = cardSectionsFromText(template, sections, body.innerHTML);
+    assert.equal(first[0].values.pratyaya.text, "ए");
+    assert.equal(first[0].values.dhatubodha, undefined);
+    assert.equal(first[0].values.note, undefined);
+    assert.equal(first[0].rowRepeats![0].values.pratyaya, undefined);
+    assert.equal(parse(first[0].editedText!.html).body.textContent, body.textContent);
+    // The mounted editor can still send its original constant-owned markup
+    // for the following keystroke before a normalized document is installed.
+    if (inheritedConstant) plus.textContent += "त्";
+    else plus.nextSibling!.textContent += "त्";
+    const next = cardSectionsFromText(template, first, body.innerHTML);
+    assert.equal(next[0].values.pratyaya.text, "एत्");
+    assert.equal(parse(renderCardSections(template, next).richText).body.textContent, body.textContent);
+    assert.doesNotMatch(next[0].values.pratyaya.richText!, /style=|<(strong|em)\b/);
+  }
+}));
+
+test("repeated boundary separators with an empty neighboring input remain ambiguous", () => withTemplateDom(parse => {
+  const { template, sections, body, field, baseline } = derivationRecoveryFixture(parse);
+  template.rows[0].fields.splice(1, 0, { id: "dhatubodha", label: "Dhatubodha", kind: "text", color: "" });
+  field("plus").textContent += "note + ए";
+  sections[0].editedText = { html: body.innerHTML, baseline };
+  const result = recoverCardSections(template, sections);
+  assert.equal(result.recoveredCount, 0);
+  assert.equal(result.sections, sections);
+  assert.equal(result.ambiguities.length, 1);
+}));
+
+test("explicit recognition repairs old unlabelled text atomically and remains idempotent", () => withTemplateDom(parse => {
+  const { template, sections, body, field, baseline } = derivationRecoveryFixture(parse);
+  field("plus").after(body.ownerDocument.createTextNode("ए"));
+  sections[0].editedText = { html: body.innerHTML, baseline };
+  const before = structuredClone(sections);
+  const result = recoverCardSections(template, sections);
+  assert.equal(result.recoveredCount, 1);
+  assert.equal(result.ambiguities.length, 0);
+  assert.deepEqual(sections, before, "recognition preserves the prior undo snapshot");
+  assert.equal(result.sections[0].values.pratyaya.text, "ए");
+  assert.equal(parse(renderCardSections(template, result.sections).richText).body.textContent, body.textContent, "repair does not duplicate the old unlabelled answer");
+  assert.equal(recoverCardSections(template, result.sections).sections, result.sections);
+  const edited = structuredClone(result.sections);
+  edited[0].values.pratyaya = { text: "ओ" };
+  const rendered = parse(renderCardSections(template, edited).richText).body.textContent!;
+  assert.match(rendered, /खा खाद् \+ ओ \[ सूत्रम्/);
+  assert.doesNotMatch(rendered, /ए/);
+}));
+
+test("legacy metadata-only spans retain field identities through recognition and node rendering", () => withTemplateDom(parse => {
+  const { template: raw, sections } = derivationRecoveryFixture(parse);
+  raw.rows[0].fields = raw.rows[0].fields.filter(field => !["plus2", "pratyaya2"].includes(field.id));
+  raw.rows[0].fields.splice(1, 0, { id: "dhatubodha", label: "Dhatubodha", kind: "text", color: "" });
+  raw.rows[0].fields = [{ id: "parts", label: "Derivation", kind: "multipart", parts: raw.rows[0].fields, color: "" }];
+  delete sections[0].rowRepeats;
+  const template = normalizeCardTemplates([raw])[0];
+  const mark = (id: string, text: string) => `<span data-field-instance='${JSON.stringify(["one", "", id])}' data-field-label="${id}" data-field-owner="card:${template.id}">${text}</span>`;
+  const before = `<p data-template-row='["one","step"]'>${mark("dhatu", "खा खाद्")}${mark("plus", " + ")}`;
+  const after = `${mark("open", " [ ")}${mark("sutra", '<a href="https://example.com/sutra">सूत्रम्</a>')}${mark("close", " ]")}</p>`;
+  sections[0].editedText = { html: before + "<strong>ए</strong>" + after, baseline: before + after };
+  const source = cardTemplateNodeData(template, {}, [], sections);
+  const result = recoverCardSections(template, cardSections(source));
+  assert.equal(result.recoveredCount, 1);
+  const rendered = cardTemplateNodeData(template, {}, [], result.sections);
+  for (const html of [result.sections[0].editedText!.html, rendered.richText]) {
+    const body = parse(html).body;
+    const spans = Array.from(body.querySelectorAll<HTMLElement>("[data-field-instance]"));
+    assert.deepEqual(spans.map(span => JSON.parse(span.dataset.fieldInstance!)[2]), ["dhatu", "plus", "pratyaya", "open", "sutra", "close"]);
+    assert.ok(spans.every(span => span.dataset.fieldLabel && span.dataset.fieldOwner === `card:${template.id}`));
+    assert.equal(body.textContent, "खा खाद् + ए [ सूत्रम् ]");
+    assert.equal(body.querySelector("a")!.getAttribute("href"), "https://example.com/sutra");
+    assert.equal(body.querySelector("strong")!.textContent, "ए");
+  }
+  const schema = getSchema([StarterKit, FieldTextStyle, FieldLabel, ParagraphLayout, TemplateRowCollapse]);
+  for (const [html, expectedIds] of [
+    [sections[0].editedText.html, ["dhatu", "plus", "open", "sutra", "close"]],
+    [rendered.richText, ["dhatu", "plus", "pratyaya", "open", "sutra", "close"]],
+  ] as const) {
+    const source = parse(html).body;
+    const doc = ProseMirrorParser.fromSchema(schema).parse(source);
+    const destination = parse("").body;
+    destination.appendChild(DOMSerializer.fromSchema(schema).serializeFragment(doc.content, { document: destination.ownerDocument }));
+    const spans = Array.from(destination.querySelectorAll<HTMLElement>("[data-field-instance]"));
+    assert.deepEqual(spans.map(span => JSON.parse(span.dataset.fieldInstance!)[2]), expectedIds,
+      "the actual editor schema must retain metadata-only fields without inline CSS");
+    assert.ok(spans.every(span => span.dataset.fieldLabel && span.dataset.fieldOwner === `card:${template.id}`));
+    assert.ok(spans.every(span => !span.hasAttribute("style")), "field identity must not create typography overrides");
+    assert.equal(destination.textContent, source.textContent);
+    assert.equal(destination.querySelector("strong")!.textContent, "ए");
+    assert.equal(destination.querySelector("a")!.getAttribute("href"), "https://example.com/sutra");
+    if (html === rendered.richText) assert.equal(doc.child(0).attrs.templateFontSize, String(template.style.fontSize) + "px",
+      "field spans continue inheriting their paragraph typography");
+    assert.ok(ProseMirrorParser.fromSchema(schema).parse(destination).eq(doc), "serialized field metadata survives a second editor parse");
+  }
+  assert.equal(recoverCardSections(template, result.sections).sections, result.sections);
+}));
+
+test("recognition preserves authored formatting and works in the correct repeated row", () => withTemplateDom(parse => {
+  const { template, sections, body, field, baseline } = derivationRecoveryFixture(parse);
+  field("plus", "copy").innerHTML += '<strong><span style="font-size: 32px">य</span></strong>';
+  sections[0].editedText = { html: body.innerHTML, baseline };
+  const result = recoverCardSections(template, sections);
+  assert.equal(result.recoveredCount, 1);
+  assert.equal(result.sections[0].values.pratyaya, undefined);
+  const repeated = result.sections[0].rowRepeats![0].values.pratyaya;
+  assert.equal(repeated.text, "य");
+  assert.match(repeated.richText!, /<strong>/);
+  assert.match(repeated.richText!, /font-size:\s*32px/);
+  assert.equal(parse(result.sections[0].editedText!.html).body.textContent, body.textContent);
+}));
+
+test("unseparated empty fields are reported as ambiguous rather than guessed", () => withTemplateDom(parse => {
+  const { template, sections, body, field } = derivationRecoveryFixture(parse);
+  template.rows[0].fields = template.rows[0].fields.filter(item => item.id !== "plus2");
+  field("plus").after(body.ownerDocument.createTextNode("ए"));
+  sections[0].editedText = { html: body.innerHTML, baseline: renderCardSections(template, sections).richText };
+  const result = recoverCardSections(template, sections);
+  assert.equal(result.recoveredCount, 0);
+  assert.equal(result.sections, sections);
+  assert.deepEqual(result.ambiguities[0].fieldIds, ["pratyaya", "pratyaya2"]);
+}));
+
+test("recognition leaves existing input labels, foreign owners, deleted rows and edge notes alone", () => withTemplateDom(parse => {
+  for (const mode of ["existing", "foreign", "deleted", "edge"]) {
+    const { template, sections, body, field, baseline } = derivationRecoveryFixture(parse);
+    if (mode === "existing") field("dhatu").textContent += " + ए";
+    else if (mode === "edge") body.firstElementChild!.appendChild(body.ownerDocument.createTextNode(" + ए [ note ]"));
+    else field("plus").after(body.ownerDocument.createTextNode("ए"));
+    if (mode === "foreign") field("dhatu").setAttribute("data-field-owner", "card:other");
+    if (mode === "deleted") sections[0].deletedRowIds = ["step"];
+    sections[0].editedText = { html: body.innerHTML, baseline };
+    const result = recoverCardSections(template, sections);
+    assert.equal(result.recoveredCount, 0, mode);
+    assert.equal(result.sections, sections, mode);
+  }
 }));
