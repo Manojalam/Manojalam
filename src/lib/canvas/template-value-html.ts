@@ -1,7 +1,17 @@
 import { sanitizePastedHtml, richTextToPlainText } from "./rich-text-paste";
+import { TemplateRenderCache } from "./template-render-cache";
+
+const sanitizedValues = new TemplateRenderCache(512, 500_000);
 
 /** Values are inline content; retain safe formatting while converting paragraphs to line breaks. */
 export function inlineValueHtml(html: string): string {
+  // The same value is used for defaults, captured fields and the final card.
+  // Exact input keys keep sanitization authoritative without reparsing each use.
+  return sanitizedValues.render(html, typeof DOMParser === "undefined" ? null : DOMParser,
+    () => ({ richText: sanitizeInlineValueHtml(html), text: "" })).richText;
+}
+
+function sanitizeInlineValueHtml(html: string): string {
   // Server-side rendering has no DOMParser. Preserve only inert typography declarations
   // through the conservative clipboard fallback, which otherwise removes every style.
   const styles: string[] = [];
@@ -28,11 +38,27 @@ export function refreshEditedTemplate(html: string, baseline: string, generated:
   const parse = (value: string) => new DOMParser().parseFromString(value, "text/html").body;
   const body = parse(html), before = parse(baseline), after = parse(generated);
   const spans = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>("[data-field-instance]")).filter(span => !span.parentElement?.closest("[data-field-instance]"));
+  const index = (root: HTMLElement) => {
+    const all = spans(root);
+    const byKey = new Map<string, HTMLElement[]>();
+    for (const span of all) {
+      const key = span.dataset.fieldInstance!;
+      const fragments = byKey.get(key);
+      if (fragments) fragments.push(span); else byKey.set(key, [span]);
+    }
+    return { all, byKey };
+  };
+  const beforeFields = index(before), afterFields = index(after);
+  let currentFields: ReturnType<typeof index> | undefined;
+  // Most edits change just one field. Keep unchanged lookups linear in the
+  // document size, and rebuild only after DOM mutations so newly inserted
+  // fields and paragraphs are visible to subsequent insertions in this refresh.
+  const bodyFields = () => currentFields ??= index(body);
   for (const paragraph of Array.from(after.querySelectorAll<HTMLElement>("p"))) {
     const key = spans(paragraph)[0]?.dataset.fieldInstance;
     if (!key) continue;
-    const oldParagraph = spans(before).find(span => span.dataset.fieldInstance === key)?.closest("p");
-    const target = spans(body).find(span => span.dataset.fieldInstance === key)?.closest("p");
+    const oldParagraph = beforeFields.byKey.get(key)?.[0]?.closest("p");
+    const target = bodyFields().byKey.get(key)?.[0]?.closest("p");
     if (!oldParagraph || !target) continue;
     for (const attribute of ["data-template-row", "data-template-parent", "data-template-collapsible"]) {
       const value = paragraph.getAttribute(attribute);
@@ -44,11 +70,11 @@ export function refreshEditedTemplate(html: string, baseline: string, generated:
       if (!current || current === oldParagraph.style.getPropertyValue(property)) target.style.setProperty(property, paragraph.style.getPropertyValue(property));
     }
   }
-  const keys = new Set([...spans(before), ...spans(after), ...spans(body).filter(span => constantFieldIds.has(span.dataset.fieldLabel || ""))].map(span => span.dataset.fieldInstance!));
+  const keys = new Set([...beforeFields.all, ...afterFields.all, ...bodyFields().all.filter(span => constantFieldIds.has(span.dataset.fieldLabel || ""))].map(span => span.dataset.fieldInstance!));
   for (const key of keys) {
-    const old = spans(before).filter(span => span.dataset.fieldInstance === key);
-    const next = spans(after).filter(span => span.dataset.fieldInstance === key);
-    const targets = spans(body).filter(span => span.dataset.fieldInstance === key);
+    const old = beforeFields.byKey.get(key) ?? [];
+    const next = afterFields.byKey.get(key) ?? [];
+    const targets = bodyFields().byKey.get(key) ?? [];
     // A refresh applies changed values, not repairs to the user's authored text.
     // Reasserting unchanged constants removes typed spaces and duplicates separators.
     if (old.map(span => span.outerHTML).join("") === next.map(span => span.outerHTML).join("")) continue;
@@ -58,12 +84,13 @@ export function refreshEditedTemplate(html: string, baseline: string, generated:
         const parent = target.closest("p"); target.remove();
         if (parent && !parent.textContent?.trim() && !parent.querySelector("[data-field-instance]")) parent.remove();
       }
+      currentFields = undefined;
     } else if (next.length && !old.length) {
       // Insert a newly populated field alongside its row; new rows follow the closest preceding row.
       const paragraph = next[0].closest("p");
       const order = paragraph ? spans(paragraph) : [];
       const position = order.indexOf(next[0]);
-      const existing = (span: HTMLElement) => spans(body).find(target => target.dataset.fieldInstance === span.dataset.fieldInstance);
+      const existing = (span: HTMLElement) => bodyFields().byKey.get(span.dataset.fieldInstance!)?.[0];
       const following = order.slice(position + 1).find(span => existing(span));
       const precedingInRow = order.slice(0, position).reverse().find(span => existing(span));
       const sibling = following ?? precedingInRow;
@@ -77,10 +104,12 @@ export function refreshEditedTemplate(html: string, baseline: string, generated:
           if (following) anchor.before(clone);
           else { anchor.after(clone); anchor = clone; }
         }
+        currentFields = undefined;
       } else if (paragraph) {
-        const preceding = spans(after).slice(0, spans(after).indexOf(next[0])).reverse().find(span => spans(body).some(target => target.dataset.fieldInstance === span.dataset.fieldInstance));
-        const anchor = preceding && spans(body).find(span => span.dataset.fieldInstance === preceding.dataset.fieldInstance)?.closest("p");
+        const preceding = afterFields.all.slice(0, afterFields.all.indexOf(next[0])).reverse().find(span => bodyFields().byKey.has(span.dataset.fieldInstance!));
+        const anchor = preceding && bodyFields().byKey.get(preceding.dataset.fieldInstance!)?.[0]?.closest("p");
         if (anchor) anchor.after(paragraph.cloneNode(true)); else body.append(paragraph.cloneNode(true));
+        currentFields = undefined;
       }
     }
   }
@@ -89,7 +118,9 @@ export function refreshEditedTemplate(html: string, baseline: string, generated:
 
 /** TipTap parses nested textStyle spans independently. Carry inherited defaults and identity into each run. */
 export function decorateTemplateValue(content: string, attributes: Record<string, string>, style: string): string {
-  if (typeof DOMParser === "undefined") return content;
+  // Plain values and formatting/link wrappers have no nested textStyle runs to
+  // decorate. They are already escaped/sanitized by the template renderer.
+  if (typeof DOMParser === "undefined" || !/<span\b/i.test(content)) return content;
   const body = new DOMParser().parseFromString(`<span style="${style}">${content}</span>`, "text/html").body;
   const root = body.firstElementChild as HTMLElement;
   for (const span of Array.from(root.querySelectorAll<HTMLElement>("span"))) {

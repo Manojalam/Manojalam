@@ -1371,7 +1371,7 @@ export function RichTextEditor({
     const syncContent = () => {
       if (editor.isDestroyed) return;
       const nextContent = initialContent || "";
-      if (!contentSyncRef.current.shouldApply(nextContent, editor.getHTML(), editor.view.composing)) return;
+      if (!contentSyncRef.current.shouldApply(nextContent, () => editor.getHTML(), editor.view.composing)) return;
       // Templates normalize HTML when echoing an edit. Replacing an equivalent
       // document would erase the stored field marks after its last letter is
       // deleted, so the next keystroke could belong to the neighbouring field.

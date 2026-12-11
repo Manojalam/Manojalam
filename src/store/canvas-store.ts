@@ -4792,6 +4792,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       const requestedNodeIds = [...pendingListReflowNodeIds];
       pendingListReflowNodeIds.clear();
       const state = get();
+      // Text edits ask both layout queues to run. Most boards have no List,
+      // so avoid rebuilding their hierarchy just to discover there is no work.
+      if (!state.nodes.some((node) => node.data.layoutMode === "list")) return;
       const layoutNodes = state.nodes.filter((node) => !isAutoMatrixFrame(node) && !isAutoSunburstNode(node));
       const hierarchy = buildHierarchy(layoutNodes, state.edges);
       const byId = new Map(layoutNodes.map((node) => [node.id, node]));
@@ -4871,9 +4874,24 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     if (matrixReflowTimer) clearTimeout(matrixReflowTimer);
     matrixReflowTimer = setTimeout(() => {
       matrixReflowTimer = null;
-      const requestedNodeIds = [...pendingMatrixReflowNodeIds];
+      const pendingNodeIds = [...pendingMatrixReflowNodeIds];
       pendingMatrixReflowNodeIds.clear();
       const state = get();
+      // Persisted Matrix ownership can survive without an explicit root mode.
+      // Retain that compatibility while skipping unrelated boards entirely.
+      if (!state.nodes.some((node) => node.data.layoutMode === "matrix"
+        || typeof node.data.matrixRootId === "string")) return;
+      const boardId = state.board?.id;
+      const requestedNodeIds = pendingNodeIds.filter((requestedNodeId) => !textEditingSessions.defer(
+        JSON.stringify(["matrix-input", boardId, requestedNodeId]),
+        [requestedNodeId],
+        () => {
+          if (get().board?.id === boardId) get().scheduleMatrixReflow(requestedNodeId);
+        }
+      ));
+      // The common typing path needs no hierarchy or subtree scan until blur.
+      // Ancestor requests still use the root-wide editing guard below.
+      if (!requestedNodeIds.length) return;
       const layoutNodes = state.nodes.filter((node) =>
         !isAutoMatrixFrame(node)
         && !isAutoSunburstNode(node)

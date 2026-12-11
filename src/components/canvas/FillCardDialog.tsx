@@ -34,6 +34,7 @@ export function CardForm({ columnId, cellRowId, initialSectionId, nodeId, templa
   const rowGroupName = useId();
   const [focusRow, setFocusRow] = useState<string | null>(null);
   const [copyRepeatContents, setCopyRepeatContents] = useState(true);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const setSections = useCallback((change: (current: CardSection[]) => CardSection[], editKey?: string) => {
     const state = useCanvasStore.getState();
     const node = state.nodes.find(item => item.id === nodeId);
@@ -163,11 +164,11 @@ export function CardForm({ columnId, cellRowId, initialSectionId, nodeId, templa
           <Button type="button" variant="outline" onClick={() => { setExtraRows(current => [...current, ""]); setFocusRow(section.id + ":extra:" + extraRows.length); }}>Add my own row</Button>
           <p className="text-xs text-muted-foreground">Your extra rows belong to this object only. {!columnId && "Use Arrange / edit text to move text anywhere and assign labels."}</p>
         </fieldset>
-        <details className="rounded border p-3">
+        <details className="rounded border p-3" onToggle={event => setPreviewOpen(event.currentTarget.open)}>
           <summary className="cursor-pointer text-sm">Preview text</summary>
-          <div className="mt-2">
+          {previewOpen && <div className="mt-2">
             <CardTemplatePreview template={template} sections={sections} />
-          </div>
+          </div>}
         </details>
         {!columnId && <details className="rounded border p-3">
           <summary className="cursor-pointer text-sm">Advanced: switch to free text</summary>

@@ -60,3 +60,16 @@ test("external undo, redo, clearing, and formatting still update the editor", ()
   assert.equal(sync.shouldApply("<p><strong>two</strong></p>", "<p>two</p>", false), true);
   assert.equal(sync.shouldApply("", "<p><strong>two</strong></p>", false), true);
 });
+
+test("typing echoes and IME drafts avoid serializing the editor again", () => {
+  const sync = new RichTextContentSync("<p>Start</p>");
+  let serializations = 0;
+  const current = () => { serializations++; return "<p>Start one</p>"; };
+  sync.emitted("<p>Start one</p>");
+  assert.equal(sync.shouldApply("<p>Start</p>", current, false), false);
+  assert.equal(sync.shouldApply("<p>Start one</p>", current, false), false);
+  assert.equal(sync.shouldApply("<p>External</p>", current, true), false);
+  assert.equal(serializations, 0);
+  assert.equal(sync.shouldApply("<p>External</p>", current, false), true);
+  assert.equal(serializations, 1);
+});
