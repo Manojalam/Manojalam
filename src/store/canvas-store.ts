@@ -230,13 +230,15 @@ interface HistoryEntry {
 function spaceAfterGrowth(
   state: Pick<CanvasState, "nodes" | "edges" | "layers">,
   nodes: Node[],
-  layoutRootIds?: ReadonlySet<string>
+  layoutRootIds?: ReadonlySet<string>,
+  manualResizeNodeIds?: ReadonlySet<string>
 ): Node[] {
   return makeRoomForNodeGrowth(state.nodes, nodes, {
     edges: state.edges,
     lockedLayerIds: new Set(state.layers.filter(layer => layer.locked).map(layer => layer.id)),
     hiddenLayerIds: new Set(state.layers.filter(layer => !layer.visible).map(layer => layer.id)),
     layoutRootIds,
+    manualResizeNodeIds,
   });
 }
 
@@ -414,6 +416,9 @@ let matrixReflowTimer: ReturnType<typeof setTimeout> | null = null;
 const pendingStructuredReflowNodeIds = new Set<string>();
 const pendingForcedStructuredReflowNodeIds = new Set<string>();
 let structuredReflowTimer: ReturnType<typeof setTimeout> | null = null;
+// React Flow writes live position/measurements before resize completion while
+// authored CSS sizes may still be old. Retain one ephemeral gesture baseline.
+let manualResizeBaseline: { nodeId: string; nodes: Node[] } | null = null;
 
 function requestNodeInternalsRefresh(nodeIds: string[]): void {
   if (typeof window === "undefined" || !nodeIds.length) return;
@@ -446,6 +451,7 @@ function focusImageNote(note: Node, sourceId: string, viewport: { x: number; y: 
 }
 
 function cancelPendingLayoutReflows(): void {
+  manualResizeBaseline = null;
   if (listReflowTimer) clearTimeout(listReflowTimer);
   listReflowTimer = null;
   pendingListReflowNodeIds.clear();
@@ -4339,12 +4345,19 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   beginManualNodeResize: (nodeId) => {
-    const node = get().nodes.find((candidate) => candidate.id === nodeId);
+    manualResizeBaseline = null;
+    const nodes = get().nodes;
+    const node = nodes.find((candidate) => candidate.id === nodeId);
     if (!node) return;
     get().pushHistory();
+    const currentSize = getNodeDimensions(node);
+    manualResizeBaseline = {
+      nodeId,
+      nodes: nodes.map(candidate => candidate.id === nodeId
+        ? resetNodeDimensions(candidate, currentSize.width, currentSize.height) : candidate),
+    };
     const data = (node.data ?? {}) as Record<string, unknown>;
     if (data.matrixCell === true) return;
-    const currentSize = getNodeDimensions(node);
     set((state) => ({
       nodes: state.nodes.map((candidate) => candidate.id === nodeId
         ? {
@@ -4361,6 +4374,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   finishManualNodeResize: (nodeId, size) => {
+    const resizeBefore = manualResizeBaseline?.nodeId === nodeId ? manualResizeBaseline.nodes : null;
+    manualResizeBaseline = null;
+    const resizedIds = resizeBefore ? new Set([nodeId]) : undefined;
     const node = get().nodes.find((candidate) => candidate.id === nodeId);
     if (!node) return;
     const nodeData = (node.data ?? {}) as Record<string, unknown>;
@@ -4462,7 +4478,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     if (chartResize) {
       const { width, height } = chartResize.size;
       set((state) => ({
-        nodes: spaceAfterGrowth(state, state.nodes.map((candidate) => candidate.id === nodeId
+        nodes: spaceAfterGrowth(resizeBefore ? { ...state, nodes: resizeBefore } : state, state.nodes.map((candidate) => candidate.id === nodeId
           ? resetNodeDimensions({
               ...candidate,
               data: {
@@ -4470,7 +4486,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
                 ...chartResize.dataPatch,
               },
             }, width, height)
-          : candidate)),
+          : candidate), undefined, resizedIds),
         saveStatus: "unsaved",
       }));
       requestNodeInternalsRefresh([nodeId]);
@@ -4486,7 +4502,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       height = side;
     }
     set((state) => ({
-      nodes: spaceAfterGrowth(state, reflowImageNoteRows(state.nodes, state.nodes.map((candidate) => candidate.id === nodeId
+      nodes: spaceAfterGrowth(resizeBefore ? { ...state, nodes: resizeBefore } : state, reflowImageNoteRows(resizeBefore ?? state.nodes, state.nodes.map((candidate) => candidate.id === nodeId
         ? resetNodeDimensions({
             ...candidate,
             data: {
@@ -4495,7 +4511,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
               userSize: { width, height },
             },
           }, width, height)
-        : candidate), new Set(state.layers.filter(layer => layer.locked).map(layer => layer.id)))),
+        : candidate), new Set(state.layers.filter(layer => layer.locked).map(layer => layer.id))), undefined, resizedIds),
       saveStatus: "unsaved",
     }));
     requestNodeInternalsRefresh([nodeId]);
@@ -4505,6 +4521,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   setNodeSize: (nodeId, size) => {
+    manualResizeBaseline = null;
     if (!get().nodes.some((candidate) => candidate.id === nodeId)) return;
     get().pushHistory();
     get().finishManualNodeResize(nodeId, size);

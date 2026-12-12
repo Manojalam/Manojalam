@@ -190,8 +190,54 @@ assert.equal(detachedRow.content.firstChild.firstChild.marks[0].attrs.fontFamily
 assert.equal(detachedRow.content.firstChild.lastChild.marks[0].attrs.fontSize, "19px");
 assert.equal(detachedRow.content.firstChild.lastChild.marks[0].attrs.fontFamily, "Noto Serif Devanagari");
 assert.equal(transformed(initial(), wholeRowCopy, { move: true }), wholeRowCopy, "internal drag/move semantics remain unchanged");
-assert.equal(transformed(initial(), wholeRowCopy, { move: false }).content.firstChild.attrs.templateRow, null,
-  "copy-drag must not create a second owner of the original row");
+assert.equal(transformed(initial(), wholeRowCopy, { move: false }), wholeRowCopy,
+  "without a matching final drop event, a drag-start modifier must not remove ownership");
+const dropView = (state, dragging, navigator, dragCopies) => ({ state, dragging,
+  dom: { ownerDocument: { defaultView: { navigator } } },
+  someProp(name, callback) { if (name === "dragCopies" && dragCopies) callback(dragCopies); },
+});
+const captureDrop = (state, view, event) => state.plugins.forEach(plugin => {
+  const result = plugin.props.handleDOMEvents?.drop?.(view, event);
+  assert.ok(!result, "ownership handling must leave native drop placement/deletion/selection active");
+});
+const transformWithView = (state, view) => state.plugins.reduce((slice, plugin) =>
+  plugin.props.transformPasted?.(slice, view, false) ?? slice, wholeRowCopy);
+for (const navigator of [{ platform: "Win32" }, { platform: "MacIntel" },
+  { platform: "iPad", vendor: "Apple Computer, Inc.", userAgent: "Mobile/15E148", maxTouchPoints: 5 }]) {
+  const mac = navigator.platform !== "Win32";
+  for (const startMove of [true, false]) for (const finalCopy of [true, false]) {
+    const state = initial();
+    const view = dropView(state, { move: startMove }, navigator);
+    captureDrop(state, view, { ctrlKey: mac ? false : finalCopy, altKey: mac ? finalCopy : false });
+    const result = transformWithView(state, view);
+    assert.equal(result.content.firstChild.attrs.templateRow, finalCopy ? null : "source",
+      `ownership must follow final ${finalCopy ? "copy" : "move"}, not drag-start ${startMove ? "move" : "copy"} on ${navigator.platform}`);
+    if (!finalCopy) assert.equal(result, wholeRowCopy);
+  }
+}
+for (const forcedCopy of [false, true]) {
+  const state = initial();
+  const view = dropView(state, { move: !forcedCopy }, { platform: "Win32" }, () => forcedCopy);
+  captureDrop(state, view, { ctrlKey: !forcedCopy, altKey: false });
+  assert.equal(transformWithView(state, view).content.firstChild.attrs.templateRow, forcedCopy ? null : "source",
+    "public dragCopies override takes precedence over platform modifiers");
+}
+{
+  const state = initial();
+  const view = dropView(state, { move: false }, { platform: "Win32" });
+  captureDrop(state, view, { ctrlKey: true, altKey: false });
+  await Promise.resolve();
+  assert.equal(transformWithView(state, view), wholeRowCopy, "an unconsumed drop capture expires after the event");
+  captureDrop(state, view, { ctrlKey: false, altKey: false });
+  view.dragging = null;
+  assert.equal(transformWithView(state, view).content.firstChild.attrs.templateRow, null,
+    "a preceding move drop must not suppress ordinary clipboard sanitization");
+  assert.equal(transformWithView(state, dropView(state, { move: false }, { platform: "Win32" })), wholeRowCopy,
+    "a consumed event must not affect another drag");
+  captureDrop(state, view, { ctrlKey: true, altKey: false });
+  view.dragging = { move: true };
+  assert.equal(transformWithView(state, view), wholeRowCopy, "a different drag must not consume old drop intent");
+}
 
 // Existing typing/IME/delete behavior must remain owned by ProseMirror.
 for (const text of ["X", "A much longer replacement", "कृ", ""] ) {

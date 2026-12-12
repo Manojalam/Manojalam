@@ -32,6 +32,21 @@ const imageNotes = pureModule("src/lib/canvas/image-note-pairs.ts");
 const shapeFitting = pureModule("src/lib/canvas/shape-fitting.ts");
 const sizing = pureModule("src/lib/canvas/node-sizing.ts");
 const callout = pureModule("src/lib/canvas/text-callout.ts");
+const chartSizing = pureModule("src/lib/canvas/chart-sizing.ts");
+// Run the production React Flow adapter, not a recreation of its measured /
+// userSize writes. It is intentionally local to VidyaCanvas, so extract only
+// this pure declaration without mounting a second React tree in the test.
+const canvasSource = ts.createSourceFile("VidyaCanvas.tsx", readFileSync("src/components/canvas/VidyaCanvas.tsx", "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const adapter = canvasSource.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === "applySynchronizedNodeChanges");
+assert.ok(adapter);
+const adapterSource = ts.createPrinter().printNode(ts.EmitHint.Unspecified, adapter, canvasSource);
+const adapterCode = ts.transpileModule(`${adapterSource}\nexports.applySynchronizedNodeChanges = applySynchronizedNodeChanges;`, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const adapterExports = {};
+new Function("applyNodeChanges", "synchronizeNodeDimensions", "exports", adapterCode)(
+  require("@xyflow/react").applyNodeChanges, layout.synchronizeNodeDimensions, adapterExports);
+const { applySynchronizedNodeChanges } = adapterExports;
 const node = (id, x, y, width = 280, height = 95, data = {}) => ({
   id, type: "shape", position: { x, y }, style: { width, height }, data,
 });
@@ -53,6 +68,7 @@ function fixture(nodes) {
     if (name === "@/lib/canvas/shape-fitting") return shapeFitting;
     if (name === "@/lib/canvas/node-sizing") return sizing;
     if (name === "@/lib/canvas/text-callout") return callout;
+    if (name === "@/lib/canvas/chart-sizing") return chartSizing;
     return {};
   });
   store.setState({ nodes, edges: [], layers: [], relationships: [], relationshipFans: [],
@@ -118,4 +134,64 @@ function fixture(nodes) {
   assert.equal(store.getState().nodes[2].position.x, 530);
 }
 
-console.log("Growth store regressions passed: table height/width, cascades, undo/redo, shrink, passive measurement, content paste fit, overflow fit.");
+for (const gesture of [
+  { name: "top", position: { x: 0, y: -100 }, size: { width: 100, height: 200 }, below: 120, right: 120 },
+  { name: "left", position: { x: -100, y: 0 }, size: { width: 200, height: 100 }, below: 120, right: 120 },
+  { name: "top-left", position: { x: -100, y: -100 }, size: { width: 200, height: 200 }, below: 120, right: 120 },
+  { name: "bottom", position: { x: 0, y: 0 }, size: { width: 100, height: 200 }, below: 220, right: 120 },
+  { name: "right", position: { x: 0, y: 0 }, size: { width: 200, height: 100 }, below: 120, right: 220 },
+  { name: "top-right", position: { x: 0, y: -100 }, size: { width: 200, height: 200 }, below: 120, right: 220 },
+  { name: "bottom-left", position: { x: -100, y: 0 }, size: { width: 200, height: 200 }, below: 220, right: 120 },
+]) {
+  const initial = [node("shape", 0, 0, 100, 100), node("below", 0, 120, 100, 100), node("right", 120, 0, 100, 100)];
+  const store = fixture(initial);
+  store.getState().beginManualNodeResize("shape");
+  store.setState(state => ({ nodes: applySynchronizedNodeChanges([
+    { type: "position", id: "shape", position: gesture.position },
+    { type: "dimensions", id: "shape", dimensions: gesture.size, resizing: true },
+  ], state.nodes) }));
+  assert.deepEqual(store.getState().nodes[0].style, initial[0].style, "React Flow retains the old authored style during the gesture");
+  assert.deepEqual(store.getState().nodes[0].measured, gesture.size);
+  assert.deepEqual(store.getState().nodes[0].data.userSize, gesture.size);
+  store.getState().finishManualNodeResize("shape", gesture.size);
+  const completed = store.getState().nodes;
+  assert.equal(completed[1].position.y, gesture.below, `${gesture.name}: only actual bottom growth pushes below`);
+  assert.equal(completed[2].position.x, gesture.right, `${gesture.name}: only actual right growth pushes right`);
+  store.getState().undo();
+  assert.deepEqual(store.getState().nodes, initial, `${gesture.name}: one undo restores the whole resize gesture`);
+  store.getState().redo();
+  assert.deepEqual(store.getState().nodes, completed);
+}
+
+{
+  const initial = [{ ...node("shape", 0, 0, 100, 100), measured: { width: 150, height: 150 } },
+    node("below", 0, 170, 150, 100), node("right", 170, 0, 100, 150)];
+  const store = fixture(initial);
+  store.getState().beginManualNodeResize("shape");
+  const dimensions = { width: 250, height: 250 };
+  store.setState(state => ({ nodes: applySynchronizedNodeChanges([
+    { type: "position", id: "shape", position: { x: -100, y: -100 } },
+    { type: "dimensions", id: "shape", dimensions, resizing: true },
+  ], state.nodes) }));
+  store.getState().finishManualNodeResize("shape", dimensions);
+  assert.equal(store.getState().nodes[1].position.y, 170, "capture the rendered150px start, not stale100px authored style");
+  assert.equal(store.getState().nodes[2].position.x, 170);
+  store.getState().undo();
+  assert.deepEqual(store.getState().nodes, initial);
+}
+
+for (const reset of ["hydration", "undo", "missing-node"]) {
+  const store = fixture([node("shape", 0, 0, 100, 100), node("below", 0, 120, 100, 100)]);
+  store.getState().beginManualNodeResize("shape");
+  if (reset === "hydration") store.getState().beginBoardHydration();
+  else if (reset === "undo") store.getState().undo();
+  else {
+    store.setState({ nodes: [] });
+    store.getState().finishManualNodeResize("shape", { width: 200, height: 200 });
+  }
+  store.setState({ nodes: [node("shape", 0, 1000, 100, 100), node("below", 0, 1200, 100, 100)] });
+  store.getState().finishManualNodeResize("shape", { width: 100, height: 200 });
+  assert.equal(store.getState().nodes[1].position.y, 1300, `${reset}: a later resize must not reuse the previous gesture's20px gap`);
+}
+
+console.log("Growth store regressions passed: table height/width, cascades, undo/redo, shrink, passive measurement, content paste fit, overflow fit, real React Flow resize gesture boundaries.");

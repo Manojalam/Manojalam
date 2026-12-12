@@ -9,6 +9,8 @@ export interface GrowthSpacingOptions {
   hiddenLayerIds?: ReadonlySet<string>;
   /** Layout engines may change a branch's bounds without resizing its root. */
   layoutRootIds?: ReadonlySet<string>;
+  /** These gestures have an explicit pre-resize baseline, including their origin. */
+  manualResizeNodeIds?: ReadonlySet<string>;
 }
 
 const EPSILON = 0.5;
@@ -79,7 +81,8 @@ export function makeRoomForNodeGrowth(
     if (!old || old === node || node.hidden || old.hidden) return;
     const previous = localRect(old);
     const next = localRect(node);
-    if (Math.abs(previous.x - next.x) > EPSILON || Math.abs(previous.y - next.y) > EPSILON) return;
+    if (!options.manualResizeNodeIds?.has(node.id)
+      && (Math.abs(previous.x - next.x) > EPSILON || Math.abs(previous.y - next.y) > EPSILON)) return;
     if (next.width > previous.width + EPSILON || next.height > previous.height + EPSILON) growing.add(node.id);
   });
   if (!growing.size && !options.layoutRootIds?.size) return after;
@@ -154,8 +157,9 @@ export function makeRoomForNodeGrowth(
     const next = union(visible.map(node => newRects.get(node.id)!), id);
     if (!old || !next) return [];
     const layoutChanged = nodes.some(node => options.layoutRootIds?.has(node.id));
+    const manualResize = nodes.some(node => options.manualResizeNodeIds?.has(node.id));
     const stableOrigin = Math.abs(next.left - old.left) <= EPSILON && Math.abs(next.top - old.top) <= EPSILON;
-    const changed = layoutChanged || (stableOrigin && nodes.some(node => growing.has(node.id)));
+    const changed = layoutChanged || ((stableOrigin || manualResize) && nodes.some(node => growing.has(node.id)));
     return [{ id, nodes, old, next, x: 0, y: 0,
       growsX: changed && next.right > old.right + EPSILON,
       growsY: changed && next.bottom > old.bottom + EPSILON,

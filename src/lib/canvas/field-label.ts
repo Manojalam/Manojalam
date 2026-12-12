@@ -2,6 +2,7 @@ import { Extension } from "@tiptap/core";
 import { TextStyle } from "@tiptap/extension-text-style";
 import { Plugin } from "@tiptap/pm/state";
 import { Fragment, Slice, type Mark, type Node as ProseMirrorNode } from "@tiptap/pm/model";
+import type { EditorView } from "@tiptap/pm/view";
 
 /** Field ownership is meaningful even when a run inherits all its typography. */
 export const FieldTextStyle = TextStyle.extend({
@@ -77,6 +78,17 @@ function sameField(a: FieldIdentity | undefined, b: FieldIdentity | undefined): 
   return !!a && !!b && FIELD_IDENTITY_ATTRIBUTES.every(key => a[key] === b[key]);
 }
 
+/** Match ProseMirror's public dragCopies rule using the final drop event. */
+function copiesOnDrop(view: EditorView, event: DragEvent): boolean {
+  let copy: boolean | undefined;
+  view.someProp("dragCopies", test => { copy = copy || test(event); });
+  if (copy != null) return copy;
+  const nav = view.dom.ownerDocument.defaultView?.navigator;
+  const ios = /Apple Computer/.test(nav?.vendor ?? "")
+    && (/Mobile\/\w+/.test(nav?.userAgent ?? "") || (nav?.maxTouchPoints ?? 0) > 2);
+  return ios || /Mac/.test(nav?.platform ?? "") ? event.altKey : event.ctrlKey;
+}
+
 /** Only an unambiguous destination may lend its identity to pasted text. */
 function replacedField(doc: ProseMirrorNode, from: number, to: number): FieldIdentity | undefined {
   if (!doc.resolve(from).parent.inlineContent || !doc.resolve(from).sameParent(doc.resolve(to))) return undefined;
@@ -101,10 +113,25 @@ function replacedField(doc: ProseMirrorNode, from: number, to: number): FieldIde
 export const FieldLabel = Extension.create({
   name: "fieldLabel",
   addProseMirrorPlugins() {
+    let pendingDrop: { dragging: EditorView["dragging"]; event: DragEvent } | undefined;
     return [new Plugin({
       props: {
-        // A drag moves the existing field; a clipboard paste copies its content.
-        transformPasted: (slice, view) => view.dragging?.move ? slice : detachPastedTemplateIdentity(slice),
+        handleDOMEvents: {
+          drop: (view, event) => {
+            const drop = { dragging: view.dragging, event };
+            pendingDrop = drop;
+            queueMicrotask(() => { if (pendingDrop === drop) pendingDrop = undefined; });
+            return false;
+          },
+        },
+        transformPasted: (slice, view) => {
+          const drop = pendingDrop;
+          pendingDrop = undefined;
+          // dragging.move describes drag START. Modifiers may change before
+          // drop, and native ProseMirror resolves the final operation later.
+          if (view.dragging && (!drop || drop.dragging !== view.dragging || !copiesOnDrop(view, drop.event))) return slice;
+          return detachPastedTemplateIdentity(slice);
+        },
       },
       appendTransaction(transactions, _oldState, state) {
         // Once the last character disappears there is no inline node left to
