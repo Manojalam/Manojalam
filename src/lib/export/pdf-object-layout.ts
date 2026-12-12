@@ -2,6 +2,7 @@ import type { ExportPageOrder } from "./object-pages";
 import { resolvePrintPdfPagePlacement, type PdfPageOrientation, type PdfPaperSize } from "./pdf";
 
 export type PdfObjectPageFit = "paper" | "content";
+export type PdfObjectArrangement = "auto" | "side-by-side" | "stacked" | "grid";
 
 export interface PdfObjectLayoutOptions {
   objectsPerPage?: number;
@@ -10,6 +11,9 @@ export interface PdfObjectLayoutOptions {
   orientation?: PdfPageOrientation;
   margin?: number;
   fit?: PdfObjectPageFit;
+  arrangement?: PdfObjectArrangement;
+  /** Grid only: fill this many columns across, then continue on the next row. */
+  columns?: number;
 }
 
 export interface PdfObjectPageLayout {
@@ -47,12 +51,16 @@ export function resolvePdfObjectPageLayouts(
   sizes: readonly { width: number; height: number }[],
   options: PdfObjectLayoutOptions = {},
 ): PdfObjectPageLayout[] {
-  const { paperSize = "letter", orientation = "auto", order = "left-to-right", margin = 24, fit = "paper" } = options;
+  const { paperSize = "letter", orientation = "auto", order = "left-to-right", margin = 24, fit = "paper", arrangement = "auto", columns: requestedColumns = 2 } = options;
   if (!Number.isFinite(margin) || margin < 0) throw new RangeError("PDF page margin must be a finite non-negative number.");
   if (!["letter", "a4"].includes(paperSize)) throw new RangeError("Unsupported PDF paper size.");
   if (!["auto", "portrait", "landscape"].includes(orientation)) throw new RangeError("Unsupported PDF page orientation.");
   if (!["left-to-right", "top-to-bottom"].includes(order)) throw new RangeError("Unsupported PDF object order.");
   if (!["paper", "content"].includes(fit)) throw new RangeError("Unsupported PDF page fit.");
+  if (!["auto", "side-by-side", "stacked", "grid"].includes(arrangement)) throw new RangeError("Unsupported PDF object arrangement.");
+  if (arrangement === "grid" && (!Number.isSafeInteger(requestedColumns) || requestedColumns < 1)) {
+    throw new RangeError("PDF grid columns must be a positive safe integer.");
+  }
   const indexed = sizes.map((size, index) => {
     if (!Number.isFinite(size.width) || size.width <= 0 || !Number.isFinite(size.height) || size.height <= 0) {
       throw new RangeError("PDF object dimensions must be positive finite numbers.");
@@ -84,15 +92,21 @@ export function resolvePdfObjectPageLayouts(
       // Fixed gutters bound candidate work even for a very large requested
       // count. Never reduce a valid requested margin merely to fit more slots.
       const maxColumns = Math.min(group.length, Math.ceil(availableWidth / GUTTER));
-      for (let columns = 1; columns <= maxColumns; columns++) {
+      // Forced arrangements evaluate one grid per orientation, and never fall
+      // back to another arrangement when the requested row/column cannot fit.
+      const firstColumns = arrangement === "side-by-side" ? group.length
+        : arrangement === "grid" ? Math.min(requestedColumns, group.length) : 1;
+      const lastColumns = arrangement === "auto" ? maxColumns : Math.min(firstColumns, maxColumns);
+      for (let columns = firstColumns; columns <= lastColumns; columns++) {
         const rows = Math.ceil(group.length / columns);
         const slotWidth = (availableWidth - (columns - 1) * GUTTER) / columns;
         const slotHeight = (availableHeight - (rows - 1) * GUTTER) / rows;
         if (slotWidth <= 0 || slotHeight <= 0) continue;
         let area = 0;
         const items = group.map((size, position) => {
-          const column = order === "top-to-bottom" ? Math.floor(position / rows) : position % columns;
-          const row = order === "top-to-bottom" ? position % rows : Math.floor(position / columns);
+          const downFirst = arrangement !== "grid" && order === "top-to-bottom";
+          const column = downFirst ? Math.floor(position / rows) : position % columns;
+          const row = downFirst ? position % rows : Math.floor(position / columns);
           // Normalize first so very large source coordinates do not overflow.
           const maximum = Math.max(size.width, size.height);
           const normalizedWidth = size.width / maximum;

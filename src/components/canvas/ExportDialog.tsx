@@ -26,7 +26,7 @@ import { exportBoardVisual } from "@/lib/export/pipeline";
 import { downloadBoardPdf } from "@/lib/export/browser-pdf";
 import { exportHierarchySections } from "@/lib/export/hierarchy-section-export";
 import { orderExportPages, resolveObjectPageExportPlan, type ExportPageOrder } from "@/lib/export/object-pages";
-import { groupPdfObjects, resolvePdfObjectPageLayouts, type PdfObjectPageFit } from "@/lib/export/pdf-object-layout";
+import { groupPdfObjects, resolvePdfObjectPageLayouts, type PdfObjectArrangement, type PdfObjectPageFit } from "@/lib/export/pdf-object-layout";
 import {
   resolveHierarchySectionExportPlan,
   type HierarchySectionExportPlan,
@@ -174,6 +174,8 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
   const [rasterPdfFallback, setRasterPdfFallback] = useState(false);
   const [pdfObjectPages, setPdfObjectPages] = useState(false);
   const [objectsPerPageInput, setObjectsPerPageInput] = useState("1");
+  const [objectArrangement, setObjectArrangement] = useState<PdfObjectArrangement>("auto");
+  const [objectsAcrossInput, setObjectsAcrossInput] = useState("2");
   const [pdfPageFit, setPdfPageFit] = useState<PdfObjectPageFit>("paper");
   const [pdfMarginInput, setPdfMarginInput] = useState("24");
   const [pageOrder, setPageOrder] = useState<ExportPageOrder>("left-to-right");
@@ -386,14 +388,19 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
   const outputItemLabel = objectMode ? "object" : hierarchyOutputItemLabel;
   const pdfLayout = useMemo(() => ({
     objectsPerPage: objectMode ? Number(objectsPerPageInput) : 1,
+    arrangement: objectMode && Number(objectsPerPageInput) > 1 ? objectArrangement : "auto" as const,
+    columns: objectMode && Number(objectsPerPageInput) > 1 && objectArrangement === "grid" ? Number(objectsAcrossInput) : undefined,
     order: pageOrder, paperSize: pdfPaperSize, orientation: pdfOrientation,
     margin: Number(pdfMarginInput), fit: pdfPageFit,
-  }), [objectMode, objectsPerPageInput, pageOrder, pdfPaperSize, pdfOrientation, pdfMarginInput, pdfPageFit]);
+  }), [objectMode, objectsPerPageInput, objectArrangement, objectsAcrossInput, pageOrder, pdfPaperSize, pdfOrientation, pdfMarginInput, pdfPageFit]);
   const pdfLayoutPlanning = useMemo(() => {
     if (format !== "pdf" || !pagedMode) return { groups: [], layouts: [], error: null };
     try {
       if (objectMode && (!objectsPerPageInput.trim() || !Number.isSafeInteger(pdfLayout.objectsPerPage) || pdfLayout.objectsPerPage < 1)) {
         throw new RangeError("Objects per page must be a whole number of at least 1.");
+      }
+      if (objectMode && pdfLayout.objectsPerPage > 1 && objectArrangement === "grid" && (!objectsAcrossInput.trim() || !Number.isSafeInteger(pdfLayout.columns) || Number(pdfLayout.columns) < 1)) {
+        throw new RangeError("Objects across must be a whole number of at least 1.");
       }
       if (!pdfMarginInput.trim() || !Number.isFinite(pdfLayout.margin) || pdfLayout.margin < 0 || pdfLayout.margin > 144) {
         throw new RangeError("Page margin must be between 0 and 144 pt.");
@@ -408,7 +415,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
     } catch (error) {
       return { groups: [], layouts: [], error: error instanceof Error ? error.message : "Choose valid PDF page settings." };
     }
-  }, [format, pagedMode, objectMode, objectsPerPageInput, pdfMarginInput, outputPages, pdfLayout]);
+  }, [format, pagedMode, objectMode, objectsPerPageInput, objectArrangement, objectsAcrossInput, pdfMarginInput, outputPages, pdfLayout]);
   const pdfPageCount = pdfLayoutPlanning.groups.length;
 
   const browserPdf = format === "pdf" && !sectionMode && !rasterPdfFallback;
@@ -1020,8 +1027,33 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
                     aria-label="Objects per page" disabled={exporting}
                     onChange={event => setObjectsPerPageInput(event.target.value)} className="h-9" />
                 </label>
+                <label className="block space-y-1.5 text-xs">
+                  <span className="font-medium">Object arrangement</span>
+                  <select aria-label="Object arrangement" value={objectArrangement}
+                    disabled={exporting || !(Number(objectsPerPageInput) > 1)}
+                    onChange={event => setObjectArrangement(event.target.value as PdfObjectArrangement)}
+                    className="h-9 w-full rounded-md border border-border bg-background px-2 outline-none focus:border-primary disabled:opacity-50">
+                    <option value="auto">Automatic</option>
+                    <option value="grid">Grid — choose objects across</option>
+                    <option value="side-by-side">Side by side</option>
+                    <option value="stacked">Stacked</option>
+                  </select>
+                </label>
+                {objectArrangement === "grid" && <label className="block space-y-1.5 text-xs">
+                  <span className="font-medium">Objects across</span>
+                  <Input type="number" min={1} step={1} value={objectsAcrossInput}
+                    aria-label="Objects across" disabled={exporting || !(Number(objectsPerPageInput) > 1)}
+                    onChange={event => setObjectsAcrossInput(event.target.value)} className="h-9" />
+                </label>}
                 <p className="text-[10px] text-muted-foreground">
-                  Objects fit into a grid in the order below. Tables, frames, and parents with their children stay together. The last page uses the remaining objects.
+                  {objectArrangement === "grid"
+                    ? "Fills each row left to right, then continues down, using up to your chosen number across."
+                    : objectArrangement === "side-by-side"
+                      ? "Objects share one horizontal row on each page."
+                      : objectArrangement === "stacked"
+                        ? "Objects stack vertically in one column on each page."
+                        : "Automatically chooses the grid that keeps objects largest."}
+                  {" "}Objects keep their proportions. Tables, frames, and parents with their children stay together. The last page uses the remaining objects.
                 </p>
               </>}
               {pagedMode && <>
@@ -1037,6 +1069,9 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
                     <option value="top-to-bottom">Top to bottom, then right</option>
                   </select>
                 </label>
+                {objectMode && <p className="text-[10px] text-muted-foreground">
+                  Chooses the order of objects from the board. Arrangement controls their positions on each page.
+                </p>}
                 <label className="flex items-center gap-2 text-xs">
                   <input type="checkbox" checked={reversePageOrder} onChange={(event) => setReversePageOrder(event.target.checked)} />
                   {objectMode ? "Reverse object order" : "Reverse page order"}
