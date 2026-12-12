@@ -26,6 +26,7 @@ import { exportBoardVisual } from "@/lib/export/pipeline";
 import { downloadBoardPdf } from "@/lib/export/browser-pdf";
 import { exportHierarchySections } from "@/lib/export/hierarchy-section-export";
 import { orderExportPages, resolveObjectPageExportPlan, type ExportPageOrder } from "@/lib/export/object-pages";
+import { groupPdfObjects, resolvePdfObjectPageLayouts, type PdfObjectPageFit } from "@/lib/export/pdf-object-layout";
 import {
   resolveHierarchySectionExportPlan,
   type HierarchySectionExportPlan,
@@ -36,7 +37,7 @@ import {
   resolveElementExportBackground,
 } from "@/lib/export/background";
 import { boardTextureStyle } from "@/lib/canvas/board-textures";
-import { resolvePdfPageSize, resolvePrintPdfPagePlacement, type PdfPaperSize, type PdfPageOrientation } from "@/lib/export/pdf";
+import { resolvePdfPageSize, type PdfPaperSize, type PdfPageOrientation } from "@/lib/export/pdf";
 import type { ExportFormat, ExportPlan, ExportScope } from "@/lib/export/types";
 import { resolvedFoldSectionCount } from "@/lib/layout/child-group-wrap";
 import { buildHierarchy } from "@/lib/layout/hierarchy";
@@ -172,6 +173,9 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
   const [format, setFormat] = useState<ExportFormat>(requestedFormat);
   const [rasterPdfFallback, setRasterPdfFallback] = useState(false);
   const [pdfObjectPages, setPdfObjectPages] = useState(false);
+  const [objectsPerPageInput, setObjectsPerPageInput] = useState("1");
+  const [pdfPageFit, setPdfPageFit] = useState<PdfObjectPageFit>("paper");
+  const [pdfMarginInput, setPdfMarginInput] = useState("24");
   const [pageOrder, setPageOrder] = useState<ExportPageOrder>("left-to-right");
   const [reversePageOrder, setReversePageOrder] = useState(false);
   const pdfOrientation: PdfPageOrientation = "auto";
@@ -380,6 +384,32 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
   const outputPages = objectMode ? objectPagePlanning.pages : selectedHierarchySections;
   const pagedMode = objectMode || sectionMode;
   const outputItemLabel = objectMode ? "object" : hierarchyOutputItemLabel;
+  const pdfLayout = useMemo(() => ({
+    objectsPerPage: objectMode ? Number(objectsPerPageInput) : 1,
+    order: pageOrder, paperSize: pdfPaperSize, orientation: pdfOrientation,
+    margin: Number(pdfMarginInput), fit: pdfPageFit,
+  }), [objectMode, objectsPerPageInput, pageOrder, pdfPaperSize, pdfOrientation, pdfMarginInput, pdfPageFit]);
+  const pdfLayoutPlanning = useMemo(() => {
+    if (format !== "pdf" || !pagedMode) return { groups: [], layouts: [], error: null };
+    try {
+      if (objectMode && (!objectsPerPageInput.trim() || !Number.isSafeInteger(pdfLayout.objectsPerPage) || pdfLayout.objectsPerPage < 1)) {
+        throw new RangeError("Objects per page must be a whole number of at least 1.");
+      }
+      if (!pdfMarginInput.trim() || !Number.isFinite(pdfLayout.margin) || pdfLayout.margin < 0 || pdfLayout.margin > 144) {
+        throw new RangeError("Page margin must be between 0 and 144 pt.");
+      }
+      return {
+        groups: groupPdfObjects(outputPages, pdfLayout.objectsPerPage),
+        layouts: resolvePdfObjectPageLayouts(outputPages.map(page => ({
+          width: Math.max(1, Math.ceil(page.bounds.width)), height: Math.max(1, Math.ceil(page.bounds.height)),
+        })), pdfLayout),
+        error: null,
+      };
+    } catch (error) {
+      return { groups: [], layouts: [], error: error instanceof Error ? error.message : "Choose valid PDF page settings." };
+    }
+  }, [format, pagedMode, objectMode, objectsPerPageInput, pdfMarginInput, outputPages, pdfLayout]);
+  const pdfPageCount = pdfLayoutPlanning.groups.length;
 
   const browserPdf = format === "pdf" && !sectionMode && !rasterPdfFallback;
   const rasterPlanning = useMemo(() => {
@@ -448,6 +478,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
   };
 
   const submit = async () => {
+    if (pdfLayoutPlanning.error) { toast.error(pdfLayoutPlanning.error); return; }
     if (browserPdf) { await printSelectablePdf(); return; }
     if (!root || (!pagedMode && !resolved.value)) {
       toast.error(
@@ -492,6 +523,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
           viewportTransform,
           pdfPaperSize,
           pdfOrientation,
+          pdfLayout: format === "pdf" ? pdfLayout : undefined,
           signal: abortController.signal,
           onProgress: (completed, total) => {
             toast.loading(
@@ -574,7 +606,8 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
         appearanceBackground: boardBackground.appearanceBackground,
         pages: objectMode ? outputPages : undefined,
         pdfPaperSize, pdfOrientation,
-        onProgress: (completed, total) => toast.loading(`Preparing PDF page ${completed} of ${total}…`, { id: toastId }),
+        pdfLayout: objectMode ? pdfLayout : undefined,
+        onProgress: (completed, total) => toast.loading(`Preparing PDF ${objectMode ? "object" : "page"} ${completed} of ${total}…`, { id: toastId }),
         signal: controller.signal,
       });
       toast.success("PDF download started.", { id: toastId });
@@ -598,9 +631,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
       }
     : null;
   const bounds = sectionBounds ?? resolved.value?.bounds;
-  const printPlacement = browserPdf && pagedMode && bounds
-    ? resolvePrintPdfPagePlacement(bounds.width, bounds.height, pdfPaperSize, pdfOrientation)
-    : null;
+  const printPlacement = format === "pdf" && pagedMode ? pdfLayoutPlanning.layouts[0] : null;
   const printPage = printPlacement
     ? { width: printPlacement.pageWidth, height: printPlacement.pageHeight }
     : browserPdf && bounds ? resolvePdfPageSize(bounds.width, bounds.height) : null;
@@ -632,12 +663,13 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
     (limiting, plan) => !limiting || plan.effectiveScale < limiting.effectiveScale ? plan : limiting,
     null as ExportPlan | null
   );
-  const preparationError = objectMode
+  const preparationError = pdfLayoutPlanning.error ?? (objectMode
     ? objectPagePlanning.error?.userMessage ?? (browserPdf ? undefined : hierarchyRasterPlanning.error)
     : sectionMode
     ? hierarchySectionPlanning.error?.userMessage ?? hierarchyRasterPlanning.error
-    : resolved.error?.userMessage ?? (browserPdf ? undefined : rasterPlanning.error);
+    : resolved.error?.userMessage ?? (browserPdf ? undefined : rasterPlanning.error));
   const canExport = !!root
+    && !pdfLayoutPlanning.error
     && (pagedMode ? outputPages.length > 0 : !!resolved.value)
     && (browserPdf || format === "svg" || activeRasterPlans.length > 0);
 
@@ -974,16 +1006,24 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
                   className="h-9 w-full rounded-md border border-border bg-background px-2 outline-none focus:border-primary"
                 >
                   <option value="whole">Continuous board</option>
-                  <option value="objects">One object per page</option>
+                  <option value="objects">Objects per page</option>
                   {hierarchySectionPlan && (scopeKind === "board" || scopeKind === "subtree") && <>
                     {hierarchySectionPlan.folds.length > 1 && <option value="folds">One fold per page</option>}
                     <option value="children">One child section per page</option>
                   </>}
                 </select>
               </label>
-              {objectMode && <p className="text-[10px] text-muted-foreground">
-                Each object gets its own page. Tables, frames, and parents with their children stay together.
-              </p>}
+              {objectMode && <>
+                <label className="block space-y-1.5 text-xs">
+                  <span className="font-medium">Objects per page</span>
+                  <Input type="number" min={1} step={1} value={objectsPerPageInput}
+                    aria-label="Objects per page" disabled={exporting}
+                    onChange={event => setObjectsPerPageInput(event.target.value)} className="h-9" />
+                </label>
+                <p className="text-[10px] text-muted-foreground">
+                  Objects fit into a grid in the order below. Tables, frames, and parents with their children stay together. The last page uses the remaining objects.
+                </p>
+              </>}
               {pagedMode && <>
                 <label className="block space-y-1.5 text-xs">
                   <span className="font-medium">Page order</span>
@@ -999,12 +1039,14 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
                 </label>
                 <label className="flex items-center gap-2 text-xs">
                   <input type="checkbox" checked={reversePageOrder} onChange={(event) => setReversePageOrder(event.target.checked)} />
-                  Reverse page order
+                  {objectMode ? "Reverse object order" : "Reverse page order"}
                 </label>
                 <div className="rounded-lg border bg-muted/20 p-3">
-                  <p className="mb-2 text-[10px] font-medium">Page preview · {outputPages.length} pages</p>
+                  <p className="mb-2 text-[10px] font-medium">Page preview · {pdfPageCount} {pdfPageCount === 1 ? "page" : "pages"}</p>
                   <ol aria-label="PDF page preview" className="max-h-32 list-decimal space-y-1 overflow-y-auto pl-5 text-[10px]">
-                    {outputPages.map((page) => <li key={page.id}>{page.label}</li>)}
+                    {pdfLayoutPlanning.groups.map((group) => <li key={group.map(page => page.id).join("|")}>
+                      {group.map(page => page.label).join(" · ")}
+                    </li>)}
                   </ol>
                 </div>
               </>}
@@ -1013,16 +1055,44 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
 
           {!sectionMode && format === "pdf" && (
             <section className="space-y-2 rounded-lg border p-3" aria-label="Selectable PDF">
-              <p className="text-xs font-semibold">{objectMode ? "Download a PDF with separate object pages" : "Download a continuous PDF"}</p>
+              <p className="text-xs font-semibold">{objectMode ? "Download a PDF with objects arranged on pages" : "Download a continuous PDF"}</p>
               <p className="text-xs text-muted-foreground">Export PDF downloads the file directly. Text and simple shapes stay vector; glows and some effects may be images. The board is processed by our server to create the PDF.</p>
               <p className="text-[10px] text-muted-foreground">Vector text has no resolution setting. Choose the image fallback below to set its pixel resolution or export without signing in.</p>
               <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={rasterPdfFallback} disabled={exporting} onChange={event => setRasterPdfFallback(event.target.checked)} />Use image-based PDF fallback with searchable text</label>
-              <p className="text-[10px] text-muted-foreground">Original text is included for searching and copying. {objectMode ? "Each object is fitted to its own printable page." : "Very long boards are scaled proportionally to fit one custom page."}</p>
+              <p className="text-[10px] text-muted-foreground">Original text is included for searching and copying. {objectMode ? "Your objects-per-page and fitting settings apply to both PDF options." : "Very long boards are scaled proportionally to fit one custom page."}</p>
               <p className="text-[10px] text-muted-foreground">PDF preserves your selected fonts. For device fonts, Chrome or Edge may ask for local font access; only the required font files are sent with this export. If a font cannot be embedded, choose image PDF to keep its appearance. Fonts are never silently replaced.</p>
             </section>
           )}
           {pagedMode && format === "pdf" && (
             <section className="space-y-2.5">
+              <label className="block space-y-1.5 text-xs">
+                <span className="font-medium">Page fitting</span>
+                <select aria-label="PDF page fit" value={pdfPageFit} disabled={exporting}
+                  onChange={event => {
+                    const fit = event.target.value as PdfObjectPageFit;
+                    setPdfPageFit(fit);
+                    setPdfMarginInput(fit === "content" ? "0" : "24");
+                  }}
+                  className="h-9 w-full rounded-md border border-border bg-background px-2 outline-none focus:border-primary">
+                  <option value="paper">Fit to paper</option>
+                  <option value="content">Fit page to content</option>
+                </select>
+              </label>
+              <p className="text-[10px] text-muted-foreground">
+                {pdfPageFit === "content"
+                  ? "Trims unused outer page space to your content. Page sizes can vary. Nothing is stretched or cropped."
+                  : "Fits content proportionally on A4 or Letter. Space may remain when the content has a different shape from the paper."}
+              </p>
+              <label className="block space-y-1.5 text-xs">
+                <span className="font-medium">Page margin (pt)</span>
+                <Input type="number" min={0} max={144} step={1} value={pdfMarginInput}
+                  aria-label="PDF page margin" disabled={exporting}
+                  onChange={event => setPdfMarginInput(event.target.value)} className="h-9" />
+              </label>
+              {pdfPageFit === "content" && <p className="text-[10px] text-muted-foreground">
+                Use 0 for no added page border. Padding below controls the space included around each object.
+              </p>}
+              {pdfPageFit === "paper" && <>
               <Label className="text-xs">Print paper</Label>
               <div className="grid grid-cols-2 gap-2" role="group" aria-label="PDF paper size">
                 {([
@@ -1047,8 +1117,9 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
                 ))}
               </div>
               <p className="text-[9px] text-muted-foreground">
-                Each {outputItemLabel} is fitted to its own page; portrait or landscape is chosen automatically. Text remains searchable and copyable.
+                Portrait or landscape is chosen automatically for each group. Text remains searchable and copyable.
               </p>
+              </>}
             </section>
           )}
 
@@ -1172,12 +1243,10 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
                   {browserPdf ? "Vector text" : format !== "svg" && activeEffectiveScale ? formatScale(activeEffectiveScale) : "Vector"}
                 </span>
                 <span className="text-muted-foreground">
-                  {browserPdf ? pagedMode ? "Print paper" : "Custom page" : pagedMode ? "Largest image" : format === "pdf" ? "Embedded image" : "Output"}
+                  {format === "pdf" && pagedMode ? "First PDF page" : browserPdf ? "Custom page" : pagedMode ? "Largest image" : format === "pdf" ? "Embedded image" : "Output"}
                 </span>
                 <span className="text-right font-medium">
-                  {browserPdf && pagedMode
-                    ? `${pdfPaperSize === "letter" ? "Letter" : "A4"} · auto orientation`
-                    : `${outputWidth.toLocaleString()} × ${outputHeight.toLocaleString()}${browserPdf ? " pt" : format === "pdf" ? " px" : ""}`}
+                  {`${outputWidth.toLocaleString()} × ${outputHeight.toLocaleString()}${printPage ? " pt" : format === "pdf" ? " px" : ""}`}
                 </span>
                 {megapixels !== null && megapixels !== undefined && (
                   <>
@@ -1191,7 +1260,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
                 <span className={cn("text-right font-semibold", activeAdjusted ? "text-amber-600" : "text-emerald-600")}>
                   {pagedMode
                     ? format === "pdf"
-                      ? `${outputPages.length} page${outputPages.length === 1 ? "" : "s"} · ${pdfPaperSize === "letter" ? "Letter" : "A4"}`
+                      ? `${pdfPageCount} page${pdfPageCount === 1 ? "" : "s"} · ${pdfPageFit === "content" ? "Fitted to content" : pdfPaperSize === "letter" ? "Letter" : "A4"}`
                       : `${outputPages.length} separate ${format.toUpperCase()} file${outputPages.length === 1 ? "" : "s"}`
                     : format === "svg"
                       ? "Vector · no canvas limit"
@@ -1225,7 +1294,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
               <p className="mt-3 flex items-center gap-2 rounded-lg bg-blue-500/10 p-2 text-[10px] text-blue-700 dark:text-blue-200">
                 <Link2 className="h-3.5 w-3.5" />
                 {pagedMode
-                  ? `Each selected ${outputItemLabel} is fitted to its own printable page; chart links remain clickable.`
+                  ? "Objects keep their proportions; chart links remain clickable on every page."
                   : "Links in chart text remain clickable in the PDF."}
               </p>
             )}
@@ -1251,7 +1320,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
                 ? "Exporting…"
                 : pagedMode
                   ? format === "pdf"
-                    ? `Export ${outputPages.length} page${outputPages.length === 1 ? "" : "s"}`
+                    ? `Export ${pdfPageCount} page${pdfPageCount === 1 ? "" : "s"}`
                     : `Export ${outputPages.length} ${outputItemLabel}${outputPages.length === 1 ? "" : "s"}`
                   : `Export ${format.toUpperCase()}`}
             </Button>

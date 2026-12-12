@@ -29,6 +29,7 @@ browser.on('targetcreated', target => { if (target.type() === 'page' && target !
 page.setDefaultTimeout(30_000);
 const errors = [];
 const reports = [];
+const renderRequests = [];
 let nativeRequests = 0;
 let currentName = 'setup';
 page.on('pageerror', error => errors.push(error.message));
@@ -42,7 +43,12 @@ await page.exposeFunction('__renderSmokePdf', async zipped => {
   nativeRequests++;
   const html = gunzipSync(Buffer.from(zipped)).toString('utf8');
   fs.writeFileSync(path.join(output, `${currentName}-request-${nativeRequests}.html`), html);
-  return Array.from(await renderBoardPdf(html));
+  const bytes = await renderBoardPdf(html);
+  const document = await PDFDocument.load(bytes);
+  assert.equal(document.getPageCount(), 1, 'Each render request contains one object');
+  const renderedPage = document.getPage(0);
+  renderRequests.push({ name: currentName, width: renderedPage.getWidth(), height: renderedPage.getHeight() });
+  return Array.from(bytes);
 });
 await page.evaluateOnNewDocument(() => {
   const originalFetch = window.fetch.bind(window);
@@ -71,11 +77,11 @@ const shape = (id, x, y, text, fillColor, extra = {}) => ({
 async function seed(folded = false) {
   const id = folded ? 'guest-object-pages-folds' : 'guest-object-pages';
   const first = shape('first', 60, 80, 'आदिः', '#dbeafe', { richText: '<p><a href="https://example.com/first">आदिः</a></p><p>क्षत्रियः ज्ञानम्</p>' });
-  const table = { id: 'table', type: 'table', position: { x: 850, y: 80 }, style: { width: 420, height: 220 }, data: {
+  const table = { id: 'table', type: 'table', position: { x: 850, y: 80 }, style: { width: 840, height: 220 }, data: {
     text: 'तालिका', fontFamily: 'Noto Serif Devanagari', fontSize: 24, textColor: '#111827', fillColor: '#fef3c7', fillOpacity: 1,
-    table: { columns: [{ id: 'col', name: 'तालिका', width: 420 }], rows: [
-      { id: 'row1', cells: ['पठति'], richCells: { col: '<p><a href="https://example.com/table">पठति</a></p>' } },
-      { id: 'row2', cells: ['लिखति'] },
+    table: { columns: [{ id: 'col', name: 'तालिका', width: 420 }, { id: 'meaning', name: 'विवरणम्', width: 420 }], rows: [
+      { id: 'row1', cells: ['पठति', 'पठनक्रिया'], richCells: { col: '<p><a href="https://example.com/table">पठति</a></p>' } },
+      { id: 'row2', cells: ['लिखति', 'लेखनक्रिया'] },
     ] },
   } };
   const root = shape('hierarchy', 60, 650, 'समूहः', '#dcfce7', {
@@ -86,7 +92,14 @@ async function seed(folded = false) {
     parentId: 'hierarchy', matrixRootId: 'hierarchy', childOrder: [], layoutAutoFill: false,
     ...(index === 0 ? { richText: `<p><a href="https://example.com/hierarchy">${text}</a></p>` } : {}),
   }));
-  let nodes = [first, table, root, ...children, shape('last', 850, 650, 'अन्तिमः', '#fce7f3')];
+  const tall = { id: 'tall', type: 'table', position: { x: 60, y: 1400 }, style: { width: 260, height: 620 }, data: {
+    text: 'पञ्चमी', fontFamily: 'Noto Serif Devanagari', fontSize: 24, textColor: '#111827', fillColor: '#e0e7ff', fillOpacity: 1, tableMinHeight: 620,
+    table: { columns: [{ id: 'col', name: 'पञ्चमी', width: 260 }], rows: Array.from({ length: 8 }, (_, index) => ({
+      id: `tall-row-${index}`, cells: [index === 0 ? 'गच्छति' : index === 7 ? 'समाप्तिः' : 'वदति'], minHeight: 65,
+      ...(index === 0 ? { richCells: { col: '<p><a href="https://example.com/tall">गच्छति</a></p>' } } : {}),
+    })) },
+  } };
+  let nodes = [first, table, root, ...children, shape('last', 850, 650, 'अन्तिमः', '#fce7f3'), tall];
   let edges = children.map(child => ({ id: `e-${child.id}`, source: 'hierarchy', target: child.id, type: 'branch' }));
   if (folded) {
     nodes = [shape('foldroot', 60, 100, 'सूत्राणि', '#ffffff', {
@@ -116,7 +129,7 @@ async function seed(folded = false) {
   }, { id, nodes, edges });
   await page.goto(`${base}/app/boards/${id}`, { waitUntil: 'networkidle0' });
   await page.bringToFront();
-  await page.waitForSelector(folded ? '[data-matrix-repeated-cell]' : '[data-id="last"]');
+  await page.waitForSelector(folded ? '[data-matrix-repeated-cell]' : '[data-id="tall"]');
   await page.evaluate(() => document.fonts.ready); await pause(500);
 }
 
@@ -124,34 +137,58 @@ async function geometry() {
   return page.$$eval('.react-flow__node', nodes => nodes.map(node => [node.dataset.id, node.style.transform, node.style.width, node.style.height]).sort((a, b) => a[0].localeCompare(b[0])));
 }
 async function inspectPdf(bytes, expected, native) {
+  const groups = expected.map(group => Array.isArray(group) ? group : [group]);
   if (native) {
     const structure = await PDFDocument.load(bytes);
     const fonts = structure.context.enumerateIndirectObjects().map(([, value]) => value instanceof PDFDict ? (value.get(PDFName.of('BaseFont')) ?? value.get(PDFName.of('FontName')))?.toString() ?? '' : '');
     assert.ok(fonts.some(name => name.replaceAll('-', '').includes('NotoSerifDevanagari')), 'Native visible Sanskrit retains its embedded font');
   }
-  const task = getDocument({ data: new Uint8Array(bytes) });
+  const task = getDocument({ data: new Uint8Array(bytes), standardFontDataUrl: `${path.resolve('node_modules/pdfjs-dist/standard_fonts').replaceAll('\\', '/')}/` });
   try {
     const pdf = await task.promise;
-    assert.equal(pdf.numPages, expected.length, 'One page for each logical object, with no blank pages');
+    assert.equal(pdf.numPages, groups.length, 'One page for each object group, with no blank pages');
     const pages = [];
     for (let index = 1; index <= pdf.numPages; index++) {
       const sheet = await pdf.getPage(index);
-      const text = (await sheet.getTextContent()).items.map(item => 'str' in item ? item.str + (item.hasEOL ? ' ' : '') : '').join('').replace(/\s+/g, ' ').trim();
-      const links = (await sheet.getAnnotations()).filter(annotation => annotation.url).map(annotation => annotation.url);
-      assert.ok(text.includes(expected[index - 1]), `Page ${index} has expected object ${expected[index - 1]}: ${text}`);
-      for (const marker of ['आदिः', 'तालिका', 'समूहः', 'अन्तिमः']) if (marker !== expected[index - 1]) assert.ok(!text.includes(marker), `Page ${index} excludes other logical object ${marker}`);
+      const textItems = (await sheet.getTextContent()).items.filter(item => 'str' in item);
+      const text = textItems.map(item => item.str + (item.hasEOL ? ' ' : '')).join('').replace(/\s+/g, ' ').trim();
+      const annotations = (await sheet.getAnnotations()).filter(annotation => annotation.url);
+      const links = annotations.map(annotation => annotation.url);
+      const group = groups[index - 1];
+      let previous = -1;
+      for (const marker of group) {
+        assert.ok(text.includes(marker), `Page ${index} has expected object ${marker}: ${text}`);
+        assert.equal(text.split(marker).length - 1, 1, `Object ${marker} appears exactly once on its page`);
+        assert.ok(text.indexOf(marker) > previous, `Page ${index} preserves requested object order`);
+        previous = text.indexOf(marker);
+      }
+      for (const marker of ['आदिः', 'तालिका', 'समूहः', 'अन्तिमः', 'पञ्चमी']) if (!group.includes(marker)) assert.ok(!text.includes(marker), `Page ${index} excludes other logical object ${marker}`);
       assert.ok(!/Move object|React Flow|Select an object/.test(text), 'Editor controls are absent');
       assert.ok(!text.includes('\u0000') && !text.includes('\u200b'), 'Search/copy has no spurious hidden glyphs');
-      if (expected[index - 1] === 'आदिः') { assert.ok(text.includes('क्षत्रियः ज्ञानम्')); assert.ok(links.includes('https://example.com/first')); }
-      if (expected[index - 1] === 'तालिका') { assert.ok(text.includes('पठति') && text.includes('लिखति')); assert.ok(links.includes('https://example.com/table')); }
-      if (expected[index - 1] === 'समूहः') { assert.ok(text.includes('उपदेशः प्रथमः') && text.includes('उपदेशः द्वितीयः')); assert.ok(links.includes('https://example.com/hierarchy')); }
+      if (group.includes('आदिः')) { assert.ok(text.includes('क्षत्रियः ज्ञानम्')); assert.ok(links.includes('https://example.com/first')); }
+      if (group.includes('तालिका')) { assert.ok(text.includes('पठति') && text.includes('लिखति')); assert.ok(links.includes('https://example.com/table')); }
+      if (group.includes('समूहः')) { assert.ok(text.includes('उपदेशः प्रथमः') && text.includes('उपदेशः द्वितीयः')); assert.ok(links.includes('https://example.com/hierarchy')); }
+      if (group.includes('पञ्चमी')) { assert.ok(text.includes('गच्छति') && text.includes('समाप्तिः')); assert.equal(text.match(/वदति/g)?.length, 6); assert.ok(links.includes('https://example.com/tall')); }
+      for (const annotation of annotations) {
+        assert.ok(annotation.rect[0] >= -.1 && annotation.rect[1] >= -.1 && annotation.rect[2] <= sheet.view[2] + .1 && annotation.rect[3] <= sheet.view[3] + .1,
+          `Clickable link stays on page ${index}: ${annotation.rect}`);
+      }
+      for (const [url, label] of [['https://example.com/first', 'आदिः'], ['https://example.com/table', 'पठति'], ['https://example.com/tall', 'गच्छति']]) {
+        if (!links.includes(url)) continue;
+        assert.ok(textItems.filter(item => item.str.includes(label)).some(item => {
+          const x = item.transform[4] + item.width / 2, y = item.transform[5] + item.height * .3;
+          return annotations.some(annotation => annotation.url === url && x >= annotation.rect[0] - 1 && x <= annotation.rect[2] + 1
+            && y >= annotation.rect[1] - 1 && y <= annotation.rect[3] + 1);
+        }), `Link ${url} covers its text after page composition`);
+      }
       pages.push({ text, links, width: sheet.view[2] - sheet.view[0], height: sheet.view[3] - sheet.view[1] });
     }
     return pages;
   } finally { await task.destroy(); }
 }
 
-async function exportPages({ name, order = 'left-to-right', reverse = false, fallback = false, mode = 'objects', scope = 'Whole board', expected }) {
+async function exportPages({ name, order = 'left-to-right', reverse = false, fallback = false, mode = 'objects', scope = 'Whole board', expected,
+  objectsPerPage = 1, fit = 'paper', margin, paper = 'letter', verifyDefaults = false }) {
   currentName = name;
   const native = !fallback && mode === 'objects';
   console.log(`CHECK ${name}`);
@@ -164,13 +201,43 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
   await page.select('[aria-label="PDF pages"]', mode);
   await page.select('[aria-label="Page order"]', order);
   assert.equal(await page.$('[aria-label="PDF orientation"]'), null, 'Page order does not expose an unrelated orientation control');
-  if (reverse) await page.locator('label::-p-text(Reverse page order)').click();
+  if (reverse) await page.locator(`label::-p-text(${mode === 'objects' ? 'Reverse object order' : 'Reverse page order'})`).click();
   if (fallback) await page.locator('label::-p-text(Use image-based PDF fallback)').click();
   if (mode === 'objects') {
+    assert.equal(await page.$eval('[aria-label="Objects per page"]', input => input.value), '1', 'Objects per page starts at one');
+    assert.equal(await page.$eval('[aria-label="PDF page margin"]', input => input.value), '24', 'Paper starts with a 24 pt margin');
+    if (verifyDefaults) {
+      for (const invalid of ['0', '2.5', '']) {
+        await page.locator('[aria-label="Objects per page"]').fill(invalid);
+        assert.ok(await page.$eval('[role="dialog"]', dialog => Array.from(dialog.querySelectorAll('button'))
+          .some(button => /^Export\s/.test(button.textContent.trim()) && button.disabled)), `Invalid count ${JSON.stringify(invalid)} disables export`);
+        assert.match(await page.$eval('[role="dialog"]', dialog => dialog.textContent), /whole number of at least 1/);
+      }
+      await page.locator('[aria-label="Objects per page"]').fill('1');
+      await page.select('[aria-label="PDF page fit"]', 'content');
+      assert.equal(await page.$eval('[aria-label="PDF page margin"]', input => input.value), '0', 'Content fit defaults to no outer margin');
+      await page.select('[aria-label="PDF page fit"]', 'paper');
+      assert.equal(await page.$eval('[aria-label="PDF page margin"]', input => input.value), '24', 'Paper restores its standard margin');
+    }
+    await page.locator('[aria-label="Objects per page"]').fill(String(objectsPerPage));
+    if (paper === 'a4') await page.locator('[aria-label="PDF paper size"] button::-p-text(A4)').click();
+    await page.select('[aria-label="PDF page fit"]', fit);
+    if (margin !== undefined) await page.locator('[aria-label="PDF page margin"]').fill(String(margin));
     const preview = await page.$$eval('[aria-label="PDF page preview"] li', rows => rows.map(row => row.textContent));
-    assert.equal(preview.length, expected.length, 'The preview lists every logical object');
-    expected.forEach((marker, index) => assert.ok(preview[index].includes(marker), `Preview page ${index + 1} matches the requested order`));
+    assert.equal(preview.length, expected.length, 'The preview lists the resulting pages');
+    expected.forEach((group, index) => {
+      const markers = Array.isArray(group) ? group : [group];
+      let previous = -1;
+      for (const marker of markers) {
+        assert.ok(preview[index].includes(marker), `Preview page ${index + 1} includes ${marker}`);
+        assert.ok(preview[index].indexOf(marker) > previous, `Preview page ${index + 1} preserves object order`);
+        previous = preview[index].indexOf(marker);
+      }
+    });
   }
+  assert.equal(await page.$eval('[role="dialog"]', dialog => Array.from(dialog.querySelectorAll('button'))
+    .find(button => /^Export\s/.test(button.textContent.trim()) && !button.disabled)?.textContent.trim()),
+  `Export ${expected.length} page${expected.length === 1 ? '' : 's'}`, 'Export action reports resulting page count');
   await page.$eval('[role="dialog"]', dialog => {
     const buttons = Array.from(dialog.querySelectorAll('button')).filter(button => /^Export\s/.test(button.textContent.trim()) && !button.disabled);
     if (buttons.length !== 1) throw new Error(`Expected one export action, found ${buttons.map(button => button.textContent).join(', ')}`);
@@ -179,12 +246,12 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
   await page.waitForFunction(() => !!window.__downloadedPdf, { timeout: 120_000 });
   const bytes = new Uint8Array(await page.evaluate(() => window.__downloadedPdf));
   fs.writeFileSync(path.join(output, `${name}.pdf`), bytes);
-  assert.equal(nativeRequests - requestCount, native ? expected.length : 0, 'Each native object page is rendered separately; image and fold exports remain local');
+  assert.equal(nativeRequests - requestCount, native ? expected.flat().length : 0, 'Each native object is rendered separately before grouping; image and fold exports remain local');
   const pages = await inspectPdf(bytes, expected, native);
-  assert.ok(pages.every(page => Math.abs(Math.min(page.width, page.height) - 612) < 1
-    && Math.abs(Math.max(page.width, page.height) - 792) < 1), 'Each object fits one automatically oriented Letter sheet');
+  if (fit === 'paper') assert.ok(pages.every(page => Math.abs(Math.min(page.width, page.height) - (paper === 'a4' ? 595.28 : 612)) < 1
+    && Math.abs(Math.max(page.width, page.height) - (paper === 'a4' ? 841.89 : 792)) < 1), `Each object group fits one automatically oriented ${paper} sheet`);
   assert.deepEqual(await geometry(), before, 'Export does not mutate source canvas geometry');
-  reports.push({ name, pages, byteLength: bytes.length, native });
+  reports.push({ name, pages, byteLength: bytes.length, native, fit, margin: margin ?? (fit === 'content' ? 0 : 24), objectsPerPage, paper });
   if (await page.$('[role="dialog"]')) await page.locator('[role="dialog"] button::-p-text(Cancel)').click();
   await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
   console.log(`PASS ${name}: ${pages.length} searchable pages, ${native ? 'native fonts, ' : ''}ordered content, unchanged canvas`);
@@ -195,23 +262,33 @@ try {
   await page.setViewport({ width: 1700, height: 1100 });
   await page.goto(base, { waitUntil: 'networkidle0' });
   await seed();
-  await exportPages({ name: 'objects-left-to-right', expected: ['आदिः', 'तालिका', 'समूहः', 'अन्तिमः'] });
-  await exportPages({ name: 'objects-top-to-bottom', order: 'top-to-bottom', expected: ['आदिः', 'समूहः', 'तालिका', 'अन्तिमः'] });
-  await exportPages({ name: 'objects-reverse', reverse: true, expected: ['अन्तिमः', 'समूहः', 'तालिका', 'आदिः'] });
-  await exportPages({ name: 'objects-image-fallback', fallback: true, expected: ['आदिः', 'तालिका', 'समूहः', 'अन्तिमः'] });
+  await exportPages({ name: 'objects-one-per-page', verifyDefaults: true, expected: ['आदिः', 'तालिका', 'समूहः', 'अन्तिमः', 'पञ्चमी'] });
+  await exportPages({ name: 'objects-two-per-page', objectsPerPage: 2, paper: 'a4', expected: [['आदिः', 'तालिका'], ['समूहः', 'अन्तिमः'], ['पञ्चमी']] });
+  await exportPages({ name: 'objects-three-down', objectsPerPage: 3, order: 'top-to-bottom', expected: [['आदिः', 'समूहः', 'पञ्चमी'], ['तालिका', 'अन्तिमः']] });
+  await exportPages({ name: 'objects-two-reversed', objectsPerPage: 2, reverse: true, expected: [['पञ्चमी', 'अन्तिमः'], ['समूहः', 'तालिका'], ['आदिः']] });
+  await exportPages({ name: 'objects-eight-per-page', objectsPerPage: 8, expected: [['आदिः', 'तालिका', 'समूहः', 'अन्तिमः', 'पञ्चमी']] });
+  await exportPages({ name: 'objects-two-image', objectsPerPage: 2, fallback: true, expected: [['आदिः', 'तालिका'], ['समूहः', 'अन्तिमः'], ['पञ्चमी']] });
+  const contentNative = await exportPages({ name: 'objects-two-content', objectsPerPage: 2, fit: 'content', expected: [['आदिः', 'तालिका'], ['समूहः', 'अन्तिमः'], ['पञ्चमी']] });
+  const contentImage = await exportPages({ name: 'objects-two-content-image', objectsPerPage: 2, fit: 'content', fallback: true, expected: [['आदिः', 'तालिका'], ['समूहः', 'अन्तिमः'], ['पञ्चमी']] });
+  contentNative.forEach((sheet, index) => {
+    assert.ok(Math.abs(sheet.width - contentImage[index].width) < 1 && Math.abs(sheet.height - contentImage[index].height) < 1,
+      'Native and image paths use the same grouped content-fit geometry');
+  });
   await page.$eval('[data-id="first"]', element => element.click());
   await exportPages({ name: 'objects-selection', scope: 'Selection', expected: ['आदिः'] });
+  await exportPages({ name: 'selection-content-zero', scope: 'Selection', fit: 'content', expected: ['आदिः'] });
+  await exportPages({ name: 'selection-content-margin', scope: 'Selection', fit: 'content', margin: 12, expected: ['आदिः'] });
   await seed(true);
   const forward = await exportPages({ name: 'folds-forward', mode: 'folds', expected: ['प्रथमवर्गः', 'द्वितीयवर्गः'] });
   const reversed = await exportPages({ name: 'folds-reverse', mode: 'folds', reverse: true, expected: ['द्वितीयवर्गः', 'प्रथमवर्गः'] });
   assert.deepEqual(reversed.map(page => page.text), forward.map(page => page.text).reverse(), 'Reverse preserves each fold and changes only page order');
   assert.deepEqual(errors, [], 'No uncaught application errors');
-  console.log(`PASS ${reports.length} actual PDF exports covering objects, tables, hierarchies, folds, order, selection, Sanskrit, and links`);
+  console.log(`PASS ${reports.length} actual PDF exports covering grouped objects, page fit, tables, hierarchies, folds, order, selection, Sanskrit, and links`);
 } catch (error) {
   await page.screenshot({ path: path.join(output, 'failure.png') }).catch(() => {});
   console.error((await page.evaluate(() => document.body.innerText).catch(() => '')).slice(-5000));
   throw error;
 } finally {
-  fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ reports, errors }, null, 2));
+  fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ reports, renderRequests, errors }, null, 2));
   await browser.close();
 }
