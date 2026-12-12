@@ -4,6 +4,7 @@ import { documentFontFaces } from "./resources";
 import { firstFontFamily } from "./portable-fonts";
 import { readLocalPdfFonts, type LocalFontData } from "./local-fonts";
 import { renderNativePdfPages, requestNativePdfHtml } from "./pdf-page-requests";
+import type { PdfObjectLayoutOptions } from "./pdf-object-layout";
 import type { ExportBounds } from "./types";
 
 export interface DownloadBoardPdfPage {
@@ -17,6 +18,7 @@ export interface DownloadBoardPdfOptions extends PrepareDomExportSvgOptions {
   pages?: readonly DownloadBoardPdfPage[];
   pdfPaperSize?: PdfPaperSize;
   pdfOrientation?: PdfPageOrientation;
+  pdfLayout?: PdfObjectLayoutOptions;
   onProgress?: (completed: number, total: number) => void;
 }
 
@@ -237,13 +239,22 @@ export async function downloadBoardPdf(options: DownloadBoardPdfOptions) {
   };
   let bytes: Uint8Array;
   if (pages) {
+    const sourceSizes: { width: number; height: number }[] = [];
     bytes = await renderNativePdfPages({
       pageCount: pages.length, title: options.title, signal: options.signal, onProgress: options.onProgress,
       preparePage: async index => {
         const prepared = await preparePage(pages[index]);
+        sourceSizes.push({ width: prepared.width, height: prepared.height });
         return createBrowserPdfPagesDocument([prepared], options.title, options.pdfPaperSize, options.pdfOrientation).html;
       },
     });
+    if (options.pdfLayout) {
+      const { arrangeBoardPdfObjects } = await import("./pdf-object-composition");
+      bytes = await arrangeBoardPdfObjects(bytes, sourceSizes, {
+        ...options.pdfLayout, paperSize: options.pdfPaperSize, orientation: options.pdfOrientation,
+        signal: options.signal, title: options.title,
+      });
+    }
   } else {
     const prepared = await preparePage({ bounds: options.bounds, nodeIds, edgeIds: edgeIds ? [...edgeIds] : undefined });
     const output = createBrowserPdfDocument(prepared.source, prepared.width, prepared.height, options.title);

@@ -13,6 +13,7 @@ import {
   type ExportBoardVisualResult,
 } from "./pipeline";
 import type { ExportAssetWarning, ExportFormat } from "./types";
+import { resolvePdfObjectPageLayouts, type PdfObjectLayoutOptions } from "./pdf-object-layout";
 
 export interface ExportHierarchySectionsOptions {
   viewport: HTMLElement;
@@ -27,6 +28,7 @@ export interface ExportHierarchySectionsOptions {
   viewportTransform?: ExportViewportTransform;
   pdfPaperSize?: PdfPaperSize;
   pdfOrientation?: PdfPageOrientation;
+  pdfLayout?: PdfObjectLayoutOptions;
   signal?: AbortSignal;
   onProgress?: (completed: number, total: number) => void;
 }
@@ -134,14 +136,30 @@ export async function exportHierarchySections(
       margin: 24,
       title: options.title || options.filename,
     });
-    initiateBlobDownload(
-      pdf.blob,
-      `${safeFilenameStem(options.filename)}.pdf`,
-      options.signal
-    );
+    let blob = pdf.blob;
     width = Math.round(pdf.pageWidth);
     height = Math.round(pdf.pageHeight);
     pageCount = pdf.pageCount;
+    if (options.pdfLayout) {
+      const sizes = rendered.map(({ section }) => ({
+        width: Math.max(1, Math.ceil(section.bounds.width)), height: Math.max(1, Math.ceil(section.bounds.height)),
+      }));
+      const layoutOptions = { ...options.pdfLayout, paperSize: options.pdfPaperSize, orientation: options.pdfOrientation };
+      const { arrangeBoardPdfObjects } = await import("./pdf-object-composition");
+      const bytes = await arrangeBoardPdfObjects(new Uint8Array(await blob.arrayBuffer()), sizes, {
+        ...layoutOptions, title: options.title || options.filename, signal: options.signal,
+      });
+      blob = new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
+      const layouts = resolvePdfObjectPageLayouts(sizes, layoutOptions);
+      width = Math.round(layouts[0].pageWidth);
+      height = Math.round(layouts[0].pageHeight);
+      pageCount = layouts.length;
+    }
+    initiateBlobDownload(
+      blob,
+      `${safeFilenameStem(options.filename)}.pdf`,
+      options.signal
+    );
   } else {
     // Trigger the prepared files together so the browser can handle them as
     // one intentional multi-download action. It may still show its standard
