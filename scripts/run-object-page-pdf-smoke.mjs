@@ -11,6 +11,8 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PDFDocument, PDFDict, PDFName } from 'pdf-lib';
 
 const base = process.env.BOARD_TEST_URL ?? 'http://localhost:3106';
+const suite = process.env.BOARD_PDF_SMOKE_SUITE ?? 'all';
+assert.ok(['all', 'arrangement'].includes(suite), 'BOARD_PDF_SMOKE_SUITE must be all or arrangement');
 const executablePath = process.env.BOARD_TEST_BROWSER ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 process.env.PDF_CHROMIUM_EXECUTABLE_PATH ??= executablePath;
 const output = path.resolve('tmp/pdfs/object-page-smoke');
@@ -74,8 +76,8 @@ const shape = (id, x, y, text, fillColor, extra = {}) => ({
     fillColor, fillOpacity: 1, borderColor: '#334155', borderWidth: 2, autoSizeMode: 'fixed', ...extra,
   },
 });
-async function seed(folded = false) {
-  const id = folded ? 'guest-object-pages-folds' : 'guest-object-pages';
+async function seed(folded = false, includeSixth = false) {
+  const id = folded ? 'guest-object-pages-folds' : includeSixth ? 'guest-object-pages-six' : 'guest-object-pages';
   const first = shape('first', 60, 80, 'आदिः', '#dbeafe', { richText: '<p><a href="https://example.com/first">आदिः</a></p><p>क्षत्रियः ज्ञानम्</p>' });
   const table = { id: 'table', type: 'table', position: { x: 850, y: 80 }, style: { width: 840, height: 220 }, data: {
     text: 'तालिका', fontFamily: 'Noto Serif Devanagari', fontSize: 24, textColor: '#111827', fillColor: '#fef3c7', fillOpacity: 1,
@@ -100,6 +102,9 @@ async function seed(folded = false) {
     })) },
   } };
   let nodes = [first, table, root, ...children, shape('last', 850, 650, 'अन्तिमः', '#fce7f3'), tall];
+  if (includeSixth) nodes.push(shape('sixth', 850, 1400, 'षष्ठः', '#cffafe', {
+    richText: '<p><a href="https://example.com/sixth">षष्ठः</a></p>',
+  }));
   let edges = children.map(child => ({ id: `e-${child.id}`, source: 'hierarchy', target: child.id, type: 'branch' }));
   if (folded) {
     nodes = [shape('foldroot', 60, 100, 'सूत्राणि', '#ffffff', {
@@ -136,7 +141,7 @@ async function seed(folded = false) {
 async function geometry() {
   return page.$$eval('.react-flow__node', nodes => nodes.map(node => [node.dataset.id, node.style.transform, node.style.width, node.style.height]).sort((a, b) => a[0].localeCompare(b[0])));
 }
-async function inspectPdf(bytes, expected, native) {
+async function inspectPdf(bytes, expected, native, arrangement = 'auto', columns = 2) {
   const groups = expected.map(group => Array.isArray(group) ? group : [group]);
   if (native) {
     const structure = await PDFDocument.load(bytes);
@@ -162,18 +167,45 @@ async function inspectPdf(bytes, expected, native) {
         assert.ok(text.indexOf(marker) > previous, `Page ${index} preserves requested object order`);
         previous = text.indexOf(marker);
       }
-      for (const marker of ['आदिः', 'तालिका', 'समूहः', 'अन्तिमः', 'पञ्चमी']) if (!group.includes(marker)) assert.ok(!text.includes(marker), `Page ${index} excludes other logical object ${marker}`);
+      const markerBoxes = group.map(marker => {
+        const item = textItems.find(item => item.str.includes(marker));
+        assert.ok(item, `The object heading ${marker} retains a measurable text position`);
+        return { marker, x: item.transform[4], y: sheet.view[3] - item.transform[5] - item.height,
+          width: item.width, height: item.height };
+      });
+      for (let markerIndex = 1; markerIndex < markerBoxes.length; markerIndex++) {
+        const previousBox = markerBoxes[markerIndex - 1], nextBox = markerBoxes[markerIndex];
+        if (arrangement === 'side-by-side') assert.ok(previousBox.x + previousBox.width <= nextBox.x + .5,
+          `Page ${index} places ${previousBox.marker} to the left of ${nextBox.marker}`);
+        if (arrangement === 'stacked') assert.ok(previousBox.y + previousBox.height <= nextBox.y + .5,
+          `Page ${index} places ${previousBox.marker} above ${nextBox.marker}`);
+      }
+      if (arrangement === 'grid') {
+        const actualColumns = Math.min(columns, markerBoxes.length);
+        for (let rowStart = 0; rowStart < markerBoxes.length; rowStart += actualColumns) {
+          const row = markerBoxes.slice(rowStart, rowStart + actualColumns);
+          for (let column = 1; column < row.length; column++) assert.ok(row[column - 1].x + row[column - 1].width <= row[column].x + .5,
+            `Grid page ${index} fills ${actualColumns} objects across in reading order`);
+          if (rowStart) {
+            const previousRow = markerBoxes.slice(rowStart - actualColumns, rowStart);
+            assert.ok(Math.max(...previousRow.map(box => box.y + box.height)) <= Math.min(...row.map(box => box.y)) + .5,
+              `Grid page ${index} continues down after ${actualColumns} objects`);
+          }
+        }
+      }
+      for (const marker of ['आदिः', 'तालिका', 'समूहः', 'अन्तिमः', 'पञ्चमी', 'षष्ठः']) if (!group.includes(marker)) assert.ok(!text.includes(marker), `Page ${index} excludes other logical object ${marker}`);
       assert.ok(!/Move object|React Flow|Select an object/.test(text), 'Editor controls are absent');
       assert.ok(!text.includes('\u0000') && !text.includes('\u200b'), 'Search/copy has no spurious hidden glyphs');
       if (group.includes('आदिः')) { assert.ok(text.includes('क्षत्रियः ज्ञानम्')); assert.ok(links.includes('https://example.com/first')); }
       if (group.includes('तालिका')) { assert.ok(text.includes('पठति') && text.includes('लिखति')); assert.ok(links.includes('https://example.com/table')); }
       if (group.includes('समूहः')) { assert.ok(text.includes('उपदेशः प्रथमः') && text.includes('उपदेशः द्वितीयः')); assert.ok(links.includes('https://example.com/hierarchy')); }
       if (group.includes('पञ्चमी')) { assert.ok(text.includes('गच्छति') && text.includes('समाप्तिः')); assert.equal(text.match(/वदति/g)?.length, 6); assert.ok(links.includes('https://example.com/tall')); }
+      if (group.includes('षष्ठः')) assert.ok(links.includes('https://example.com/sixth'));
       for (const annotation of annotations) {
         assert.ok(annotation.rect[0] >= -.1 && annotation.rect[1] >= -.1 && annotation.rect[2] <= sheet.view[2] + .1 && annotation.rect[3] <= sheet.view[3] + .1,
           `Clickable link stays on page ${index}: ${annotation.rect}`);
       }
-      for (const [url, label] of [['https://example.com/first', 'आदिः'], ['https://example.com/table', 'पठति'], ['https://example.com/tall', 'गच्छति']]) {
+      for (const [url, label] of [['https://example.com/first', 'आदिः'], ['https://example.com/table', 'पठति'], ['https://example.com/tall', 'गच्छति'], ['https://example.com/sixth', 'षष्ठः']]) {
         if (!links.includes(url)) continue;
         assert.ok(textItems.filter(item => item.str.includes(label)).some(item => {
           const x = item.transform[4] + item.width / 2, y = item.transform[5] + item.height * .3;
@@ -181,14 +213,14 @@ async function inspectPdf(bytes, expected, native) {
             && y >= annotation.rect[1] - 1 && y <= annotation.rect[3] + 1);
         }), `Link ${url} covers its text after page composition`);
       }
-      pages.push({ text, links, width: sheet.view[2] - sheet.view[0], height: sheet.view[3] - sheet.view[1] });
+      pages.push({ text, links, markerBoxes, width: sheet.view[2] - sheet.view[0], height: sheet.view[3] - sheet.view[1] });
     }
     return pages;
   } finally { await task.destroy(); }
 }
 
 async function exportPages({ name, order = 'left-to-right', reverse = false, fallback = false, mode = 'objects', scope = 'Whole board', expected,
-  objectsPerPage = 1, fit = 'paper', margin, paper = 'letter', verifyDefaults = false }) {
+  objectsPerPage = 1, arrangement = 'auto', columns = 2, fit = 'paper', margin, paper = 'letter', verifyDefaults = false }) {
   currentName = name;
   const native = !fallback && mode === 'objects';
   console.log(`CHECK ${name}`);
@@ -205,6 +237,8 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
   if (fallback) await page.locator('label::-p-text(Use image-based PDF fallback)').click();
   if (mode === 'objects') {
     assert.equal(await page.$eval('[aria-label="Objects per page"]', input => input.value), '1', 'Objects per page starts at one');
+    assert.equal(await page.$eval('[aria-label="Object arrangement"]', input => input.value), 'auto', 'Object arrangement starts automatic');
+    assert.equal(await page.$eval('[aria-label="Object arrangement"]', input => input.disabled), true, 'One object has no arrangement to change');
     assert.equal(await page.$eval('[aria-label="PDF page margin"]', input => input.value), '24', 'Paper starts with a 24 pt margin');
     if (verifyDefaults) {
       for (const invalid of ['0', '2.5', '']) {
@@ -220,6 +254,24 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
       assert.equal(await page.$eval('[aria-label="PDF page margin"]', input => input.value), '24', 'Paper restores its standard margin');
     }
     await page.locator('[aria-label="Objects per page"]').fill(String(objectsPerPage));
+    assert.equal(await page.$eval('[aria-label="Object arrangement"]', input => input.disabled), objectsPerPage <= 1,
+      'Arrangement is available when a page contains multiple objects');
+    if (objectsPerPage > 1) await page.select('[aria-label="Object arrangement"]', arrangement);
+    if (arrangement === 'grid' && objectsPerPage > 1) {
+      assert.equal(await page.$eval('[aria-label="Objects across"]', input => input.value), '2', 'Grid starts with two objects across');
+      if (verifyDefaults) {
+        for (const invalid of ['0', '2.5', '']) {
+          await page.locator('[aria-label="Objects across"]').fill(invalid);
+          assert.ok(await page.$eval('[role="dialog"]', dialog => Array.from(dialog.querySelectorAll('button'))
+            .some(button => /^Export\s/.test(button.textContent.trim()) && button.disabled)), `Invalid columns ${JSON.stringify(invalid)} disables export`);
+        }
+        await page.locator('[aria-label="Objects per page"]').fill('1');
+        assert.ok(await page.$eval('[role="dialog"]', dialog => Array.from(dialog.querySelectorAll('button'))
+          .some(button => /^Export\s/.test(button.textContent.trim()) && !button.disabled)), 'Inactive invalid column input does not block a one-object export');
+        await page.locator('[aria-label="Objects per page"]').fill(String(objectsPerPage));
+      }
+      await page.locator('[aria-label="Objects across"]').fill(String(columns));
+    }
     if (paper === 'a4') await page.locator('[aria-label="PDF paper size"] button::-p-text(A4)').click();
     await page.select('[aria-label="PDF page fit"]', fit);
     if (margin !== undefined) await page.locator('[aria-label="PDF page margin"]').fill(String(margin));
@@ -234,7 +286,7 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
         previous = preview[index].indexOf(marker);
       }
     });
-  }
+  } else assert.equal(await page.$('[aria-label="Object arrangement"]'), null, 'Fold export does not show object arrangement');
   assert.equal(await page.$eval('[role="dialog"]', dialog => Array.from(dialog.querySelectorAll('button'))
     .find(button => /^Export\s/.test(button.textContent.trim()) && !button.disabled)?.textContent.trim()),
   `Export ${expected.length} page${expected.length === 1 ? '' : 's'}`, 'Export action reports resulting page count');
@@ -243,15 +295,21 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
     if (buttons.length !== 1) throw new Error(`Expected one export action, found ${buttons.map(button => button.textContent).join(', ')}`);
     buttons[0].click();
   });
+  if (mode === 'objects' && objectsPerPage > 1) {
+    await page.waitForFunction(() => !!window.__downloadedPdf || document.querySelector('[aria-label="Object arrangement"]')?.disabled === true);
+    if (!await page.evaluate(() => !!window.__downloadedPdf)) {
+      assert.equal(await page.$eval('[aria-label="Object arrangement"]', input => input.disabled), true, 'Arrangement cannot change during export');
+    }
+  }
   await page.waitForFunction(() => !!window.__downloadedPdf, { timeout: 120_000 });
   const bytes = new Uint8Array(await page.evaluate(() => window.__downloadedPdf));
   fs.writeFileSync(path.join(output, `${name}.pdf`), bytes);
   assert.equal(nativeRequests - requestCount, native ? expected.flat().length : 0, 'Each native object is rendered separately before grouping; image and fold exports remain local');
-  const pages = await inspectPdf(bytes, expected, native);
+  const pages = await inspectPdf(bytes, expected, native, arrangement, columns);
   if (fit === 'paper') assert.ok(pages.every(page => Math.abs(Math.min(page.width, page.height) - (paper === 'a4' ? 595.28 : 612)) < 1
     && Math.abs(Math.max(page.width, page.height) - (paper === 'a4' ? 841.89 : 792)) < 1), `Each object group fits one automatically oriented ${paper} sheet`);
   assert.deepEqual(await geometry(), before, 'Export does not mutate source canvas geometry');
-  reports.push({ name, pages, byteLength: bytes.length, native, fit, margin: margin ?? (fit === 'content' ? 0 : 24), objectsPerPage, paper });
+  reports.push({ name, pages, byteLength: bytes.length, native, fit, margin: margin ?? (fit === 'content' ? 0 : 24), objectsPerPage, arrangement, columns, paper });
   if (await page.$('[role="dialog"]')) await page.locator('[role="dialog"] button::-p-text(Cancel)').click();
   await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
   console.log(`PASS ${name}: ${pages.length} searchable pages, ${native ? 'native fonts, ' : ''}ordered content, unchanged canvas`);
@@ -261,6 +319,26 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
 try {
   await page.setViewport({ width: 1700, height: 1100 });
   await page.goto(base, { waitUntil: 'networkidle0' });
+  await seed();
+  const twoGroups = [['आदिः', 'तालिका'], ['समूहः', 'अन्तिमः'], ['पञ्चमी']];
+  const threeGroups = [['आदिः', 'तालिका', 'समूहः'], ['अन्तिमः', 'पञ्चमी']];
+  await exportPages({ name: 'arrangement-native-horizontal-two', arrangement: 'side-by-side', objectsPerPage: 2,
+    verifyDefaults: true, expected: twoGroups });
+  await exportPages({ name: 'arrangement-native-vertical-three', arrangement: 'stacked', objectsPerPage: 3,
+    fit: 'content', expected: threeGroups });
+  await exportPages({ name: 'arrangement-image-horizontal-three', arrangement: 'side-by-side', objectsPerPage: 3,
+    fallback: true, paper: 'a4', expected: threeGroups });
+  await exportPages({ name: 'arrangement-image-vertical-two', arrangement: 'stacked', objectsPerPage: 2,
+    fallback: true, expected: twoGroups });
+  await exportPages({ name: 'arrangement-grid-partial-three', arrangement: 'grid', columns: 2, objectsPerPage: 3,
+    verifyDefaults: true, fit: 'content', expected: threeGroups });
+  await seed(false, true);
+  const sixObjects = [['आदिः', 'तालिका', 'समूहः', 'अन्तिमः', 'पञ्चमी', 'षष्ठः']];
+  for (const fallback of [false, true]) for (const columns of [3, 2]) {
+    await exportPages({ name: `arrangement-${fallback ? 'image' : 'native'}-grid-six-across-${columns}`,
+      arrangement: 'grid', columns, objectsPerPage: 6, fallback, expected: sixObjects });
+  }
+  if (suite === 'all') {
   await seed();
   await exportPages({ name: 'objects-one-per-page', verifyDefaults: true, expected: ['आदिः', 'तालिका', 'समूहः', 'अन्तिमः', 'पञ्चमी'] });
   await exportPages({ name: 'objects-two-per-page', objectsPerPage: 2, paper: 'a4', expected: [['आदिः', 'तालिका'], ['समूहः', 'अन्तिमः'], ['पञ्चमी']] });
@@ -282,13 +360,14 @@ try {
   const forward = await exportPages({ name: 'folds-forward', mode: 'folds', expected: ['प्रथमवर्गः', 'द्वितीयवर्गः'] });
   const reversed = await exportPages({ name: 'folds-reverse', mode: 'folds', reverse: true, expected: ['द्वितीयवर्गः', 'प्रथमवर्गः'] });
   assert.deepEqual(reversed.map(page => page.text), forward.map(page => page.text).reverse(), 'Reverse preserves each fold and changes only page order');
+  }
   assert.deepEqual(errors, [], 'No uncaught application errors');
-  console.log(`PASS ${reports.length} actual PDF exports covering grouped objects, page fit, tables, hierarchies, folds, order, selection, Sanskrit, and links`);
+  console.log(`PASS ${reports.length} actual PDF exports (${suite}) covering arrangements, object geometry, page fit, Sanskrit, and links`);
 } catch (error) {
   await page.screenshot({ path: path.join(output, 'failure.png') }).catch(() => {});
   console.error((await page.evaluate(() => document.body.innerText).catch(() => '')).slice(-5000));
   throw error;
 } finally {
-  fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ reports, renderRequests, errors }, null, 2));
+  fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ suite, reports, renderRequests, errors }, null, 2));
   await browser.close();
 }

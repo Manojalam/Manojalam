@@ -12,14 +12,14 @@ const sizes = [
 ];
 const labels = ["ज्ञानम्", "क्षत्रियः", "विधिनिर्णयः", "भूवादयः", "पदार्थः"];
 const uri = (index: number) => `https://ashtadhyayi.com/sutraani/1/3/${index + 1}`;
-const word = (index: number) => ({ text: labels[index], x: 20, y: 20, width: 180, height: 24 });
+const word = (index: number, text = labels[index]) => ({ text, x: 20, y: 20, width: 180, height: 24 });
 const png = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"));
 
-async function nativeSource(options: PdfObjectLayoutOptions = {}) {
+async function nativeSource(options: PdfObjectLayoutOptions = {}, sourceSizes = sizes, sourceLabels = labels) {
   const doc = await PDFDocument.create();
   doc.setTitle("Original Sanskrit board");
   const font = await doc.embedFont(StandardFonts.Helvetica);
-  const mappedWords = sizes.map((size, index) => {
+  const mappedWords = sourceSizes.map((size, index) => {
     const placement = resolvePrintPdfPagePlacement(size.width, size.height, options.paperSize, options.orientation, 24);
     const page = doc.addPage([placement.pageWidth, placement.pageHeight]);
     page.drawRectangle({ x: placement.imageX, y: placement.imageY, width: placement.imageWidth, height: placement.imageHeight, color: rgb(.9, .7, .5) });
@@ -37,16 +37,16 @@ async function nativeSource(options: PdfObjectLayoutOptions = {}) {
     // Paper-margin links must not remain after the object area is cropped.
     page.node.addAnnot(doc.context.register(doc.context.obj({ Type: "Annot", Subtype: "Link", Rect: [0, 0, 5, 5],
       A: { S: "URI", URI: PDFString.of("https://example.com/outside-object") } })));
-    return { pageIndex: index, words: [{ ...word(index), x: left, y: placement.imageY + 20 * placement.pointsPerPixel,
+    return { pageIndex: index, words: [{ ...word(index, sourceLabels[index]), x: left, y: placement.imageY + 20 * placement.pointsPerPixel,
       width: 180 * placement.pointsPerPixel, height: 24 * placement.pointsPerPixel }] };
   });
   return addPdfSourceTextPages(await doc.save(), mappedWords);
 }
 
-async function imageSource(options: PdfObjectLayoutOptions = {}) {
+async function imageSource(options: PdfObjectLayoutOptions = {}, sourceSizes = sizes, sourceLabels = labels) {
   const result = await createMultiPageBoardPdf({
-    pages: sizes.map((size, index) => ({ png, sourceWidth: size.width, sourceHeight: size.height,
-      exportBounds: { x: 0, y: 0, ...size }, sourceWords: [word(index)],
+    pages: sourceSizes.map((size, index) => ({ png, sourceWidth: size.width, sourceHeight: size.height,
+      exportBounds: { x: 0, y: 0, ...size }, sourceWords: [word(index, sourceLabels[index])],
       links: [{ href: uri(index), bounds: { x: 20, y: 20, width: 180, height: 24 } }],
     })), paperSize: options.paperSize, orientation: options.orientation, margin: 24,
   });
@@ -57,8 +57,8 @@ function near(actual: number, expected: number, message = "coordinate") {
   assert.ok(Math.abs(actual - expected) < .015, `${message}: expected ${expected}, got ${actual}`);
 }
 
-async function verifyComposition(bytes: Uint8Array, options: PdfObjectLayoutOptions) {
-  const expected = resolvePdfObjectPageLayouts(sizes, options);
+async function verifyComposition(bytes: Uint8Array, options: PdfObjectLayoutOptions, sourceSizes = sizes, sourceLabels = labels) {
+  const expected = resolvePdfObjectPageLayouts(sourceSizes, options);
   const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const task = getDocument({ data: bytes.slice() });
   try {
@@ -71,13 +71,14 @@ async function verifyComposition(bytes: Uint8Array, options: PdfObjectLayoutOpti
       near(viewport.height, layout.pageHeight, "paper height");
       const textItems = (await page.getTextContent()).items.filter(item => "str" in item);
       const text = textItems.map(item => item.str).join(" ");
-      for (const [index, label] of labels.entries()) {
+      for (const [index, label] of sourceLabels.entries()) {
         assert.equal(text.split(label).length - 1, layout.items.some(item => item.index === index) ? 1 : 0, `${label} on page ${pageIndex + 1}`);
       }
       const links = await page.getAnnotations();
       assert.equal(links.length, layout.items.length);
+      const actualBoxes: Array<{ x: number; y: number; width: number; height: number }> = [];
       for (const item of layout.items) {
-        const sourceSize = sizes[item.index];
+        const sourceSize = sourceSizes[item.index];
         const scale = item.width / sourceSize.width;
         const left = item.x + 20 * scale;
         const top = layout.pageHeight - item.y - 20 * scale;
@@ -85,10 +86,41 @@ async function verifyComposition(bytes: Uint8Array, options: PdfObjectLayoutOpti
         const link = links.find(annotation => annotation.url === uri(item.index));
         assert.ok(link, "the original URI remains clickable");
         link.rect.forEach((coordinate: number, index: number) => near(coordinate, expectedRect[index], "link rectangle"));
-        const textItem = textItems.find(candidate => candidate.str === labels[item.index]);
+        // Recover object bounds from the actual link's known source position,
+        // independently of the planner's selected grid/slot geometry.
+        const actualScale = (link.rect[2] - link.rect[0]) / 180;
+        actualBoxes.push({ x: link.rect[0] - 20 * actualScale,
+          y: viewport.height - link.rect[3] - 20 * actualScale,
+          width: sourceSize.width * actualScale, height: sourceSize.height * actualScale });
+        const textItem = textItems.find(candidate => candidate.str === sourceLabels[item.index]);
         assert.ok(textItem, "Sanskrit is searchable inside the embedded object");
         near(textItem.transform[4], left, "source text x");
         near(textItem.transform[5], top - 24 * .8 * scale, "source text baseline");
+      }
+      for (let index = 1; index < actualBoxes.length; index++) {
+        const previous = actualBoxes[index - 1], next = actualBoxes[index];
+        if (options.arrangement === "side-by-side") {
+          assert.ok(previous.x + previous.width + 11.98 <= next.x, "forced horizontal objects have separate left-to-right bounds and a gutter");
+          near(previous.y + previous.height / 2, next.y + next.height / 2, "horizontal object centers");
+        } else if (options.arrangement === "stacked") {
+          assert.ok(previous.y + previous.height + 11.98 <= next.y, "forced vertical objects have separate top-to-bottom bounds and a gutter");
+          near(previous.x + previous.width / 2, next.x + next.width / 2, "vertical object centers");
+        }
+      }
+      if (options.arrangement === "grid") {
+        const columns = Math.min(options.columns ?? 2, actualBoxes.length);
+        for (let index = 1; index < actualBoxes.length; index++) {
+          const previous = actualBoxes[index - 1], next = actualBoxes[index];
+          if (index % columns) {
+            assert.ok(previous.x + previous.width + 11.98 <= next.x, "grid fills each row from left to right");
+            near(previous.y + previous.height / 2, next.y + next.height / 2, "grid row centers");
+          }
+          if (index >= columns) {
+            const above = actualBoxes[index - columns];
+            assert.ok(above.y + above.height + 11.98 <= next.y, "grid continues onto the next row");
+            near(above.x + above.width / 2, next.x + next.width / 2, "grid column centers");
+          }
+        }
       }
     }
   } finally { await task.destroy(); }
@@ -126,6 +158,54 @@ test("image PDFs keep their searchable source layer and links when composed", as
   const doc = await PDFDocument.load(result);
   assert.ok(doc.context.enumerateIndirectObjects().some(([, object]) => object instanceof PDFRawStream
     && object.dict.get(PDFName.of("Subtype")) === PDFName.of("Image")), "original images remain embedded");
+});
+
+for (const sourceType of ["native", "image"] as const) {
+  test(`${sourceType} PDF objects honor side-by-side and stacked arrangements with 2 or 3 objects per page`, async () => {
+    const sourceOptions = { paperSize: "a4" } as const;
+    const source = await (sourceType === "native" ? nativeSource(sourceOptions) : imageSource(sourceOptions));
+    for (const arrangement of ["side-by-side", "stacked"] as const) {
+      for (const objectsPerPage of [2, 3]) {
+        const options = { ...sourceOptions, arrangement, objectsPerPage,
+          // Object sequence must not change when the requested arrangement
+          // differs from the board's traversal direction.
+          order: arrangement === "side-by-side" ? "top-to-bottom" : "left-to-right",
+          fit: objectsPerPage === 3 ? "content" : "paper", margin: objectsPerPage === 3 ? 0 : 24,
+        } as const;
+        const result = await arrangeBoardPdfObjects(source, sizes, options);
+        await verifyComposition(result, options);
+        const doc = await PDFDocument.load(result);
+        assert.equal(doc.getPageCount(), Math.ceil(sizes.length / objectsPerPage));
+        const images = doc.context.enumerateIndirectObjects().filter(([, object]) => object instanceof PDFRawStream
+          && object.dict.get(PDFName.of("Subtype")) === PDFName.of("Image"));
+        assert.equal(images.length > 0, sourceType === "image", "forced arrangement preserves the original rendering path");
+      }
+    }
+  });
+  test(`${sourceType} PDFs place six objects in configurable grids and retain a partial final row`, async () => {
+    const sixSizes = [...sizes, { width: 420, height: 260 }];
+    const sixLabels = [...labels, "षष्ठः"];
+    const source = await (sourceType === "native" ? nativeSource({}, sixSizes, sixLabels) : imageSource({}, sixSizes, sixLabels));
+    for (const columns of [3, 2]) {
+      const options = { objectsPerPage: 6, arrangement: "grid", columns, order: "top-to-bottom" } as const;
+      const result = await arrangeBoardPdfObjects(source, sixSizes, options);
+      await verifyComposition(result, options, sixSizes, sixLabels);
+      assert.equal((await PDFDocument.load(result)).getPageCount(), 1);
+    }
+    const partialSource = await (sourceType === "native" ? nativeSource() : imageSource());
+    const options = { objectsPerPage: 3, arrangement: "grid", columns: 2, fit: "content", margin: 0 } as const;
+    const result = await arrangeBoardPdfObjects(partialSource, sizes, options);
+    await verifyComposition(result, options);
+    assert.equal((await PDFDocument.load(result)).getPageCount(), 2);
+  });
+}
+
+test("explicit automatic arrangement preserves the existing default placements", async () => {
+  const source = await nativeSource();
+  for (const objectsPerPage of [2, 3]) {
+    const result = await arrangeBoardPdfObjects(source, sizes, { objectsPerPage, arrangement: "auto" });
+    await verifyComposition(result, { objectsPerPage });
+  }
 });
 
 test("content fit and zero margins remove outer paper whitespace, including the final partial group", async () => {
