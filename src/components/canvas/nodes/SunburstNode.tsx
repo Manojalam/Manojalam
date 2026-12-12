@@ -1024,6 +1024,7 @@ function SunburstNodeComponent({ data, id, selected }: NodeProps) {
   const clearRelationships = useCanvasStore((state) => state.clearRelationships);
   const pushHistory = useCanvasStore((state) => state.pushHistory);
   const finishManualNodeResize = useCanvasStore((state) => state.finishManualNodeResize);
+  const beginManualNodeResize = useCanvasStore((state) => state.beginManualNodeResize);
   const relationshipSelection = useUIStore((state) => state.relationshipSelection);
   const startRelationshipSelection = useUIStore((state) => state.startRelationshipSelection);
   const toggleRelationshipTarget = useUIStore((state) => state.toggleRelationshipTarget);
@@ -2647,7 +2648,7 @@ function SunburstNodeComponent({ data, id, selected }: NodeProps) {
         maxHeight={CHART_NODE_MAX_SIZE}
         keepAspectRatio
         isVisible={chartActive && d.locked !== true && !activeRelationshipSession}
-        onResizeStart={() => pushHistory()}
+        onResizeStart={() => beginManualNodeResize(id)}
         onResize={(_, params) => previewChartResize(params)}
         onResizeEnd={(_, params) => {
           cancelResizePreview();

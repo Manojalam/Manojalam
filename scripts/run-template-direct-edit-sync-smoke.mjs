@@ -88,8 +88,11 @@ async function runCase(kind, test, index) {
     await page.locator('button[role="tab"]::-p-text(Text)').click();
   }
   await page.waitForSelector(`${host} [contenteditable="true"]`);
+  // Entering a table cell schedules its initial caret placement on the next
+  // animation frame. Select the test range after that real UI focus settles.
+  await new Promise(resolve => setTimeout(resolve, 350));
   const before = await readBoard(boardId);
-  await page.evaluate(({ host, start, end }) => {
+  const expectedSelection = await page.evaluate(({ host, start, end }) => {
     const editor = document.querySelector(`${host} [contenteditable="true"]`);
     editor.focus();
     const key = JSON.stringify(['one', 'rep', 'answer']);
@@ -101,7 +104,12 @@ async function runCase(kind, test, index) {
     const range = document.createRange(); range.setStart(...point(start)); range.setEnd(...point(end));
     const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
     document.dispatchEvent(new Event('selectionchange'));
+    return { from: editor.editor.view.posAtDOM(range.startContainer, range.startOffset), to: editor.editor.view.posAtDOM(range.endContainer, range.endOffset) };
   }, { host, start: test.start, end: test.end });
+  await page.waitForFunction(({ host, expected }) => {
+    const selection = document.querySelector(`${host} .tiptap`).editor.state.selection;
+    return selection.from === expected.from && selection.to === expected.to;
+  }, {}, { host, expected: expectedSelection });
   let afterClear;
   if (test.clearFirst && process.env.TEMPLATE_SMOKE_TRACE) await page.evaluate(host => {
     const editor = document.querySelector(`${host} .tiptap`).editor;

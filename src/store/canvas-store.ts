@@ -216,6 +216,7 @@ import {
   nodesWithoutStandaloneFrameHierarchy,
   resolveFrameDropCollisions,
 } from "@/lib/canvas/frame-collision";
+import { makeRoomForNodeGrowth } from "@/lib/canvas/growth-spacing";
 
 interface HistoryEntry {
   nodes: Node[];
@@ -224,6 +225,21 @@ interface HistoryEntry {
   relationshipFans: RelationshipFanState[];
   layers: CanvasLayer[];
   settings: BoardSettings;
+}
+
+function spaceAfterGrowth(
+  state: Pick<CanvasState, "nodes" | "edges" | "layers">,
+  nodes: Node[],
+  layoutRootIds?: ReadonlySet<string>,
+  manualResizeNodeIds?: ReadonlySet<string>
+): Node[] {
+  return makeRoomForNodeGrowth(state.nodes, nodes, {
+    edges: state.edges,
+    lockedLayerIds: new Set(state.layers.filter(layer => layer.locked).map(layer => layer.id)),
+    hiddenLayerIds: new Set(state.layers.filter(layer => !layer.visible).map(layer => layer.id)),
+    layoutRootIds,
+    manualResizeNodeIds,
+  });
 }
 
 export type HierarchyDeleteMode = "promote-children" | "delete-branch";
@@ -400,6 +416,9 @@ let matrixReflowTimer: ReturnType<typeof setTimeout> | null = null;
 const pendingStructuredReflowNodeIds = new Set<string>();
 const pendingForcedStructuredReflowNodeIds = new Set<string>();
 let structuredReflowTimer: ReturnType<typeof setTimeout> | null = null;
+// React Flow writes live position/measurements before resize completion while
+// authored CSS sizes may still be old. Retain one ephemeral gesture baseline.
+let manualResizeBaseline: { nodeId: string; nodes: Node[] } | null = null;
 
 function requestNodeInternalsRefresh(nodeIds: string[]): void {
   if (typeof window === "undefined" || !nodeIds.length) return;
@@ -432,6 +451,7 @@ function focusImageNote(note: Node, sourceId: string, viewport: { x: number; y: 
 }
 
 function cancelPendingLayoutReflows(): void {
+  manualResizeBaseline = null;
   if (listReflowTimer) clearTimeout(listReflowTimer);
   listReflowTimer = null;
   pendingListReflowNodeIds.clear();
@@ -2386,7 +2406,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   setNodes: (nodesOrFn) =>
     set((state) => {
       const requestedNodes = typeof nodesOrFn === "function" ? nodesOrFn(state.nodes) : nodesOrFn;
-      const nodes = reflowImageNoteRows(state.nodes, preserveAttachedExternalNoteOffsets(state.nodes, requestedNodes), new Set(state.layers.filter(layer => layer.locked).map(layer => layer.id)));
+      const nodes = spaceAfterGrowth(state, reflowImageNoteRows(state.nodes, preserveAttachedExternalNoteOffsets(state.nodes, requestedNodes), new Set(state.layers.filter(layer => layer.locked).map(layer => layer.id))));
       const relationshipState = normalizeRelationshipState(
         nodes,
         state.relationships,
@@ -4325,12 +4345,19 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   beginManualNodeResize: (nodeId) => {
-    const node = get().nodes.find((candidate) => candidate.id === nodeId);
+    manualResizeBaseline = null;
+    const nodes = get().nodes;
+    const node = nodes.find((candidate) => candidate.id === nodeId);
     if (!node) return;
     get().pushHistory();
+    const currentSize = getNodeDimensions(node);
+    manualResizeBaseline = {
+      nodeId,
+      nodes: nodes.map(candidate => candidate.id === nodeId
+        ? resetNodeDimensions(candidate, currentSize.width, currentSize.height) : candidate),
+    };
     const data = (node.data ?? {}) as Record<string, unknown>;
     if (data.matrixCell === true) return;
-    const currentSize = getNodeDimensions(node);
     set((state) => ({
       nodes: state.nodes.map((candidate) => candidate.id === nodeId
         ? {
@@ -4347,6 +4374,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   finishManualNodeResize: (nodeId, size) => {
+    const resizeBefore = manualResizeBaseline?.nodeId === nodeId ? manualResizeBaseline.nodes : null;
+    manualResizeBaseline = null;
+    const resizedIds = resizeBefore ? new Set([nodeId]) : undefined;
     const node = get().nodes.find((candidate) => candidate.id === nodeId);
     if (!node) return;
     const nodeData = (node.data ?? {}) as Record<string, unknown>;
@@ -4448,7 +4478,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     if (chartResize) {
       const { width, height } = chartResize.size;
       set((state) => ({
-        nodes: state.nodes.map((candidate) => candidate.id === nodeId
+        nodes: spaceAfterGrowth(resizeBefore ? { ...state, nodes: resizeBefore } : state, state.nodes.map((candidate) => candidate.id === nodeId
           ? resetNodeDimensions({
               ...candidate,
               data: {
@@ -4456,7 +4486,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
                 ...chartResize.dataPatch,
               },
             }, width, height)
-          : candidate),
+          : candidate), undefined, resizedIds),
         saveStatus: "unsaved",
       }));
       requestNodeInternalsRefresh([nodeId]);
@@ -4472,7 +4502,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       height = side;
     }
     set((state) => ({
-      nodes: reflowImageNoteRows(state.nodes, state.nodes.map((candidate) => candidate.id === nodeId
+      nodes: spaceAfterGrowth(resizeBefore ? { ...state, nodes: resizeBefore } : state, reflowImageNoteRows(resizeBefore ?? state.nodes, state.nodes.map((candidate) => candidate.id === nodeId
         ? resetNodeDimensions({
             ...candidate,
             data: {
@@ -4481,7 +4511,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
               userSize: { width, height },
             },
           }, width, height)
-        : candidate), new Set(state.layers.filter(layer => layer.locked).map(layer => layer.id))),
+        : candidate), new Set(state.layers.filter(layer => layer.locked).map(layer => layer.id))), undefined, resizedIds),
       saveStatus: "unsaved",
     }));
     requestNodeInternalsRefresh([nodeId]);
@@ -4491,6 +4521,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   setNodeSize: (nodeId, size) => {
+    manualResizeBaseline = null;
     if (!get().nodes.some((candidate) => candidate.id === nodeId)) return;
     get().pushHistory();
     get().finishManualNodeResize(nodeId, size);
@@ -4511,7 +4542,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       fitted = fitNodeAfterContentChange(fitted, content, "fit", "smart");
     }
     set((state) => ({
-      nodes: reflowImageNoteRows(state.nodes, state.nodes.map((candidate) => candidate.id === nodeId ? fitted : candidate), new Set(state.layers.filter(layer => layer.locked).map(layer => layer.id))),
+      nodes: spaceAfterGrowth(state, reflowImageNoteRows(state.nodes, state.nodes.map((candidate) => candidate.id === nodeId ? fitted : candidate), new Set(state.layers.filter(layer => layer.locked).map(layer => layer.id)))),
       saveStatus: "unsaved",
     }));
     requestNodeInternalsRefresh([nodeId]);
@@ -4632,7 +4663,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       if (!geometryChanged && !intrinsicChanged) return {};
 
       return {
-        nodes: reflowImageNoteRows(state.nodes, state.nodes.map((n) => (n.id === nodeId ? fitted : n)), new Set(state.layers.filter(layer => layer.locked).map(layer => layer.id))),
+        nodes: spaceAfterGrowth(state, reflowImageNoteRows(state.nodes, state.nodes.map((n) => (n.id === nodeId ? fitted : n)), new Set(state.layers.filter(layer => layer.locked).map(layer => layer.id)))),
         saveStatus: "unsaved" as SaveStatus,
       };
     });
@@ -4697,7 +4728,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }, width, height);
 
       return {
-        nodes: reflowImageNoteRows(state.nodes, state.nodes.map((n) => (n.id === nodeId ? fitted : n)), new Set(state.layers.filter(layer => layer.locked).map(layer => layer.id))),
+        nodes: spaceAfterGrowth(state, reflowImageNoteRows(state.nodes, state.nodes.map((n) => (n.id === nodeId ? fitted : n)), new Set(state.layers.filter(layer => layer.locked).map(layer => layer.id)))),
         saveStatus: "unsaved" as SaveStatus,
       };
     });
@@ -4861,7 +4892,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
       if (changed || rootIds.size) {
         set({
-          nodes: preserveAttachedExternalNoteOffsets(state.nodes, nextNodes),
+          nodes: spaceAfterGrowth(state, preserveAttachedExternalNoteOffsets(state.nodes, nextNodes), rootIds),
           edges: nextEdges,
           saveStatus: "unsaved",
         });
@@ -4987,7 +5018,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       const edgesChanged = nextEdges.some((edge, index) => edge !== state.edges[index]);
       if (geometryChanged || edgesChanged || siblingSpacingChanged) {
         set({
-          nodes: preserveAttachedExternalNoteOffsets(state.nodes, nextNodes),
+          nodes: spaceAfterGrowth(state, preserveAttachedExternalNoteOffsets(state.nodes, nextNodes), rootIds),
           edges: nextEdges,
           saveStatus: "unsaved",
         });
@@ -5080,7 +5111,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
       if (changed || roots.size) {
         set({
-          nodes: preserveAttachedExternalNoteOffsets(state.nodes, nodes),
+          nodes: spaceAfterGrowth(state, preserveAttachedExternalNoteOffsets(state.nodes, nodes), new Set(roots.keys())),
           edges: nextEdges,
           saveStatus: "unsaved",
         });
