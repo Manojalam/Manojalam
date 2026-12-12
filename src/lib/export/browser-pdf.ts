@@ -3,6 +3,7 @@ import { resolvePdfPageSize, resolvePrintPdfPagePlacement, type PdfPageOrientati
 import { documentFontFaces } from "./resources";
 import { firstFontFamily } from "./portable-fonts";
 import { readLocalPdfFonts, type LocalFontData } from "./local-fonts";
+import { renderNativePdfPages, requestNativePdfHtml } from "./pdf-page-requests";
 import type { ExportBounds } from "./types";
 
 export interface DownloadBoardPdfPage {
@@ -227,31 +228,30 @@ export async function downloadBoardPdf(options: DownloadBoardPdfOptions) {
   const fontWindow = window as Window & { queryLocalFonts?: () => Promise<LocalFontData[]> };
   const localFontFaces = await readLocalPdfFonts(needed, fontWindow.queryLocalFonts?.bind(window));
   await waitForBrowserPdfResources(document, options.signal, options.viewport);
-  const preparedPages: BrowserPdfPageSource[] = [];
-  for (const [index, target] of (pages ?? [{ bounds: options.bounds, nodeIds, edgeIds: edgeIds ? [...edgeIds] : undefined }]).entries()) {
+  const preparePage = async (target: { bounds: ExportBounds; nodeIds?: readonly string[]; edgeIds?: readonly string[] }) => {
     options.signal?.throwIfAborted();
     const prepared = await prepareReactFlowDomSvg({ ...options, ...target, localFontFaces, preserveNativeEffects: true, portableFonts: true, strictFontEmbedding: true });
     if (target.nodeIds?.some(id => !prepared.includedNodeIds.includes(id))) throw new Error("Some board objects are still rendering. Retry in a moment.");
     if (prepared.assets.warnings.length) throw new Error("Some board fonts or images could not be prepared. Retry or use the image PDF fallback.");
-    preparedPages.push(prepared);
-    options.onProgress?.(index + 1, pages?.length ?? 1);
+    return prepared;
+  };
+  let bytes: Uint8Array;
+  if (pages) {
+    bytes = await renderNativePdfPages({
+      pageCount: pages.length, title: options.title, signal: options.signal, onProgress: options.onProgress,
+      preparePage: async index => {
+        const prepared = await preparePage(pages[index]);
+        return createBrowserPdfPagesDocument([prepared], options.title, options.pdfPaperSize, options.pdfOrientation).html;
+      },
+    });
+  } else {
+    const prepared = await preparePage({ bounds: options.bounds, nodeIds, edgeIds: edgeIds ? [...edgeIds] : undefined });
+    const output = createBrowserPdfDocument(prepared.source, prepared.width, prepared.height, options.title);
+    bytes = await requestNativePdfHtml(output.html, options.signal);
+    options.onProgress?.(1, 1);
   }
-  const output = pages
-    ? createBrowserPdfPagesDocument(preparedPages, options.title, options.pdfPaperSize, options.pdfOrientation)
-    : createBrowserPdfDocument(preparedPages[0].source, preparedPages[0].width, preparedPages[0].height, options.title);
-  const source = new Blob([output.html]);
-  if (source.size > 40_000_000) throw new Error("This board is too large for vector PDF. Use the image PDF fallback.");
-  const compressed = await new Response(source.stream().pipeThrough(new CompressionStream("gzip"))).blob();
-  if (compressed.size > 4_000_000) throw new Error("This board is too large for vector PDF. Use the image PDF fallback.");
-  const response = await fetch("/api/export-pdf", {
-    method: "POST", headers: { "content-type": "application/gzip" }, body: compressed, signal: options.signal,
-  });
-  if (!response.ok) {
-    const error = await response.json().catch(() => null);
-    throw new Error(error?.message || "PDF export failed. Retry or use the image PDF fallback.");
-  }
-  const blob = await response.blob();
   options.signal?.throwIfAborted();
+  const blob = new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
