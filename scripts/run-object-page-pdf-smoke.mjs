@@ -41,7 +41,7 @@ page.on('request', request => {
 await page.exposeFunction('__renderSmokePdf', async zipped => {
   nativeRequests++;
   const html = gunzipSync(Buffer.from(zipped)).toString('utf8');
-  fs.writeFileSync(path.join(output, `${currentName}.html`), html);
+  fs.writeFileSync(path.join(output, `${currentName}-request-${nativeRequests}.html`), html);
   return Array.from(await renderBoardPdf(html));
 });
 await page.evaluateOnNewDocument(() => {
@@ -179,7 +179,7 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
   await page.waitForFunction(() => !!window.__downloadedPdf, { timeout: 120_000 });
   const bytes = new Uint8Array(await page.evaluate(() => window.__downloadedPdf));
   fs.writeFileSync(path.join(output, `${name}.pdf`), bytes);
-  assert.equal(nativeRequests - requestCount, native ? 1 : 0, 'Native object pages reach the real renderer; image and fold exports remain local');
+  assert.equal(nativeRequests - requestCount, native ? expected.length : 0, 'Each native object page is rendered separately; image and fold exports remain local');
   const pages = await inspectPdf(bytes, expected, native);
   assert.ok(pages.every(page => Math.abs(Math.min(page.width, page.height) - 612) < 1
     && Math.abs(Math.max(page.width, page.height) - 792) < 1), 'Each object fits one automatically oriented Letter sheet');

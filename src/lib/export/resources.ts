@@ -425,13 +425,34 @@ function remoteCorsCode(kind: ExportAssetKind): "REMOTE_IMAGE_CORS" | "REMOTE_FO
   return kind === "font" ? "REMOTE_FONT_CORS" : "REMOTE_IMAGE_CORS";
 }
 
+function assetFailureDetail(cause: unknown, url: string): string {
+  const safeUrl = diagnosticAssetUrl(url);
+  return (cause instanceof Error ? cause.message : String(cause))
+    .replaceAll(url, safeUrl)
+    .replaceAll(encodeURIComponent(url), encodeURIComponent(safeUrl))
+    .replace(/https?:\/\/[^\s<>"']+/gi, diagnosticAssetUrl)
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
+}
+
+/** Keep useful failure details without recording signed URLs or credentials. */
+function diagnosticAssetCause(cause: unknown, url: string): Error {
+  const safeCause = new Error(assetFailureDetail(cause, url));
+  safeCause.name = cause instanceof Error ? cause.name : "Error";
+  safeCause.stack = undefined;
+  return safeCause;
+}
+
 function assetFetchError(url: string, kind: ExportAssetKind, cause: unknown): ExportError {
+  const safeUrl = diagnosticAssetUrl(url);
   if (isAbortError(cause)) {
     return new ExportError({
       stage: "prepare-assets",
       code: "ABORTED",
-      cause,
-      diagnostics: { offendingUrl: url, offendingAssetKind: kind, renderer: "dom-foreign-object" },
+      cause: diagnosticAssetCause(cause, url),
+      diagnostics: { offendingUrl: safeUrl, offendingAssetKind: kind, renderer: "dom-foreign-object" },
     });
   }
   // With mode:"cors", a browser CORS rejection is deliberately exposed as a
@@ -440,18 +461,19 @@ function assetFetchError(url: string, kind: ExportAssetKind, cause: unknown): Ex
   return new ExportError({
     stage: "prepare-assets",
     code: remote ? remoteCorsCode(kind) : "ASSET_EMBED_FAILED",
-    cause,
+    cause: diagnosticAssetCause(cause, url),
     message: remote
-      ? `A cross-origin asset could not be embedded: ${url}`
-      : `An export asset could not be embedded: ${url}`,
-    diagnostics: { offendingUrl: url, offendingAssetKind: kind, renderer: "dom-foreign-object" },
+      ? `A cross-origin asset could not be embedded: ${safeUrl}. ${assetFailureDetail(cause, url)}`
+      : `An export asset could not be embedded: ${safeUrl}. ${assetFailureDetail(cause, url)}`,
+    diagnostics: { offendingUrl: safeUrl, offendingAssetKind: kind, renderer: "dom-foreign-object" },
   });
 }
 
 async function directFetchDataUrl(
   url: string,
   kind: ExportAssetKind,
-  context: AssetContext
+  context: AssetContext,
+  cache?: RequestCache
 ): Promise<string> {
   const parsed = new URL(url);
   if (!["http:", "https:", "blob:"].includes(parsed.protocol)) {
@@ -462,21 +484,22 @@ async function directFetchDataUrl(
     mode: "cors",
     credentials: sameOrigin ? "same-origin" : "omit",
     signal: context.signal,
+    ...(cache ? { cache } : {}),
   });
   if (response.type === "opaque") {
     throw new ExportError({
       stage: "prepare-assets",
       code: remoteCorsCode(kind),
-      message: `The browser returned an opaque response for export asset: ${url}`,
-      diagnostics: { offendingUrl: url, offendingAssetKind: kind, renderer: "dom-foreign-object" },
+      message: `The browser returned an opaque response for export asset: ${diagnosticAssetUrl(url)}`,
+      diagnostics: { offendingUrl: diagnosticAssetUrl(url), offendingAssetKind: kind, renderer: "dom-foreign-object" },
     });
   }
   if (!response.ok) {
     throw new ExportError({
       stage: "prepare-assets",
       code: "ASSET_EMBED_FAILED",
-      message: `Export asset request failed with HTTP ${response.status}: ${url}`,
-      diagnostics: { offendingUrl: url, offendingAssetKind: kind, renderer: "dom-foreign-object" },
+      message: `Export asset request failed with HTTP ${response.status}: ${diagnosticAssetUrl(url)}`,
+      diagnostics: { offendingUrl: diagnosticAssetUrl(url), offendingAssetKind: kind, renderer: "dom-foreign-object" },
     });
   }
   const blob = await validatedResponseBlob(response, kind);
@@ -528,23 +551,24 @@ async function proxyFetchDataUrl(
   return blobToDataUrl(blob);
 }
 
-function combinedRemoteFetchError(
+function combinedAssetFetchError(
   url: string,
   kind: ExportAssetKind,
   directCause: unknown,
   proxyCause: unknown
 ): ExportError {
-  const directDetail = directCause instanceof Error ? directCause.message : String(directCause);
-  const proxyDetail = proxyCause instanceof Error ? proxyCause.message : String(proxyCause);
+  const directDetail = assetFailureDetail(directCause, url);
+  const proxyDetail = assetFailureDetail(proxyCause, url);
   const safeUrl = diagnosticAssetUrl(url);
+  const remote = isRemoteUrl(url);
   return new ExportError({
     stage: "prepare-assets",
-    code: remoteCorsCode(kind),
-    cause: proxyCause,
+    code: remote ? remoteCorsCode(kind) : "ASSET_EMBED_FAILED",
+    cause: diagnosticAssetCause(proxyCause, url),
     message: [
-      `A remote export ${kind} could not be embedded directly or through the safe asset proxy: ${safeUrl}`,
-      `Direct request: ${directDetail.replaceAll(url, safeUrl)}`,
-      `Proxy request: ${proxyDetail.replaceAll(url, safeUrl)}`,
+      `${remote ? "A remote" : "An"} export ${kind} could not be embedded directly or through the safe asset proxy: ${safeUrl}`,
+      `Direct request: ${directDetail}`,
+      `Proxy request: ${proxyDetail}`,
     ].join(" "),
     diagnostics: { offendingUrl: safeUrl, offendingAssetKind: kind, renderer: "dom-foreign-object" },
   });
@@ -564,15 +588,31 @@ async function fetchDataUrl(
     try {
       return await directFetchDataUrl(url, kind, context);
     } catch (cause) {
-      const directCause = cause instanceof ExportError ? cause : assetFetchError(url, kind, cause);
+      abortIfRequested(context.signal);
+      let directCause = cause instanceof ExportError ? cause : assetFetchError(url, kind, cause);
       if (isAbortFailure(directCause)) throw directCause;
-      if (!isRemoteUrl(url)) throw directCause;
+      const parsed = new URL(url);
+      const retryLocalFont = kind === "font" && ["http:", "https:"].includes(parsed.protocol)
+        && parsed.origin === window.location.origin;
+      if (retryLocalFont) {
+        try {
+          // Bypass a stale failed response once, then use the existing safe
+          // proxy if this browser still cannot fetch the exact public font.
+          return await directFetchDataUrl(url, kind, context, "reload");
+        } catch (retryCause) {
+          abortIfRequested(context.signal);
+          directCause = retryCause instanceof ExportError ? retryCause : assetFetchError(url, kind, retryCause);
+          if (isAbortFailure(directCause)) throw directCause;
+        }
+      }
+      if (!retryLocalFont && !isRemoteUrl(url)) throw directCause;
 
       try {
         return await proxyFetchDataUrl(url, kind, context);
       } catch (proxyCause) {
+        abortIfRequested(context.signal);
         if (isAbortFailure(proxyCause)) throw assetFetchError(url, kind, proxyCause);
-        throw combinedRemoteFetchError(url, kind, directCause, proxyCause);
+        throw combinedAssetFetchError(url, kind, directCause, proxyCause);
       }
     }
   })();
@@ -896,7 +936,7 @@ async function embeddedFontCss(
       }, face.stylesheetUrl ? `@font-face (${diagnosticAssetUrl(face.stylesheetUrl)})` : "@font-face");
       embedded.add(cssText);
     } catch (cause) {
-      if (cause instanceof ExportError && cause.code === "ABORTED") throw cause;
+      if (isAbortFailure(cause)) throw cause;
       const warning: ExportAssetWarning = {
         kind: "font-resource",
         message: cause instanceof Error ? cause.message : "A font resource could not be embedded.",
