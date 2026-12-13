@@ -171,7 +171,7 @@ async function exportPdf(mode, fallback = false) {
   await page.locator('[aria-label="Export file format"] button::-p-text(PDF)').click();
   await page.locator('[aria-label="Export content scope"] button::-p-text(Whole board)').click();
   await page.select('[aria-label="PDF pages"]', mode);
-  if (largeObjects) await page.locator('[aria-label="PDF paper size"] button::-p-text(A4)').click();
+  if (largeObjects) await page.select('[aria-label="PDF page fit"]', 'paper');
   if (fallback) await page.locator('label::-p-text(Use image-based PDF fallback)').click();
   await page.$eval('[role="dialog"]', dialog => {
     const buttons = Array.from(dialog.querySelectorAll('button')).filter(button => /^Export\s/.test(button.textContent.trim()) && !button.disabled);

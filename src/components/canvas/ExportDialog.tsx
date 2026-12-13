@@ -172,12 +172,12 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
   const requestedFormat = request.format ?? "png";
   const [format, setFormat] = useState<ExportFormat>(requestedFormat);
   const [rasterPdfFallback, setRasterPdfFallback] = useState(false);
-  const [pdfObjectPages, setPdfObjectPages] = useState(false);
+  const [pdfObjectPages, setPdfObjectPages] = useState(true);
   const [objectsPerPageInput, setObjectsPerPageInput] = useState("1");
   const [objectArrangement, setObjectArrangement] = useState<PdfObjectArrangement>("auto");
   const [objectsAcrossInput, setObjectsAcrossInput] = useState("2");
-  const [pdfPageFit, setPdfPageFit] = useState<PdfObjectPageFit>("paper");
-  const [pdfMarginInput, setPdfMarginInput] = useState("24");
+  const [pdfPageFit, setPdfPageFit] = useState<PdfObjectPageFit>("content");
+  const [pdfMarginInput, setPdfMarginInput] = useState("2");
   const [pageOrder, setPageOrder] = useState<ExportPageOrder>("left-to-right");
   const [reversePageOrder, setReversePageOrder] = useState(false);
   const pdfOrientation: PdfPageOrientation = "auto";
@@ -199,7 +199,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
   const [sectionParentId, setSectionParentId] = useState<string | null>(
     selectedSectionParentNodes[0]?.id ?? boardSectionParentNodes[0]?.id ?? null
   );
-  const [pdfPaperSize, setPdfPaperSize] = useState<PdfPaperSize>("letter");
+  const [pdfPaperSize, setPdfPaperSize] = useState<PdfPaperSize>("a4");
   const [exporting, setExporting] = useState(false);
   const objectMode = format === "pdf" && pdfObjectPages;
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -749,7 +749,8 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
             </div>
             {objectMode ? (
               <p className="text-[10px] text-muted-foreground">
-                {outputPages.length} object{outputPages.length === 1 ? "" : "s"} · one per page
+                {outputPages.length} object{outputPages.length === 1 ? "" : "s"}
+                {!pdfLayoutPlanning.error && ` · ${pdfPageCount} page${pdfPageCount === 1 ? "" : "s"}`}
               </p>
             ) : sectionMode ? (
               <p className="text-[10px] text-muted-foreground">
@@ -1103,11 +1104,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
               <label className="block space-y-1.5 text-xs">
                 <span className="font-medium">Page fitting</span>
                 <select aria-label="PDF page fit" value={pdfPageFit} disabled={exporting}
-                  onChange={event => {
-                    const fit = event.target.value as PdfObjectPageFit;
-                    setPdfPageFit(fit);
-                    setPdfMarginInput(fit === "content" ? "0" : "24");
-                  }}
+                  onChange={event => setPdfPageFit(event.target.value as PdfObjectPageFit)}
                   className="h-9 w-full rounded-md border border-border bg-background px-2 outline-none focus:border-primary">
                   <option value="paper">Fit to paper</option>
                   <option value="content">Fit page to content</option>
@@ -1115,7 +1112,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
               </label>
               <p className="text-[10px] text-muted-foreground">
                 {pdfPageFit === "content"
-                  ? "Trims unused outer page space to your content. Page sizes can vary. Nothing is stretched or cropped."
+                  ? "Fits each page to the selected paper, then trims unused space around the content and margin. Final pages can be smaller than the paper."
                   : "Fits content proportionally on A4 or Letter. Space may remain when the content has a different shape from the paper."}
               </p>
               <label className="block space-y-1.5 text-xs">
@@ -1127,8 +1124,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
               {pdfPageFit === "content" && <p className="text-[10px] text-muted-foreground">
                 Use 0 for no added page border. Padding below controls the space included around each object.
               </p>}
-              {pdfPageFit === "paper" && <>
-              <Label className="text-xs">Print paper</Label>
+              <Label className="text-xs">{pdfPageFit === "content" ? "Paper size before trimming" : "Print paper"}</Label>
               <div className="grid grid-cols-2 gap-2" role="group" aria-label="PDF paper size">
                 {([
                   ["letter", "Letter", "8.5 × 11 in"],
@@ -1138,6 +1134,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
                     key={value}
                     type="button"
                     aria-pressed={pdfPaperSize === value}
+                    disabled={exporting}
                     onClick={() => setPdfPaperSize(value)}
                     className={cn(
                       "rounded-lg border px-3 py-2 text-left",
@@ -1154,7 +1151,6 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
               <p className="text-[9px] text-muted-foreground">
                 Portrait or landscape is chosen automatically for each group. Text remains searchable and copyable.
               </p>
-              </>}
             </section>
           )}
 

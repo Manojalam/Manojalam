@@ -12,7 +12,7 @@ import { PDFDocument, PDFDict, PDFName } from 'pdf-lib';
 
 const base = process.env.BOARD_TEST_URL ?? 'http://localhost:3106';
 const suite = process.env.BOARD_PDF_SMOKE_SUITE ?? 'all';
-assert.ok(['all', 'arrangement'].includes(suite), 'BOARD_PDF_SMOKE_SUITE must be all or arrangement');
+assert.ok(['all', 'arrangement', 'defaults'].includes(suite), 'BOARD_PDF_SMOKE_SUITE must be all, arrangement or defaults');
 const executablePath = process.env.BOARD_TEST_BROWSER ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 process.env.PDF_CHROMIUM_EXECUTABLE_PATH ??= executablePath;
 const output = path.resolve('tmp/pdfs/object-page-smoke');
@@ -220,7 +220,7 @@ async function inspectPdf(bytes, expected, native, arrangement = 'auto', columns
 }
 
 async function exportPages({ name, order = 'left-to-right', reverse = false, fallback = false, mode = 'objects', scope = 'Whole board', expected,
-  objectsPerPage = 1, arrangement = 'auto', columns = 2, fit = 'paper', margin, paper = 'letter', verifyDefaults = false }) {
+  objectsPerPage = 1, arrangement = 'auto', columns = 2, fit = 'paper', margin = fit === 'content' ? 0 : 24, paper = 'letter', verifyDefaults = false }) {
   currentName = name;
   const native = !fallback && mode === 'objects';
   console.log(`CHECK ${name}`);
@@ -230,8 +230,12 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
   await page.locator('[role="menuitem"]::-p-text(Visual board or selection)').click();
   await page.locator('[aria-label="Export file format"] button::-p-text(PDF)').click();
   await page.locator(`[aria-label="Export content scope"] button::-p-text(${scope})`).click();
-  await page.select('[aria-label="PDF pages"]', mode);
-  await page.select('[aria-label="Page order"]', order);
+  assert.equal(await page.$eval('[aria-label="PDF pages"]', input => input.value), 'objects');
+  assert.equal(await page.$eval('[aria-label="PDF page fit"]', input => input.value), 'content');
+  assert.equal(await page.$eval('[aria-label="PDF page margin"]', input => input.value), '2');
+  assert.match(await page.$eval('[aria-label="PDF paper size"] [aria-pressed="true"]', button => button.textContent), /^A4/);
+  if (mode !== 'objects') await page.select('[aria-label="PDF pages"]', mode);
+  if (order !== 'left-to-right') await page.select('[aria-label="Page order"]', order);
   assert.equal(await page.$('[aria-label="PDF orientation"]'), null, 'Page order does not expose an unrelated orientation control');
   if (reverse) await page.locator(`label::-p-text(${mode === 'objects' ? 'Reverse object order' : 'Reverse page order'})`).click();
   if (fallback) await page.locator('label::-p-text(Use image-based PDF fallback)').click();
@@ -239,7 +243,6 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
     assert.equal(await page.$eval('[aria-label="Objects per page"]', input => input.value), '1', 'Objects per page starts at one');
     assert.equal(await page.$eval('[aria-label="Object arrangement"]', input => input.value), 'auto', 'Object arrangement starts automatic');
     assert.equal(await page.$eval('[aria-label="Object arrangement"]', input => input.disabled), true, 'One object has no arrangement to change');
-    assert.equal(await page.$eval('[aria-label="PDF page margin"]', input => input.value), '24', 'Paper starts with a 24 pt margin');
     if (verifyDefaults) {
       for (const invalid of ['0', '2.5', '']) {
         await page.locator('[aria-label="Objects per page"]').fill(invalid);
@@ -248,12 +251,13 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
         assert.match(await page.$eval('[role="dialog"]', dialog => dialog.textContent), /whole number of at least 1/);
       }
       await page.locator('[aria-label="Objects per page"]').fill('1');
-      await page.select('[aria-label="PDF page fit"]', 'content');
-      assert.equal(await page.$eval('[aria-label="PDF page margin"]', input => input.value), '0', 'Content fit defaults to no outer margin');
+      await page.locator('[aria-label="PDF page margin"]').fill('12');
       await page.select('[aria-label="PDF page fit"]', 'paper');
-      assert.equal(await page.$eval('[aria-label="PDF page margin"]', input => input.value), '24', 'Paper restores its standard margin');
+      await page.select('[aria-label="PDF page fit"]', 'content');
+      assert.equal(await page.$eval('[aria-label="PDF page margin"]', input => input.value), '12', 'Changing fit preserves a custom margin');
+      await page.locator('[aria-label="PDF page margin"]').fill('2');
     }
-    await page.locator('[aria-label="Objects per page"]').fill(String(objectsPerPage));
+    if (objectsPerPage !== 1) await page.locator('[aria-label="Objects per page"]').fill(String(objectsPerPage));
     assert.equal(await page.$eval('[aria-label="Object arrangement"]', input => input.disabled), objectsPerPage <= 1,
       'Arrangement is available when a page contains multiple objects');
     if (objectsPerPage > 1) await page.select('[aria-label="Object arrangement"]', arrangement);
@@ -272,9 +276,6 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
       }
       await page.locator('[aria-label="Objects across"]').fill(String(columns));
     }
-    if (paper === 'a4') await page.locator('[aria-label="PDF paper size"] button::-p-text(A4)').click();
-    await page.select('[aria-label="PDF page fit"]', fit);
-    if (margin !== undefined) await page.locator('[aria-label="PDF page margin"]').fill(String(margin));
     const preview = await page.$$eval('[aria-label="PDF page preview"] li', rows => rows.map(row => row.textContent));
     assert.equal(preview.length, expected.length, 'The preview lists the resulting pages');
     expected.forEach((group, index) => {
@@ -287,6 +288,9 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
       }
     });
   } else assert.equal(await page.$('[aria-label="Object arrangement"]'), null, 'Fold export does not show object arrangement');
+  if (paper === 'letter') await page.locator('[aria-label="PDF paper size"] button::-p-text(Letter)').click();
+  if (fit !== 'content') await page.select('[aria-label="PDF page fit"]', fit);
+  if (margin !== 2) await page.locator('[aria-label="PDF page margin"]').fill(String(margin));
   assert.equal(await page.$eval('[role="dialog"]', dialog => Array.from(dialog.querySelectorAll('button'))
     .find(button => /^Export\s/.test(button.textContent.trim()) && !button.disabled)?.textContent.trim()),
   `Export ${expected.length} page${expected.length === 1 ? '' : 's'}`, 'Export action reports resulting page count');
@@ -309,7 +313,7 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
   if (fit === 'paper') assert.ok(pages.every(page => Math.abs(Math.min(page.width, page.height) - (paper === 'a4' ? 595.28 : 612)) < 1
     && Math.abs(Math.max(page.width, page.height) - (paper === 'a4' ? 841.89 : 792)) < 1), `Each object group fits one automatically oriented ${paper} sheet`);
   assert.deepEqual(await geometry(), before, 'Export does not mutate source canvas geometry');
-  reports.push({ name, pages, byteLength: bytes.length, native, fit, margin: margin ?? (fit === 'content' ? 0 : 24), objectsPerPage, arrangement, columns, paper });
+  reports.push({ name, pages, byteLength: bytes.length, native, fit, margin, objectsPerPage, arrangement, columns, paper });
   if (await page.$('[role="dialog"]')) await page.locator('[role="dialog"] button::-p-text(Cancel)').click();
   await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
   console.log(`PASS ${name}: ${pages.length} searchable pages, ${native ? 'native fonts, ' : ''}ordered content, unchanged canvas`);
@@ -320,6 +324,18 @@ try {
   await page.setViewport({ width: 1700, height: 1100 });
   await page.goto(base, { waitUntil: 'networkidle0' });
   await seed();
+  if (suite !== 'arrangement') {
+    const expected = ['आदिः', 'तालिका', 'समूहः', 'अन्तिमः', 'पञ्चमी'];
+    for (const fallback of [false, true]) {
+      const pages = await exportPages({ name: fallback ? 'defaults-image' : 'defaults-native', fallback,
+        fit: 'content', margin: 2, paper: 'a4', expected });
+      assert.ok(Math.abs(pages[0].width - 841.89) < .1 && pages[0].height < 595,
+        'The wide first object uses the A4 landscape width and trims unused height');
+      assert.ok(Math.abs(pages.at(-1).height - 841.89) < .1 && pages.at(-1).width < 595,
+        'The tall last object uses the A4 portrait height and trims unused width');
+    }
+  }
+  if (suite !== 'defaults') {
   const twoGroups = [['आदिः', 'तालिका'], ['समूहः', 'अन्तिमः'], ['पञ्चमी']];
   const threeGroups = [['आदिः', 'तालिका', 'समूहः'], ['अन्तिमः', 'पञ्चमी']];
   await exportPages({ name: 'arrangement-native-horizontal-two', arrangement: 'side-by-side', objectsPerPage: 2,
@@ -337,6 +353,7 @@ try {
   for (const fallback of [false, true]) for (const columns of [3, 2]) {
     await exportPages({ name: `arrangement-${fallback ? 'image' : 'native'}-grid-six-across-${columns}`,
       arrangement: 'grid', columns, objectsPerPage: 6, fallback, expected: sixObjects });
+  }
   }
   if (suite === 'all') {
   await seed();

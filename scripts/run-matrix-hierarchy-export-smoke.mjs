@@ -108,6 +108,7 @@ try {
     await page.locator('button::-p-text(Export)').click();
     await page.locator('[role="menuitem"]::-p-text(Visual board or selection)').click();
     await page.locator('[aria-label="Export file format"] button::-p-text(' + format + ')').click();
+    if (format === 'PDF') await page.select('[aria-label="PDF pages"]', 'whole');
     console.log('format chosen', format); await page.locator('button::-p-text(Export ' + format + ')').click(); console.log('submitted', format);
     await page.waitForFunction(ext => !!window.exportedFiles[ext], {timeout: 60000}, format.toLowerCase());
     const bytes = Buffer.from(await page.evaluate(ext => window.exportedFiles[ext], format.toLowerCase()));
