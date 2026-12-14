@@ -7,7 +7,7 @@ import { readBoardViewport, writeBoardViewport } from "@/lib/storage/board-viewp
 import { closeDeletedImageNoteGaps, reflowImageNoteRows, imageNotePairs } from "@/lib/canvas/image-note-pairs";
 
 import { applyContentTemplate, supportsContentTemplate } from "@/lib/canvas/apply-content-template";
-import { removeAppliedTemplateData } from "@/lib/canvas/remove-applied-template";
+import { removeAppliedTemplateData, type TemplateRemovalTarget } from "@/lib/canvas/remove-applied-template";
 import { normalizeTable, tableTemplateDesign, tablePlainText } from "@/lib/canvas/table";
 import { expandTablesForMatrix } from "@/lib/canvas/table-to-matrix";
 import { plainTextToRichText } from "@/lib/canvas/rich-text-paste";
@@ -302,7 +302,7 @@ interface CanvasState {
   updateCardSections: (nodeId: string, sections: CardSection[], history?: boolean) => void;
   moveCardSectionsToNewBox: (nodeId: string, sectionId: string) => string | null;
   detachCardTemplate: (nodeId: string) => void;
-  removeAppliedTemplate: (nodeId: string, cell?: { rowId: string; columnId: string }) => boolean;
+  removeAppliedTemplate: (nodeId: string, target?: TemplateRemovalTarget) => boolean;
   deleteCardTemplate: (id: string) => void;
   updateStyleTemplate: (id: string, patch: Partial<Pick<BoardStyleTemplate, "name" | "style" | "roles">>) => void;
   applyStyleTemplate: (id: string, nodeIds: string[]) => void;
@@ -2653,12 +2653,15 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     });
     return id;
   },
-  removeAppliedTemplate: (nodeId, cell) => {
+  removeAppliedTemplate: (nodeId, target) => {
+    pendingTemplateEdits.flush();
     const state = get();
     const node = state.nodes.find(item => item.id === nodeId);
     if (!node || node.data.locked || state.board?.accessRole === "viewer" || state.layers.some(layer => layer.id === node.data.layerId && layer.locked)) return false;
-    if (cell && node.type !== "table") return false;
-    const data = removeAppliedTemplateData(node.data, cell);
+    if (target && node.type !== "table") return false;
+    if (target && "entireTable" in target && (state.selectedNodeIds.length !== 1
+      || state.selectedNodeIds[0] !== nodeId || useUIStore.getState().presentationMode)) return false;
+    const data = removeAppliedTemplateData(node.data, target);
     if (data === node.data) return false;
     state.pushHistory();
     set({ nodes: state.nodes.map(item => item.id === nodeId ? { ...item, data } : item), saveStatus: "unsaved" });

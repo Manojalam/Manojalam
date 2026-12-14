@@ -13,6 +13,7 @@ import { CrossBoardTemplateLibrary } from "./CrossBoardTemplateLibrary";
 import { SampleTemplatesPanel } from "./SampleTemplatesPanel";
 import { BoardStyleTemplatesPanel } from "./BoardStyleTemplatesPanel";
 import { TemplateLauncher } from "./TemplateLauncher";
+import { RemoveTableTemplates } from "./RemoveTableTemplates";
 import { SaveBoxTemplateButton } from "./SaveBoxTemplateButton";
 import { LayoutPanel } from "./LayoutPanel";
 import { CanvasLayersPanel } from "./CanvasLayersPanel";
@@ -203,12 +204,14 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
     {ui.boardPanel === "board" && !auxiliary && <div className="min-h-0 flex-1 overflow-y-auto"><CanvasInspector boardOnly /></div>}
     {editing && activeTab === "sutra" && <div id="properties-sutra" role="tabpanel" aria-label="Sūtra lookup" className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><BoardSutraMeaningSize /><CellSutraLookup /></div>}
     <div id="properties-template" role="tabpanel" aria-label="Template" className={editing && activeTab === "template" ? "min-h-0 flex-1 overflow-y-auto" : "hidden"}>
+      {editing && activeTab === "template" && candidate?.type === "table" && <RemoveTableTemplates key={candidate.id} nodeId={candidate.id} />}
       <TemplateLauncher />
       {card && !cell && <button className="m-2 flex shrink-0 items-center gap-1 text-xs" aria-label="Keep this template open" aria-pressed={!!ui.pinnedCardNodeId} onClick={() => useUIStore.setState({ pinnedCardNodeId: ui.pinnedCardNodeId ? null : card.id })}><Pin size={12} />Keep open while copying</button>}
       {ui.pinnedCardNodeId && card && card.id !== candidate?.id && <p className="px-3 text-xs text-muted-foreground">Showing the pinned object’s template. Turn off “Keep open while copying” to follow your selection.</p>}
       {cell ? <TableCellFillPanel /> : card ? <FillCardDialog embedded key={card.id} nodeId={card.id} onClose={() => { ui.setFillingCardNodeId(null); useUIStore.setState({ propertiesTab: "style" }); }} /> : null}
     </div>
     <div role="tabpanel" id={`properties-${activeTab === "template" || activeTab === "sutra" ? "style" : activeTab}`} aria-label={specific && activeTab === "specific" ? specific : activeTab} className={editing && activeTab !== "template" && activeTab !== "sutra" ? "min-h-0 flex-1 overflow-y-auto overscroll-contain" : "hidden"}>
+      {editing && activeTab === "specific" && candidate?.type === "table" && <RemoveTableTemplates key={candidate.id} nodeId={candidate.id} />}
       {activeTab === "specific" && specific === "Matrix" && <MatrixFoldPanel />}
       {(activeTab === "specific" || (activeTab === "shape" && specific === "Shape") || (!specific && activeTab === "layout")) && <ChildOrderControls />}
       {activeTab === "layout" && candidate && <ObjectPosition nodeId={candidate.id} />}
