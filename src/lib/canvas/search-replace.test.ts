@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseHTML, DOMParser } from "linkedom";
-import { replaceNodeSearch, replaceSearchText } from "./search-replace";
+import { readLinkedReplacement, replaceNodeSearch, replaceSearchText } from "./search-replace";
 import { newHomeworkTemplate, renderCardSections } from "./card-templates";
 import { boardSearchMatches, boardSearchText } from "./board-search";
 const { document } = parseHTML("<html><body></body></html>");
@@ -51,4 +51,29 @@ test("table template replacement persists authored field values", () => {
   const table = result.patch.table as typeof data.table;
   assert.match(renderCardSections(template, table.rows[0].templates.c.sections).text, /changed/);
   assert.equal(card.sections[0].values.question.text, 'needle');
+});
+
+test("clipboard keeps safe links and literal text without pasted attributes", () => {
+  assert.equal(readLinkedReplacement('<a href="javascript:alert(1)">bad</a>', "bad"), null);
+  const paste = readLinkedReplacement('see <a href="/one" onclick="alert(1)"><b>कृति</b></a> &amp; <a href="#two">two</a>', "see कृति & two");
+  assert.ok(paste);
+  const result = replaceNodeSearch({ text: "word word" }, "word", paste);
+  assert.equal(result.patch.text, "see कृति & two see कृति & two");
+  assert.equal(result.patch.richText, '<p>see <a href="/one">कृति</a> &amp; <a href="#two">two</a> see <a href="/one">कृति</a> &amp; <a href="#two">two</a></p>');
+  assert.equal(replaceSearchText("word", "word", paste).value, paste.text);
+});
+
+test("linked replacement splits an existing link without nesting anchors", () => {
+  const paste = readLinkedReplacement('<a href="/new">new</a>', "new")!;
+  const result = replaceSearchText('<p><a href="/old"><b>before word after</b></a></p>', "word", paste, 0, true);
+  assert.equal(result.value, '<p><a href="/old"><b>before </b></a><b><a href="/new">new</a></b><a href="/old"><b> after</b></a></p>');
+});
+
+test("only the matched plain table cell gains a link", () => {
+  const paste = readLinkedReplacement('<a href="/new">new</a>', "new")!;
+  const data = { table: { columns: [{ id: "a", name: "Title" }], rows: [{ id: "r", cells: ["word"] }] } };
+  const result = replaceNodeSearch(data, "word", paste);
+  const table = result.patch.table as { rows: { cells: string[]; richCells: Record<string, string> }[] };
+  assert.equal(table.rows[0].cells[0], "new");
+  assert.equal(table.rows[0].richCells.a, '<p><a href="/new">new</a></p>');
 });
