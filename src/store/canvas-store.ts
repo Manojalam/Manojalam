@@ -7,7 +7,7 @@ import { readBoardViewport, writeBoardViewport } from "@/lib/storage/board-viewp
 import { closeDeletedImageNoteGaps, reflowImageNoteRows, imageNotePairs } from "@/lib/canvas/image-note-pairs";
 
 import { applyContentTemplate, supportsContentTemplate } from "@/lib/canvas/apply-content-template";
-import { removeAppliedTemplateData } from "@/lib/canvas/remove-applied-template";
+import { removeAppliedTemplateData, removeSelectedTemplates, type CellTarget } from "@/lib/canvas/remove-applied-template";
 import { normalizeTable, tableTemplateDesign, tablePlainText } from "@/lib/canvas/table";
 import { expandTablesForMatrix } from "@/lib/canvas/table-to-matrix";
 import { plainTextToRichText } from "@/lib/canvas/rich-text-paste";
@@ -302,6 +302,7 @@ interface CanvasState {
   updateCardSections: (nodeId: string, sections: CardSection[], history?: boolean) => void;
   moveCardSectionsToNewBox: (nodeId: string, sectionId: string) => string | null;
   detachCardTemplate: (nodeId: string) => void;
+  removeSelectedTemplates: (cells?: CellTarget[]) => number;
   removeAppliedTemplate: (nodeId: string, cell?: { rowId: string; columnId: string }) => boolean;
   deleteCardTemplate: (id: string) => void;
   updateStyleTemplate: (id: string, patch: Partial<Pick<BoardStyleTemplate, "name" | "style" | "roles">>) => void;
@@ -2652,6 +2653,24 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       selectedNodeIds: [id], selectedEdgeIds: [], saveStatus: "unsaved",
     });
     return id;
+  },
+  removeSelectedTemplates: (cells) => {
+    if (get().board?.accessRole === "viewer") return 0;
+    pendingTemplateEdits.flush();
+    const state = get();
+    const result = removeSelectedTemplates(state.nodes, state.selectedNodeIds, state.layers, cells);
+    if (!result.count) return 0;
+    state.pushHistory();
+    set({ nodes: result.nodes, saveStatus: "unsaved" });
+    const changed = new Set(result.nodes.filter((node, index) => node !== state.nodes[index]).map(node => node.id));
+    const ui = useUIStore.getState();
+    const target = ui.fillingTableColumn;
+    if (target && changed.has(target.nodeId) && (!cells || cells.some(cell =>
+      cell.nodeId === target.nodeId && cell.rowId === target.rowId && cell.columnId === target.columnId
+    ))) useUIStore.setState({ fillingTableColumn: null });
+    if (ui.pinnedCardNodeId && changed.has(ui.pinnedCardNodeId)) useUIStore.setState({ pinnedCardNodeId: null });
+    if (ui.fillingCardNodeId && changed.has(ui.fillingCardNodeId)) useUIStore.setState({ fillingCardNodeId: null });
+    return result.count;
   },
   removeAppliedTemplate: (nodeId, cell) => {
     const state = get();
