@@ -17,6 +17,17 @@ try {
  await page.click('[data-id="object"]');
  await page.locator('button[role="tab"]::-p-text(Template)').click();
  await page.waitForSelector('details[aria-label="Row 1"]');
+ const selectRepeat=id=>page.evaluate(repeat=>{
+  const mark=[...document.querySelectorAll('[data-id="object"] [data-field-instance]')].find(e=>JSON.parse(e.dataset.fieldInstance)[1]===repeat);
+  const text=document.createTreeWalker(mark,NodeFilter.SHOW_TEXT).nextNode();
+  window.getSelection().collapse(text,1);
+ },id);
+ // Start at a known canvas field, edit two different panel rows, then return
+ // directly to this same field without passing through another canvas row.
+ await selectRepeat('rep4');
+ await page.waitForFunction(()=>document.querySelector('details[aria-label="Row 1 repeat 5"]')?.open);
+ await selectRepeat('rep2');
+ await page.waitForFunction(()=>document.querySelector('details[aria-label="Row 1 repeat 3"]')?.open);
  await page.evaluate(()=>document.querySelectorAll('#properties-template details[name][open] > summary').forEach(el=>el.click()));
  await page.waitForFunction(()=>document.querySelectorAll('#properties-template [contenteditable=true]').length===0);
  await page.click('details[aria-label="Row 1"] > summary');
@@ -28,6 +39,7 @@ try {
  await page.waitForFunction(()=>document.querySelectorAll('#properties-template [contenteditable=true]').length===2);
  const link = 'details[aria-label="Row 1 repeat 1"] input[aria-label="Answer link"]';
  const url = 'https://example.com/answer';
+ await page.waitForSelector(link,{visible:true});
  await page.focus(link);
  await page.keyboard.sendCharacter(url);
  assert.equal(await page.$eval(link, element=>element.value), url);
@@ -35,17 +47,15 @@ try {
  await page.waitForFunction(()=>document.querySelector('details[aria-label="My row 1"]')?.open && !document.querySelector('details[aria-label="Row 1 repeat 1"]')?.open);
  await page.waitForFunction(url=>[...document.querySelectorAll('[data-id="object"] a')].some(a=>a.href===url && a.textContent.includes('Repeated value 0')),{},url);
  const extra = 'textarea[aria-label="My row 1"]';
+ await page.waitForSelector(extra,{visible:true});
  await page.focus(extra);
  await page.keyboard.press('End');
  await page.keyboard.sendCharacter(' परीक्षणम्');
  assert.equal(await page.$eval(extra,element=>element.value),'Extra note परीक्षणम्');
  await page.waitForFunction(()=>document.querySelector('[data-id="object"]').textContent.includes('Extra note परीक्षणम्'));
  // Canvas caret navigation must also replace the currently open inspector row.
- await page.evaluate(()=>{
-  const mark=[...document.querySelectorAll('[data-id="object"] [data-field-instance]')].find(e=>JSON.parse(e.dataset.fieldInstance)[1]==='rep2');
-  const range=document.createRange();range.selectNodeContents(mark);range.collapse(true);
-  const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
- });
+ await page.$eval(extra, element=>element.blur());
+ await selectRepeat('rep2');
  await page.waitForFunction(()=>document.querySelector('details[aria-label="Row 1 repeat 3"]')?.open && !document.querySelector('details[aria-label="My row 1"]')?.open);
  assert.equal(await page.$$eval('#properties-template details[name][open]',els=>els.length),1);
  console.log('PASS: with live sync off a typed link survives a row switch and the extra row syncs after a pause');

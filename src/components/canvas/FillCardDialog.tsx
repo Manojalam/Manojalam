@@ -181,7 +181,14 @@ export function CardForm({ columnId, cellRowId, initialSectionId, nodeId, templa
         <p className="text-xs text-muted-foreground">Clears all sections in this {columnId ? "cell" : "object"}. Keeps the template and repeated rows. Undo restores the values.</p>
         <RemoveAppliedTemplate nodeId={nodeId} cell={columnId && cellRowId ? { columnId, rowId: cellRowId } : undefined} disabled={locked || savingNext} onRemoved={onClose} />
       </div>
-      <form className={embedded ? "space-y-4" : "grid min-h-0 grid-rows-[minmax(0,1fr)_auto] gap-4"} onSubmit={event => event.preventDefault()}>
+      <form className={embedded ? "space-y-4" : "grid min-h-0 grid-rows-[minmax(0,1fr)_auto] gap-4"} onSubmit={event => event.preventDefault()}
+        onFocusCapture={event => {
+          // The form now owns the caret. Returning to the same canvas field
+          // must reveal its row again, even after editing a different row.
+          if (reveal && event.target.matches('input, textarea, [contenteditable="true"]')) {
+            useUIStore.setState({ templateTextTarget: null });
+          }
+        }}>
         <div className={embedded ? "space-y-4" : "space-y-4 overflow-y-auto pr-1"}>
         <div className="space-y-2 rounded-md border p-3">
           <label className="block text-sm font-medium">Section to fill<select aria-label="Section to fill" className="mt-1 h-9 w-full rounded-md border bg-background px-2" value={section.id} onChange={event => setActiveId(event.target.value)}>{sections.map((item, index) => <option key={item.id} value={item.id}>Section {index + 1} of {sections.length}</option>)}</select></label>
