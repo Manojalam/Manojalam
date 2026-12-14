@@ -1,3 +1,4 @@
+import { removeSelectedTemplates } from "./remove-applied-template";
 import { convertTableLayout } from "./table-transform";
 import { removeCellTemplate, clearTableCells, tableRowOrder, moveTableColumn, addTableFooter } from "./table";
 import { newHomeworkTemplate } from "./card-templates";
@@ -387,4 +388,46 @@ test("cell vertical alignment survives normalization for labels, headers and bod
   assert.equal(normalized.cellVerticalAlign?.[TABLE_HEADER]?.[column], "middle");
   assert.equal(normalized.cellVerticalAlign?.missing, undefined);
   assert.equal(normalized.cellVerticalAlign?.[table.rows[1].id], undefined);
+});
+
+test("batch removal respects range boundaries, preserves plain cells and skips locked objects", () => {
+  const template = newHomeworkTemplate("bulk");
+  let table = createTable(2, 2);
+  const [a, b] = table.columns.map(column => column.id);
+  const rowId = table.rows[0].id;
+  table = applyCellTemplate(applyCellTemplate(table, template, a, rowId), template, b, rowId);
+  table.rows[0].cells = ["extra", "other"];
+  table.rows[0].richCells = { [a]: "<p>extra</p>" };
+  table.rows[1].cells[0] = "plain";
+  const position = { x: 0, y: 0 };
+  const card = { id: "card", type: "shape", position, data: { cardTemplateId: template.id, text: "answer" } };
+  const nodes = [
+    { id: "grid", type: "table", position, data: { table, text: tablePlainText(table) } },
+    card,
+    { ...card, id: "locked", data: { ...card.data, locked: true } },
+    { ...card, id: "layer", data: { ...card.data, layerId: "locked" } },
+    { ...card, id: "plain", data: { text: "keep" } },
+  ];
+  const ids = nodes.map(node => node.id);
+  const layers = [{ id: "locked", locked: true }];
+  const target = { nodeId: "grid", rowId, columnId: a };
+  const partial = removeSelectedTemplates(nodes, ids, layers, [target, target]);
+  assert.equal(partial.count, 1);
+  const grid = partial.nodes[0].data.table as typeof table;
+  assert.equal(grid.rows[0].richCells?.[a], undefined);
+  assert.deepEqual(grid.rows[0].cells, ["", "other"]);
+  assert.ok(grid.rows[0].templates?.[b]);
+  assert.equal(partial.nodes[1], card);
+  assert.equal(removeSelectedTemplates(nodes, ids, layers, []).nodes, nodes);
+  const all = removeSelectedTemplates(nodes, ids, layers);
+  assert.equal(all.count, 3);
+  const cleared = all.nodes[0].data.table as typeof table;
+  assert.deepEqual(cleared.rows[0].cells, ["", ""]);
+  assert.equal(cleared.rows[1].cells[0], "plain");
+  assert.equal(all.nodes[0].data.text, tablePlainText(cleared));
+  assert.equal(all.nodes[1].data.cardTemplateId, undefined);
+  assert.equal(all.nodes[1].data.text, "");
+  assert.deepEqual(all.nodes.slice(2), nodes.slice(2));
+  assert.equal(removeSelectedTemplates(all.nodes, ids, layers).nodes, all.nodes);
+  assert.equal(table.rows[0].cells[0], "extra");
 });
