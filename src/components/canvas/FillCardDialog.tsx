@@ -3,7 +3,8 @@ import { RemoveAppliedTemplate } from "./RemoveAppliedTemplate";
 import { TemplateRowPanel } from "./TemplateRowPanel";
 import { appendSutra } from "@/lib/canvas/append-sutra";
 
-import { useId, useCallback, useEffect, useRef, useState } from "react";
+import { useId, useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
+import { pendingTemplateEdits } from "@/lib/canvas/text-editing-session";
 import { toast } from "sonner";
 import { useUIStore } from "@/store/ui-store";
 import { useCanvasStore } from "@/store/canvas-store";
@@ -17,6 +18,40 @@ import { Input } from "@/components/ui/input";
 import { TemplateValueEditor } from "./TemplateValueEditor";
 import { SutraLookup } from "./SutraLookup";
 import { TEMPLATE_FIELD_ASSIGN_EVENT, type TemplateFieldAssignDetail } from "@/lib/canvas/template-field-command";
+
+/** Native link and extra-row inputs share the rich editor's save and IME boundaries. */
+function TemplatePlainInput({ label, value, multiline, onCommit }: {
+  label: string; value: string; multiline?: boolean; onCommit: (text: string) => void;
+}) {
+  const live = useUIStore(state => state.appSettings.liveTemplateSync);
+  const [draft, setDraft] = useState<string | null>(null);
+  const composing = useRef(false);
+  const [owner] = useState(() => ({}));
+  useLayoutEffect(() => () => pendingTemplateEdits.flush(owner), [live, owner]);
+  const props = {
+    "aria-label": label,
+    value: draft ?? value,
+    onCompositionStart: () => { composing.current = true; },
+    onCompositionEnd: () => { composing.current = false; },
+    onBlur: () => { composing.current = false; pendingTemplateEdits.flush(owner); },
+    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      const text = event.currentTarget.value;
+      if (live) return onCommit(text);
+      setDraft(text);
+      const state = useCanvasStore.getState();
+      const boardId = state.board?.id;
+      pendingTemplateEdits.schedule(owner, () => {
+        setDraft(null);
+        const current = useCanvasStore.getState();
+        if (current.hasHydratedBoard && current.board?.id === boardId) onCommit(text);
+      }, () => composing.current);
+      if (state.saveStatus !== "unsaved" || !state.hasUserChangedBoard) state.setSaveStatus("unsaved");
+    },
+  };
+  return multiline
+    ? <textarea {...props} className="min-h-20 w-full rounded-md border bg-background p-2" />
+    : <Input {...props} placeholder="Optional link (https://…)" />;
+}
 
 export function FillCardDialog({ nodeId, onClose, embedded = false }: { nodeId: string; onClose: () => void; embedded?: boolean }) {
   const [dialogNodeId, setCurrentId] = useState(nodeId);
@@ -165,34 +200,36 @@ export function CardForm({ columnId, cellRowId, initialSectionId, nodeId, templa
         <fieldset disabled={locked || savingNext} className="space-y-4">
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={copyRepeatContents} onChange={event => setCopyRepeatContents(event.target.checked)} />Copy enabled fields when repeating rows</label>
           <p className="text-xs text-muted-foreground">Choose which values repeat in the template definition. Unchecked fields and parts start blank; constants follow their display rules.</p>
-          <p className="text-xs text-muted-foreground">When checked, Repeat before/after copies that row's values, formatting, and links. Otherwise, the new inputs start empty. Both options keep the same design and fixed text rules.</p>
+          <p className="text-xs text-muted-foreground">When checked, Repeat before/after copies the values, formatting, and links in this row. Otherwise, the new inputs start empty. Both options keep the same design and fixed text rules.</p>
           {expandedCardRows(template, section.values, section.rowRepeats, section.deletedRowIds).map(({ row, rowNumber, values, repeatId, copyNumber }) => <TemplateRowPanel groupName={rowGroupName} key={section.id + (repeatId || row.id)} rowKey={repeatId || row.id} focusRow={focusRow} revealField={reveal?.sectionId === section.id && reveal.repeatId === repeatId && templateInputFields(row.fields).some(field => field.id === reveal.fieldId) ? reveal.fieldId : undefined} label={`Row ${rowNumber}${repeatId ? ` repeat ${copyNumber}` : ""}`}>
-            <div className="space-y-2"><span className="text-sm font-medium">Row {rowNumber}{repeatId ? ` - Repeat ${copyNumber}` : ""}</span>
-              <div className="flex flex-wrap gap-2">
-                <Button type="button" size="sm" variant="outline" onClick={() => repeatRow(row.id, repeatId, "before")}>Repeat before</Button>
-                <Button type="button" size="sm" variant="outline" onClick={() => clearRow(row.id, repeatId)}>Clear row contents</Button>
-                {repeatId && <Button type="button" size="sm" variant="ghost" onClick={() => removeRepeat(repeatId)}>Remove repeat</Button>}
+            {() => <>
+              <div className="space-y-2"><span className="text-sm font-medium">Row {rowNumber}{repeatId ? ` - Repeat ${copyNumber}` : ""}</span>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" variant="outline" onClick={() => repeatRow(row.id, repeatId, "before")}>Repeat before</Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => clearRow(row.id, repeatId)}>Clear row contents</Button>
+                  {repeatId && <Button type="button" size="sm" variant="ghost" onClick={() => removeRepeat(repeatId)}>Remove repeat</Button>}
+                </div>
               </div>
-            </div>
-            {templateInputFields(row.fields).filter(field => field.kind !== "constant").map(field => <div key={field.id} data-template-input-field={field.id} className={`space-y-1 ${reveal?.sectionId === section.id && reveal.repeatId === repeatId && reveal.fieldId === field.id ? "rounded ring-2 ring-primary ring-offset-2 ring-offset-background" : ""}`}>
-              <label htmlFor={`card-field-${field.id}${repeatId ? `-${repeatId}` : ""}`} className="text-sm font-medium">{field.label || "Unlabelled field"}</label>
-              {!values[field.id]?.text.trim() && activeTextSelection?.nodeId === nodeId && (!reveal || (reveal.sectionId === section.id && reveal.repeatId === repeatId && templateInputFields(row.fields).some(input => input.id === reveal.fieldId))) && <Button
-                type="button" size="sm" variant="outline" className="ml-2 h-7 text-xs"
-                aria-label={`${activeTextSelection.hasSelection ? "Use selected text for" : "Type on object in"} ${field.label || "Unlabelled field"}`}
-                onMouseDown={event => event.preventDefault()}
-                onClick={() => assignObjectText(field.id, field.label || "Unlabelled field", repeatId)}
-              >{activeTextSelection.hasSelection ? "Use selected text" : "Type here"}</Button>}
-              {field.kind === "sutra" && <SutraLookup label={field.label || "Unlabelled field"} nextInputId={`card-field-${field.id}${repeatId ? `-${repeatId}` : ""}`} onChoose={value => patch(field.id, current => appendSutra(current, value), repeatId)} />}
-              <TemplateValueEditor id={`card-field-${field.id}${repeatId ? `-${repeatId}` : ""}`} label={field.label || "Unlabelled field"} value={values[field.id]} disabled={locked || savingNext} onChange={value => patch(field.id, value, repeatId)} />
-              {(field.kind === "link" || field.kind === "sutra") && <>
-                <Input aria-label={`${field.label} link`} placeholder="Optional link (https://…)" value={values[field.id]?.href ?? ""} onChange={event => patch(field.id, { href: event.target.value }, repeatId)} />
-                {!!values[field.id]?.href && !safeCardLink(values[field.id].href) && <p className="text-xs text-destructive">Use a full https://, http:// or mailto: link. This value will display as plain text until corrected.</p>}
-              </>}
-            </div>)}
-            <div className="border-t pt-3"><Button type="button" size="sm" variant="outline" onClick={() => repeatRow(row.id, repeatId, "after")}>Repeat after</Button></div>
+              {templateInputFields(row.fields).filter(field => field.kind !== "constant").map(field => <div key={field.id} data-template-input-field={field.id} className={`space-y-1 ${reveal?.sectionId === section.id && reveal.repeatId === repeatId && reveal.fieldId === field.id ? "rounded ring-2 ring-primary ring-offset-2 ring-offset-background" : ""}`}>
+                <label htmlFor={`card-field-${field.id}${repeatId ? `-${repeatId}` : ""}`} className="text-sm font-medium">{field.label || "Unlabelled field"}</label>
+                {!values[field.id]?.text.trim() && activeTextSelection?.nodeId === nodeId && (!reveal || (reveal.sectionId === section.id && reveal.repeatId === repeatId && templateInputFields(row.fields).some(input => input.id === reveal.fieldId))) && <Button
+                  type="button" size="sm" variant="outline" className="ml-2 h-7 text-xs"
+                  aria-label={`${activeTextSelection.hasSelection ? "Use selected text for" : "Type on object in"} ${field.label || "Unlabelled field"}`}
+                  onMouseDown={event => event.preventDefault()}
+                  onClick={() => assignObjectText(field.id, field.label || "Unlabelled field", repeatId)}
+                >{activeTextSelection.hasSelection ? "Use selected text" : "Type here"}</Button>}
+                {field.kind === "sutra" && <SutraLookup label={field.label || "Unlabelled field"} nextInputId={`card-field-${field.id}${repeatId ? `-${repeatId}` : ""}`} onChoose={value => patch(field.id, current => appendSutra(current, value), repeatId)} />}
+                <TemplateValueEditor id={`card-field-${field.id}${repeatId ? `-${repeatId}` : ""}`} label={field.label || "Unlabelled field"} value={values[field.id]} disabled={locked || savingNext} onChange={value => patch(field.id, value, repeatId)} />
+                {(field.kind === "link" || field.kind === "sutra") && <>
+                  <TemplatePlainInput label={`${field.label} link`} value={values[field.id]?.href ?? ""} onCommit={href => patch(field.id, { href }, repeatId)} />
+                  {!!values[field.id]?.href && !safeCardLink(values[field.id].href) && <p className="text-xs text-destructive">Use a full https://, http:// or mailto: link. This value will display as plain text until corrected.</p>}
+                </>}
+              </div>)}
+              <div className="border-t pt-3"><Button type="button" size="sm" variant="outline" onClick={() => repeatRow(row.id, repeatId, "after")}>Repeat after</Button></div>
+            </>}
           </TemplateRowPanel>)}
           {extraRows.map((row, index) => <TemplateRowPanel groupName={rowGroupName} key={section.id + ":extra:" + index} rowKey={section.id + ":extra:" + index} focusRow={focusRow} label={`My row ${index + 1}`}>
-            <label className="block text-sm">My row {index + 1}<textarea aria-label={"My row " + (index + 1)} className="min-h-20 w-full rounded-md border bg-background p-2" value={row} onChange={event => setExtraRows(current => current.map((value, i) => i === index ? event.target.value : value), section.id + ":extra:" + index)} /></label>
+            <label className="block text-sm">My row {index + 1}<TemplatePlainInput label={"My row " + (index + 1)} multiline value={row} onCommit={text => setExtraRows(current => current.map((value, i) => i === index ? text : value), section.id + ":extra:" + index)} /></label>
             <Button type="button" size="sm" variant="ghost" onClick={() => setExtraRows(current => current.filter((_, i) => i !== index))}>Remove my row {index + 1}</Button>
           </TemplateRowPanel>)}
           <Button type="button" variant="outline" onClick={() => { setExtraRows(current => [...current, ""]); setFocusRow(section.id + ":extra:" + extraRows.length); }}>Add my own row</Button>
