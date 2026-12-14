@@ -1,6 +1,7 @@
 import { convertTableLayout } from "./table-transform";
 import { removeCellTemplate, clearTableCells, tableRowOrder, moveTableColumn, moveTableRow, addTableFooter, readTable, canMoveTableAxis } from "./table";
 import { newHomeworkTemplate } from "./card-templates";
+import { removeAppliedTemplateData, templatedCellCount } from "./remove-applied-template";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { addTableHeading, tableDisplayRows, TABLE_HEADER, TABLE_LABEL, mergeTableCells, splitTableCells, tableMergeAt, tableRange, applyCellTemplate, cellSections, updateCellSections, tableTemplateDesign, addTableColumn, addTableRow, createTable, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS, normalizeTable, parseTablePaste, pasteTableCells, removeTableColumn, removeTableRow, tablePlainText } from "./table";
@@ -418,6 +419,61 @@ test("removing a cell template empties only that cell and preserves design and l
   assert.deepEqual(result.columns, original.columns);
   assert.deepEqual(table, original);
   assert.equal(removeCellTemplate(result, column, row), result);
+});
+
+test("whole-table removal empties only templated cells and preserves merged layout and plain text for export", () => {
+  const source = createTable(3, 3);
+  const [a, b, c] = source.columns.map(column => column.id);
+  const [first, second, third] = source.rows;
+  source.columns[0].name = "एकवचनम्";
+  source.columns[1].width = 400;
+  source.showRowLabels = true;
+  first.label = "प्रथमपुरुषः";
+  first.cells = ["Extra text", "Keep notes", ""];
+  first.richCells = { [a]: "<p>Extra text</p>", [b]: "<p><strong>Keep notes</strong></p>" };
+  second.cells[0] = "Plain cell";
+  third.footer = true;
+  third.cells[0] = "Footer";
+  const template = newHomeworkTemplate("one");
+  const merged = mergeTableCells(source, { rowId: second.id, columnId: b }, { rowId: second.id, columnId: c });
+  let table = applyCellTemplate(merged, template, a, first.id);
+  table = updateCellSections(table, a, first.id, [{ id: "one", values: {}, extraRows: ["Remove answer"] }]);
+  table = applyCellTemplate(table, newHomeworkTemplate("two"), c, second.id);
+  const data = { table, text: tablePlainText(table), borderWidth: 2 };
+  const original = structuredClone(data);
+  const entireTable = readTable(table);
+  assert.equal(templatedCellCount(entireTable), 2);
+  const result = removeAppliedTemplateData(data, { entireTable });
+  const cleared = readTable(result.table);
+  assert.equal(templatedCellCount(cleared), 0);
+  assert.deepEqual(cleared.rows[0].cells, ["", "Keep notes", ""]);
+  assert.deepEqual(cleared.rows[0].richCells, { [b]: first.richCells[b] });
+  assert.equal(cleared.rows[0].label, first.label);
+  assert.deepEqual(cleared.columns, entireTable.columns);
+  assert.deepEqual(cleared.merges, entireTable.merges);
+  assert.deepEqual(cleared.rows[2], entireTable.rows[2]);
+  assert.equal(result.borderWidth, 2);
+  assert.equal(result.text, tablePlainText(cleared));
+  assert.match(String(result.text), /Keep notes.*Plain cell.*Footer/s);
+  assert.doesNotMatch(String(result.text), /Extra text|Remove answer/);
+  assert.deepEqual(data, original);
+  assert.equal(removeAppliedTemplateData(result, { entireTable: cleared }), result);
+});
+
+test("whole-table confirmation is specific to the reviewed snapshot, including legacy column templates", () => {
+  const table = createTable(2, 2);
+  table.columns[0].card = { template: newHomeworkTemplate("legacy"), independent: true,
+    sections: [{ id: "legacy", values: {}, extraRows: ["Old answer"] }] };
+  const entireTable = readTable(table);
+  const changed = { table: structuredClone(table) };
+  changed.table.rows[0].cells[0] = "Later edit";
+  assert.equal(removeAppliedTemplateData(changed, { entireTable }), changed);
+  assert.equal(templatedCellCount(entireTable), 1);
+  const result = removeAppliedTemplateData({ table }, { entireTable });
+  const reloaded = readTable(JSON.parse(JSON.stringify(result.table)));
+  assert.equal(templatedCellCount(reloaded), 0);
+  assert.equal(reloaded.columns[0].card, undefined);
+  assert.doesNotMatch(tablePlainText(reloaded), /Old answer/);
 });
 
 test("cell vertical alignment survives normalization for labels, headers and body cells", () => {
