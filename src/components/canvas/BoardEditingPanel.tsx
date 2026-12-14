@@ -19,7 +19,7 @@ import { CanvasLayersPanel } from "./CanvasLayersPanel";
 import { MatrixFoldPanel } from "./MatrixFoldPanel";
 import { MatrixCreationControls } from "./MatrixCreationControls";
 import { ChildOrderControls } from "./ChildOrderControls";
-import { normalizeTable } from "@/lib/canvas/table";
+import { readTable } from "@/lib/canvas/table";
 import { objectPropertiesLabel, supportsShapePadding } from "@/lib/canvas/property-tabs";
 import { objectCapabilities } from "@/lib/canvas/object-capabilities";
 import { TableCellFillPanel } from "./TableCellFillPanel";
@@ -76,7 +76,7 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
   const noteAttachmentId = typeof candidate?.data.noteForAttachmentId === "string" ? candidate.data.noteForAttachmentId : undefined;
   const card = nodes.find(node => node.id === ui.pinnedCardNodeId) ?? (candidate?.data.cardTemplateId ? candidate : undefined) ?? nodes.find(node => node.id === ui.fillingCardNodeId);
   const target = ui.fillingTableColumn;
-  const table = normalizeTable(nodes.find(node => node.id === target?.nodeId)?.data.table);
+  const table = readTable(nodes.find(node => node.id === target?.nodeId)?.data.table);
   const cell = target && table.columns.some(column => column.id === target.columnId) && table.rows.some(row => row.id === target.rowId);
   const auxiliary = ui.layoutPanelOpen || ui.layersPanelOpen;
   const editing = !auxiliary && ui.boardPanel !== "board";

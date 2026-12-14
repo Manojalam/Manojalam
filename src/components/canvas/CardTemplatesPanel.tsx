@@ -2,7 +2,7 @@
 
 import { TemplateUseActions } from "./TemplateUseActions";
 import { useUIStore } from "@/store/ui-store";
-import { normalizeTable } from "@/lib/canvas/table";
+import { readTable } from "@/lib/canvas/table";
 import { useState } from "react";
 import type { BoardCardTemplate } from "@/lib/types";
 import { generateId } from "@/lib/utils";
@@ -16,7 +16,7 @@ export function CardTemplatesPanel() {
   const selected = useCanvasStore(state => state.selectedNodeIds.length === 1 ? state.nodes.find(node => node.id === state.selectedNodeIds[0]) : undefined);
   const cell = useUIStore(state => state.selectedTableCell ?? state.fillingTableColumn);
   const cellTemplate = selected?.type === "table" && cell?.nodeId === selected.id
-    ? normalizeTable(selected.data.table).rows.find(row => row.id === cell.rowId)?.templates?.[cell.columnId]?.template : undefined;
+    ? readTable(selected.data.table).rows.find(row => row.id === cell.rowId)?.templates?.[cell.columnId]?.template : undefined;
   const remove = useCanvasStore(state => state.deleteCardTemplate);
   const [chosen, setChosen] = useState("");
   const [design, setDesign] = useState<BoardCardTemplate | null>(null);

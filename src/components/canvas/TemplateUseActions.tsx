@@ -1,6 +1,6 @@
 "use client";
 
-import { normalizeTable } from "@/lib/canvas/table";
+import { readTable } from "@/lib/canvas/table";
 import { toast } from "sonner";
 import type { BoardCardTemplate, SampleCardTemplate } from "@/lib/types";
 import { supportsContentTemplate } from "@/lib/canvas/apply-content-template";
@@ -15,7 +15,7 @@ export function TemplateUseActions({ kind, template, prepare }: { kind: "card" |
   const cells = useUIStore(state => state.selectedTableCells);
   const node = nodes.find(item => ids.length === 1 && item.id === ids[0]);
   const columnTarget = useUIStore(state => state.selectedTableCell ?? state.fillingTableColumn);
-  const table = node?.type === "table" ? normalizeTable(node.data.table) : undefined;
+  const table = node?.type === "table" ? readTable(node.data.table) : undefined;
   const targetCell = columnTarget?.nodeId === node?.id && table?.columns.some(column => column.id === columnTarget?.columnId) && table.rows.some(row => row.id === columnTarget?.rowId) ? columnTarget : undefined;
   const columnMode = node?.type === "table" && kind === "card";
   const viewer = useCanvasStore(state => state.board?.accessRole === "viewer");

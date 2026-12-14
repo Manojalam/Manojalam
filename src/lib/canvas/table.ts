@@ -58,8 +58,27 @@ function independentSections(card: TableColumn["card"]): CardSection[] {
   return filled.length ? filled : [{ id: "first", values: {}, extraRows: [] }];
 }
 
-/** Deterministic repair of persisted/imported data; never change valid row IDs. */
+// The store replaces table data on edit. The canvas and its inspectors can
+// share one normalized view per snapshot, including unchanged template cells.
+// Callers that need a mutable copy must continue to use normalizeTable.
+const tableViews = new WeakMap<object, CanvasTable>();
+const cellViews = new WeakMap<TableTemplateContent, TableTemplateContent>();
+
+export function readTable(value: unknown): CanvasTable {
+  if (!value || typeof value !== "object") return normalizeTable(value);
+  const cached = tableViews.get(value);
+  if (cached) return cached;
+  const table = buildTable(value, true);
+  tableViews.set(value, table);
+  return table;
+}
+
+/** Deterministic repair of persisted/imported data; always return an independent edit copy. */
 export function normalizeTable(value: unknown): CanvasTable {
+  return buildTable(value, false);
+}
+
+function buildTable(value: unknown, shared: boolean): CanvasTable {
   const source = value as Partial<CanvasTable> | null;
   const used = new Set<string>();
   const safeId = (value: unknown, fallback: string) => {
@@ -73,8 +92,21 @@ export function normalizeTable(value: unknown): CanvasTable {
     const templates: Record<string, TableTemplateContent> = {};
     columns.forEach((column, i) => {
       const content = row?.templates?.[sourceColumns[i].id];
-      const template = normalizeCardTemplates([content?.template])[0];
-      if (template) templates[column.id] = { template, sections: independentSections(content), independent: true };
+      if (!content) return;
+      const cached = shared && cellViews.get(content);
+      if (cached) {
+        templates[column.id] = cached;
+        return;
+      }
+      const template = normalizeCardTemplates([content.template])[0];
+      if (!template) return;
+      const cell: TableTemplateContent = { template, sections: independentSections(content), independent: true };
+      templates[column.id] = cell;
+      if (shared) {
+        cellViews.set(content, cell);
+        // updateCellSections carries these cells into the next snapshot.
+        cellViews.set(cell, cell);
+      }
     });
     return { id: safeId(row?.id, `row_${index}`), ...(typeof row?.minHeight === "number" && Number.isFinite(row.minHeight) ? { minHeight: Math.max(0, Math.min(10000, row.minHeight)) } : {}), ...(row?.cellAlign ? { cellAlign: Object.fromEntries(columns.flatMap((column, i) => { const align = row.cellAlign?.[sourceColumns[i].id]; return align && ["left", "center", "right", "justify"].includes(align) ? [[column.id, align]] : []; })) } : {}), ...(typeof row?.labelRichText === "string" ? { labelRichText: row.labelRichText } : {}), ...(row?.richCells ? { richCells: Object.fromEntries(columns.flatMap((column, i) => typeof row?.richCells?.[sourceColumns[i].id] === "string" ? [[column.id, row.richCells[sourceColumns[i].id]]] : [])) } : {}), ...(Array.isArray(row?.cellHeaders) && row.cellHeaders.length ? { cellHeaders: columns.filter((column, i) => row.cellHeaders!.includes(sourceColumns[i].id)).map(column => column.id) } : {}), ...(typeof row?.label === "string" ? { label: row.label } : {}), ...(row?.header === true ? { header: true } : {}), ...(row?.aboveHeader === true ? { aboveHeader: true } : {}), ...(row?.footer === true && !row?.aboveHeader ? { footer: true } : {}), cells: columns.map((_, i) => typeof row?.cells?.[i] === "string" ? row.cells[i] : ""), ...(Object.keys(templates).length ? { templates } : {}) };
   });
@@ -168,10 +200,23 @@ export function pasteTableCells(table: CanvasTable, rowIndex: number, columnInde
     return input ? { ...row, cells: row.cells.map((cell, j) => input[j - columnIndex] ?? cell) } : row;
   }) };
 }
+// Plain text is regenerated on every write for search and export. A shared
+// cell already has independent sections and its text survives edits elsewhere.
+const cellText = new WeakMap<TableTemplateContent, { parser: typeof DOMParser | null; text: string }>();
+function templateCellText(card: TableTemplateContent): string {
+  if (cellViews.get(card) !== card) return renderCardSections(card.template, independentSections(card)).text;
+  const parser = typeof DOMParser === "undefined" ? null : DOMParser;
+  const cached = cellText.get(card);
+  if (cached?.parser === parser) return cached.text;
+  const { text } = renderCardSections(card.template, card.sections);
+  cellText.set(card, { parser, text });
+  return text;
+}
+
 export function tableCellText(table: CanvasTable, rowIndex: number, columnIndex: number): string {
   const row = table.rows[rowIndex];
   const card = row?.templates?.[table.columns[columnIndex]?.id];
-  return [row?.cells[columnIndex] ?? "", card ? renderCardSections(card.template, independentSections(card)).text : ""].filter(Boolean).join("\n");
+  return [row?.cells[columnIndex] ?? "", card ? templateCellText(card) : ""].filter(Boolean).join("\n");
 }
 export function tablePlainText(table: CanvasTable): string {
   return tableDisplayRows(table).map(row => row.map(cell => cell.text).join("\t")).join("\n");
@@ -279,13 +324,19 @@ export function addTableHeading(table: CanvasTable): CanvasTable {
   return mergeTableCells(next, { rowId: row.id, columnId: table.showRowLabels ? TABLE_LABEL : table.columns[0].id }, { rowId: row.id, columnId: table.columns.at(-1)!.id });
 }
 
-/** Reorder by identity: cell answers, template instances, and widths travel together. */
-export function moveTableColumn(table: CanvasTable, columnId: string, direction: -1 | 1): CanvasTable {
+function movedColumnOrder(table: CanvasTable, columnId: string, direction: -1 | 1): number[] | undefined {
   const from = table.columns.findIndex(column => column.id === columnId), to = from + direction;
-  if (from < 0 || to < 0 || to >= table.columns.length) return table;
+  if (from < 0 || to < 0 || to >= table.columns.length) return;
   const order = table.columns.map((_, index) => index);
   [order[from], order[to]] = [order[to], order[from]];
-  if (!keepsMergedCellsTogether(table, order.map(index => table.columns[index].id), "columnIds")) return table;
+  if (!keepsMergedCellsTogether(table, order.map(index => table.columns[index].id), "columnIds")) return;
+  return order;
+}
+
+/** Reorder by identity: cell answers, template instances, and widths travel together. */
+export function moveTableColumn(table: CanvasTable, columnId: string, direction: -1 | 1): CanvasTable {
+  const order = movedColumnOrder(table, columnId, direction);
+  if (!order) return table;
   return normalizeTable({ ...table, columns: order.map(index => table.columns[index]), rows: table.rows.map(row => ({ ...row, cells: order.map(index => row.cells[index]) })) });
 }
 
@@ -297,11 +348,12 @@ function keepsMergedCellsTogether(table: CanvasTable, order: string[], axis: "ro
 }
 
 /** Move rows together when a selected or crossed merge requires a complete group. */
-export function moveTableRow(table: CanvasTable, rowId: string, direction: -1 | 1, columnId?: string): CanvasTable {
+function movedRowOrder(table: CanvasTable, rowId: string, direction: -1 | 1, columnId?: string): TableRow[] | undefined {
   const row = table.rows.find(row => row.id === rowId);
-  if (!row) return table;
+  if (!row) return;
   const section = table.rows.filter(item => !!item.aboveHeader === !!row.aboveHeader && !!item.footer === !!row.footer);
   const ids = section.map(item => item.id);
+  const members = new Set(ids);
   const selectedMerge = columnId ? tableMergeAt(table, { rowId, columnId }) : undefined;
   const selected = selectedMerge?.rowIds ?? [rowId];
   let first = Math.min(...selected.map(id => ids.indexOf(id))), last = Math.max(...selected.map(id => ids.indexOf(id)));
@@ -309,19 +361,19 @@ export function moveTableRow(table: CanvasTable, rowId: string, direction: -1 | 
   for (let attempt = 0; attempt < section.length * 2; attempt++) {
     const before = direction === -1 ? first - neighborSize : first;
     const after = direction === 1 ? last + neighborSize : last;
-    if (before < 0 || after >= section.length) return table;
+    if (before < 0 || after >= section.length) return;
     const moving = section.slice(first, last + 1);
     const neighbor = direction === -1 ? section.slice(before, first) : section.slice(last + 1, after + 1);
     const reordered = [...section.slice(0, before), ...(direction === -1 ? [...moving, ...neighbor] : [...neighbor, ...moving]), ...section.slice(after + 1)];
     let index = 0;
-    const rows = table.rows.map(item => ids.includes(item.id) ? reordered[index++] : item);
+    const rows = table.rows.map(item => members.has(item.id) ? reordered[index++] : item);
     const order = tableRowOrder({ ...table, rows });
     const broken = (table.merges ?? []).filter(merge => !keepsMergedCellsTogether({ ...table, merges: [merge] }, order, "rowIds"));
-    if (!broken.length) return normalizeTable({ ...table, rows });
+    if (!broken.length) return rows;
     let expanded = false;
     for (const merge of broken) {
       const positions = merge.rowIds.map(id => ids.indexOf(id));
-      if (positions.some(position => position < 0)) return table;
+      if (positions.some(position => position < 0)) return;
       if (positions.some(position => position >= first && position <= last)) {
         first = Math.min(first, ...positions); last = Math.max(last, ...positions); expanded = true;
       } else {
@@ -330,7 +382,18 @@ export function moveTableRow(table: CanvasTable, rowId: string, direction: -1 | 
     }
     if (expanded) neighborSize = 1;
   }
-  return table;
+}
+
+export function moveTableRow(table: CanvasTable, rowId: string, direction: -1 | 1, columnId?: string): CanvasTable {
+  const rows = movedRowOrder(table, rowId, direction, columnId);
+  return rows ? normalizeTable({ ...table, rows }) : table;
+}
+
+/** The toolbar only needs the proposed order, never a copy of all cell answers. */
+export function canMoveTableAxis(table: CanvasTable, axis: "row" | "column", cell: TableAddress, direction: -1 | 1): boolean {
+  return axis === "row"
+    ? !!movedRowOrder(table, cell.rowId, direction, cell.columnId)
+    : !!movedColumnOrder(table, cell.columnId, direction);
 }
 
 export function addTableFooter(table: CanvasTable): CanvasTable {

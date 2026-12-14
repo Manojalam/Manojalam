@@ -1,13 +1,14 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import type { CanvasTable } from "@/lib/canvas/table";
 
 type Axis = "column" | "row";
 type Handle = { key: string; axis: Axis; id: string; left: number; top: number; width: number; height: number; edge?: boolean };
 
 /** Measure real grid tracks, independently of merged header/body cells. */
 export function TableGridResizeHandles({ tableRef, revision, zoom, onStart, onFit }: {
-  tableRef: RefObject<HTMLTableElement | null>; revision: string; zoom: number;
+  tableRef: RefObject<HTMLTableElement | null>; revision: CanvasTable; zoom: number;
   onStart: (axis: Axis, id: string) => (delta: number, history: boolean) => void;
   onFit: (axis: Axis, id: string) => void;
 }) {
