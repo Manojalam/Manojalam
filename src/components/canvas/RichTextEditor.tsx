@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { useEditor, EditorContent } from "@tiptap/react";
 import { sutraMeaningFontSize } from "@/lib/canvas/sutra-meaning-size";
 import { sutraOccurrences } from "@/lib/canvas/sutra-occurrences";
-import { Extension, Mark, createDocument, mergeAttributes, type Editor, type EditorOptions, type Command } from "@tiptap/core";
+import { Extension, Mark, createDocument, getHTMLFromFragment, mergeAttributes, type Editor, type EditorOptions, type Command } from "@tiptap/core";
 import { ParagraphLayout, PARAGRAPH_FIELDS, PARAGRAPH_KEYS, paragraphValue, adjustParagraphIndent } from "@/lib/canvas/paragraph-layout";
 import { TemplateTextRole } from "@/lib/canvas/template-text-role";
 import { cardSections, normalizeCardTemplates, templateInputFields } from "@/lib/canvas/card-templates";
@@ -30,7 +30,7 @@ import { FONT_OPTIONS, groupFontsByCategory } from "@/lib/fonts";
 import type { InlineTextFormatDetail, InlineTextFormatSnapshot, SampleLabel } from "@/lib/types";
 import { useUIStore } from "@/store/ui-store";
 import { useCanvasStore } from "@/store/canvas-store";
-import { RichTextContentSync, textEditingSessions } from "@/lib/canvas/text-editing-session";
+import { pendingTemplateEdits, RichTextContentSync, textEditingSessions } from "@/lib/canvas/text-editing-session";
 import { sameRichTextDocument } from "@/lib/canvas/rich-text-document-sync";
 import {
   measureRichTextElement,
@@ -567,6 +567,8 @@ interface RichTextEditorProps {
   inputLabel?: string;
   valueInput?: boolean;
   templateText?: boolean;
+  /** The parent editor already batches text changes before updating the board. */
+  managesOwnDraft?: boolean;
   /** With no text range, formatting applies to this cell's full text. */
   tableCellText?: boolean;
   nodeId?: string;
@@ -612,7 +614,7 @@ interface RichTextEditorProps {
 
 export function RichTextEditor({
   inputId, inputLabel, valueInput = false,
-  templateText = false, tableCellText = false,
+  templateText = false, tableCellText = false, managesOwnDraft = false,
   nodeId,
   initialContent,
   editable,
@@ -662,6 +664,9 @@ export function RichTextEditor({
   const sampleTagOpen = useRef(false);
   const nodeLinkColor = normalizeHexColor(fieldData?.linkColor);
   const isFillableCard = templateText || !!fieldData?.cardTemplateId || !!fieldData?.sampleTemplateId;
+  const deferTemplateEdits = useUIStore(state =>
+    editable && !managesOwnDraft && (templateText || (!!fieldData?.cardTemplateId && !fieldData.freeCardLayout))
+      && state.appSettings.liveTemplateSync === false);
   const boardLinkColor = isFillableCard ? undefined : activeStyleTemplate?.roles.find(role => role.id === "reference")?.color ?? nodeLinkColor ?? defaultBoardLinkColor;
   const customTextColors = useCanvasStore((state) => state.settings.customTextColors ?? []);
   const customHighlightColors = useCanvasStore((state) => state.settings.customHighlightColors ?? []);
@@ -916,14 +921,32 @@ export function RichTextEditor({
     editable,
     immediatelyRender: false,
     onUpdate({ editor }) {
-      const html = editor.getHTML();
-      contentSyncRef.current.emitted(html);
-      onChange(html);
       const reason = pendingReportReasonRef.current;
       pendingReportReasonRef.current = "input";
+      const sync = contentSyncRef.current;
+      if (deferTemplateEdits && editor.isFocused) {
+        const { doc, schema } = editor.state;
+        const state = useCanvasStore.getState();
+        const boardId = state.board?.id;
+        pendingTemplateEdits.schedule(sync, () => {
+          const current = useCanvasStore.getState();
+          if (current.board?.id !== boardId || !current.hasHydratedBoard) return;
+          const html = getHTMLFromFragment(doc.content, schema);
+          sync.emitted(html);
+          onChange(html);
+        }, () => !editor.isDestroyed && editor.view.composing);
+        if (state.saveStatus !== "unsaved" || !state.hasUserChangedBoard) state.setSaveStatus("unsaved");
+        if (reason !== "input") pendingTemplateEdits.flush(sync);
+      } else {
+        pendingTemplateEdits.flush(sync);
+        const html = editor.getHTML();
+        sync.emitted(html);
+        onChange(html);
+      }
       scheduleContentReport(editor, reason);
     },
     onBlur({ editor, event }) {
+      pendingTemplateEdits.flush(contentSyncRef.current);
       if (sampleTagOpen.current) return;
       if (tableCellText && useUIStore.getState().propertiesTab === "text"
         && nodeId && useCanvasStore.getState().selectedNodeIds.includes(nodeId)
@@ -946,6 +969,12 @@ export function RichTextEditor({
       onBlur?.();
     },
   });
+
+  useLayoutEffect(() => {
+    if (!deferTemplateEdits) return;
+    const owner = contentSyncRef.current;
+    return () => pendingTemplateEdits.flush(owner);
+  }, [deferTemplateEdits, nodeId, inputId]);
 
   const currentTextSelectionRanges = useCallback((): RichTextSelectionRange[] => {
     if (!editor) return [];
@@ -1625,6 +1654,7 @@ export function RichTextEditor({
           event.preventDefault();
           event.stopPropagation();
           const id = owner.dataset.id;
+          pendingTemplateEdits.flush(contentSyncRef.current);
           editor.commands.blur();
           hideToolbar();
           clearOwnedTextSelection();
@@ -1952,6 +1982,12 @@ export function RichTextEditor({
       return;
     }
     publishTextSelection();
+    // A docked or hidden toolbar needs the selected style, but no floating
+    // coordinates. Measuring the caret forces a layout on every transaction.
+    if (dockedToolbar || (propertiesOpen && !valueInput && nodeId)) {
+      setAnchor(null);
+      return;
+    }
     const lastRange = selectedRanges[selectedRanges.length - 1] ?? { from, to };
     const start = view.coordsAtPos(lastRange.from);
     const end   = view.coordsAtPos(lastRange.to);
@@ -1968,16 +2004,17 @@ export function RichTextEditor({
     nodeId,
     publishTextSelection,
     isOnlySelectedNode,
+    dockedToolbar,
     propertiesOpen,
     valueInput,
   ]);
 
   useEffect(() => {
     if (!editor) return;
-    editor.on("selectionUpdate", updateToolbar);
-    editor.on("transaction",     updateToolbar);
+    // Tiptap emits transaction for selection changes as well as typing.
+    editor.on("transaction", updateToolbar);
     const frame = requestAnimationFrame(updateToolbar);
-    return () => { cancelAnimationFrame(frame); editor.off("selectionUpdate", updateToolbar); editor.off("transaction", updateToolbar); };
+    return () => { cancelAnimationFrame(frame); editor.off("transaction", updateToolbar); };
   }, [editor, updateToolbar, dockedToolbar]);
 
   // Measure the toolbar and place its BOTTOM fully above the selection top,

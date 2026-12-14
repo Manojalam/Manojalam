@@ -29,6 +29,53 @@ export class TextEditingSessions {
 
 export const textEditingSessions = new TextEditingSessions();
 
+/** Only one editor owns the keyboard. Keep its latest immutable document
+ * until typing pauses, without serializing the document on every key. */
+export class PendingTemplateEdits {
+  private pending?: { owner: object; commit: () => void; composing: () => boolean };
+  private idle?: ReturnType<typeof setTimeout>;
+  private deadline?: ReturnType<typeof setTimeout>;
+
+  get hasPending(): boolean {
+    return !!this.pending;
+  }
+
+  get composing(): boolean {
+    return this.pending?.composing() ?? false;
+  }
+
+  schedule(owner: object, commit: () => void, composing: () => boolean): void {
+    if (this.pending && this.pending.owner !== owner) this.flush();
+    this.pending = { owner, commit, composing };
+    clearTimeout(this.idle);
+    this.idle = setTimeout(this.whenReady, 350);
+    // Long uninterrupted typing should still reach the regular save pipeline.
+    this.deadline ??= setTimeout(this.whenReady, 2000);
+  }
+
+  private whenReady = () => {
+    if (this.composing) {
+      clearTimeout(this.idle);
+      this.idle = setTimeout(this.whenReady, 100);
+      return;
+    }
+    this.flush();
+  };
+
+  flush(owner?: object): void {
+    if (!this.pending || (owner && this.pending.owner !== owner)) return;
+    const { commit } = this.pending;
+    // A commit can synchronously trigger another edit or a history snapshot.
+    this.pending = undefined;
+    clearTimeout(this.idle);
+    clearTimeout(this.deadline);
+    this.idle = this.deadline = undefined;
+    commit();
+  }
+}
+
+export const pendingTemplateEdits = new PendingTemplateEdits();
+
 /** Parent echoes must never replace newer editor content or an IME draft. */
 export class RichTextContentSync {
   private incoming: string;

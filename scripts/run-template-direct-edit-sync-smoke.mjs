@@ -214,6 +214,9 @@ async function runCase(kind, test, index) {
 try {
   await page.setViewport({ width: 1600, height: 1100 });
   await page.goto(base);
+  if (process.env.PROFILE_LIVE_SYNC === 'off') {
+    await page.evaluate(() => localStorage.setItem('vidyamap.settings', JSON.stringify({ liveTemplateSync: false })));
+  }
   for (const kind of ['shape', 'table']) for (const [index, test] of cases.entries()) {
     if (process.env.TEMPLATE_SMOKE_KIND && process.env.TEMPLATE_SMOKE_KIND !== kind) continue;
     if (process.env.TEMPLATE_SMOKE_CASE && !test.name.includes(process.env.TEMPLATE_SMOKE_CASE)) continue;

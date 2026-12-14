@@ -2357,6 +2357,7 @@ function SunburstNodeComponent({ data, id, selected }: NodeProps) {
                 nodeId={selectedId}
                 initialContent={selectedRichText}
                 editable
+                managesOwnDraft
                 initialFocusPoint={editFocusPoint}
                 placeholder="Type here"
                 className="h-full w-full [&_.ProseMirror]:flex [&_.ProseMirror]:h-full [&_.ProseMirror]:w-full [&_.ProseMirror]:flex-col [&_.ProseMirror]:items-center [&_.ProseMirror]:justify-center [&_.ProseMirror]:overflow-visible"

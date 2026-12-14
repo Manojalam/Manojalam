@@ -13,6 +13,15 @@ test("hydrates old app preferences with a validated global color palette", () =>
   assert.equal(settings.autosaveEnabled, true);
   assert.deepEqual(settings.customColors, ["#aabbcc", "#123456"]);
 });
+
+test("live template sync defaults on for older preferences and remembers opting out independently of autosave", () => {
+  assert.equal(normalizeAppSettings({}).liveTemplateSync, true);
+  assert.equal(normalizeAppSettings({ liveTemplateSync: "false" }).liveTemplateSync, true);
+  const saved = normalizeAppSettings({ liveTemplateSync: false });
+  assert.equal(normalizeAppSettings(JSON.parse(JSON.stringify(saved))).liveTemplateSync, false);
+  assert.equal(saved.autosaveEnabled, true);
+});
+
 test("meaning preferences default below at 80 percent and validate saved custom meanings", () => {
   const defaults = normalizeAppSettings({});
   assert.equal(defaults.sutraMeaningPosition, "below");
