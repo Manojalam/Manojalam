@@ -9,7 +9,7 @@ import { useUIStore } from "@/store/ui-store";
 import { useCanvasStore } from "@/store/canvas-store";
 import type { BoardCardTemplate, CardFieldValues, CardSection } from "@/lib/types";
 import { clearTemplateValues, templateInputFields, cardSections, expandedCardRows, repeatCardSectionRow, normalizeCardTemplates, safeCardLink, recoverCardSections } from "@/lib/canvas/card-templates";
-import { cellSections, normalizeTable, tablePlainText, updateCellSections } from "@/lib/canvas/table";
+import { cellSections, readTable, tablePlainText, updateCellSections } from "@/lib/canvas/table";
 import { CardTemplatePreview } from "./CardTemplatePreview";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -40,14 +40,15 @@ export function CardForm({ columnId, cellRowId, initialSectionId, nodeId, templa
     const state = useCanvasStore.getState();
     const node = state.nodes.find(item => item.id === nodeId);
     if (!node || node.data.locked || node.data.freeCardLayout || state.board?.accessRole === "viewer" || state.layers.some(layer => layer.id === node.data.layerId && layer.locked)) return;
-    const current = columnId ? cellSections(normalizeTable(node.data.table), columnId, cellRowId!) : cardSections(node.data);
+    const source = columnId ? readTable(node.data.table) : undefined;
+    const current = source && columnId ? cellSections(source, columnId, cellRowId!) : cardSections(node.data);
     const next = change(current);
     if (JSON.stringify(next) === JSON.stringify(current)) return;
     const now = Date.now();
     const previous = lastEdit.current;
     const history = !editKey || previous?.key !== editKey || now - previous.at > 750 || previous.sections !== (columnId ? node.data.table : node.data.cardSections);
-    if (columnId) {
-      const table = updateCellSections(normalizeTable(node.data.table), columnId, cellRowId!, next, template);
+    if (source && columnId) {
+      const table = updateCellSections(source, columnId, cellRowId!, next, template);
       if (history) state.pushHistory();
       state.updateNodeData(nodeId, { table, text: tablePlainText(table) });
     } else state.updateCardSections(nodeId, next, history);

@@ -1,7 +1,7 @@
 "use client";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
-import { cellSections, normalizeTable } from "@/lib/canvas/table";
+import { readTable } from "@/lib/canvas/table";
 import { CardForm } from "./FillCardDialog";
 
 export function TableCellFillPanel() {
@@ -10,7 +10,7 @@ export function TableCellFillPanel() {
   const templates = useCanvasStore(state => state.settings.cardTemplates);
   const viewer = useCanvasStore(state => state.board?.accessRole === "viewer");
   const layerLocked = useCanvasStore(state => state.layers.some(layer => layer.id === node?.data.layerId && layer.locked));
-  const table = normalizeTable(node?.data.table);
+  const table = readTable(node?.data.table);
   const column = table.columns.find(column => column.id === target?.columnId);
   const row = table.rows.find(row => row.id === target?.rowId);
   const content = row?.templates?.[column?.id ?? ""];
@@ -18,6 +18,6 @@ export function TableCellFillPanel() {
   if (!target || !node || !column || !row || !content) return null;
   const template = templates?.find(template => template.id === content!.template.id) ?? content.template;
   return <div>
-    <CardForm key={`${node.id}:${row.id}:${column.id}`} columnId={column.id} cellRowId={row.id} nodeId={node.id} template={template} sections={cellSections(table, column.id, row.id)} locked={viewer || layerLocked || !!node.data.locked} onClose={close} onNext={() => {}} embedded />
+    <CardForm key={`${node.id}:${row.id}:${column.id}`} columnId={column.id} cellRowId={row.id} nodeId={node.id} template={template} sections={content.sections} locked={viewer || layerLocked || !!node.data.locked} onClose={close} onNext={() => {}} embedded />
   </div>;
 }

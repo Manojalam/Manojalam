@@ -6,7 +6,7 @@ import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, typ
 import { toast } from "sonner";
 import { advanceSutraTableCell } from "@/lib/canvas/sutra-next-cell";
 import { tableTextTemplate } from "@/lib/canvas/table-text-format";
-import { moveTableRow } from "@/lib/canvas/table";
+import { moveTableRow, readTable } from "@/lib/canvas/table";
 import { resizeTableGrid } from "@/lib/canvas/table-resize";
 import { TableGridResizeHandles } from "./TableGridResizeHandles";
 import { TableOrderControls } from "../TableOrderControls";
@@ -60,7 +60,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     window.addEventListener("resize", update);
     return () => { observer.disconnect(); window.removeEventListener("resize", update); };
   }, [selected]);
-  const table = normalizeTable(data.table);
+  const table = readTable(data.table);
   const [reshapeColumns, setReshapeColumns] = useState("1");
   const [reshapeOrder, setReshapeOrder] = useState<"rows" | "columns">("rows");
   const [conversionError, setConversionError] = useState("");
@@ -82,7 +82,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
   }, [id, selectionKey]);
   const activeRow = table.rows.find(row => row.id === selection?.start.rowId);
   const settings = useCanvasStore(state => state.settings);
-  const zoom = useCanvasStore(state => state.viewport.zoom);
+  const zoom = useCanvasStore(state => selected ? state.viewport.zoom : 1);
   const viewer = useCanvasStore(state => state.board?.accessRole === "viewer");
   const layerLocked = useCanvasStore(state => state.layers.some(layer => layer.id === data.layerId && layer.locked));
   const presentation = useUIStore(state => state.presentationMode);
@@ -443,7 +443,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
               onKeyDown={event => { if ((event.target as HTMLElement).closest("[contenteditable=true], [data-template-toggle]")) return; if (editable && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); openCell(source.columnId, source.rowId); } }}
               style={{ fontWeight: "normal", fontStyle: "normal", color: template.style.textColor || undefined, fontSize: template.style.fontSize, fontFamily: template.style.fontFamily || undefined }}>
               <RichTextEditor tableCellText blockAlign={source.rowId === TABLE_HEADER ? sourceColumn?.textAlign : sourceRow?.cellAlign?.[source.columnId]} templateText initialFocusPoint={editFocusPoint} nodeId={cellEditing ? id : undefined} initialContent={renderCardSections(template, card.sections).richText} editable={editable && cellEditing} className="[&_p]:m-0 [&_a]:underline [&_a]:decoration-current" onChange={html => {
-                const latest = current();
+                const latest = readTable(useCanvasStore.getState().nodes.find(node => node.id === id)?.data.table);
                 const content = latest.rows.find(row => row.id === source.rowId)?.templates?.[source.columnId];
                 if (!content) return;
                 const sections = cardSectionsFromText(template, content.sections, html);
@@ -579,7 +579,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     }} onResizeEnd={(event, params) => { resizeStart.current = null; useCanvasStore.getState().updateNodeData(id, { tableMinHeight: params.height }); resizeControls.onResizeEnd(event, params); }} />}
     <NodeHandles nodeId={id} color={color} selected={selected} />
     {editable && <NodeQuickActions nodeId={id} color={color} selected={selected} />}
-    {selected && editable && <TableGridResizeHandles tableRef={tableElement} revision={JSON.stringify(table)} zoom={zoom}
+    {selected && editable && <TableGridResizeHandles tableRef={tableElement} revision={table} zoom={zoom}
       onFit={(axis, trackId) => axis === "column" ? fitColumn(trackId) : fitRow(trackId)}
       onStart={(axis, trackId) => {
         (document.activeElement as HTMLElement | null)?.blur();

@@ -1,5 +1,5 @@
 import { convertTableLayout } from "./table-transform";
-import { removeCellTemplate, clearTableCells, tableRowOrder, moveTableColumn, addTableFooter } from "./table";
+import { removeCellTemplate, clearTableCells, tableRowOrder, moveTableColumn, moveTableRow, addTableFooter, readTable, canMoveTableAxis } from "./table";
 import { newHomeworkTemplate } from "./card-templates";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -112,6 +112,50 @@ test("clearing a table keeps its reusable column pattern and outline export reta
   assert.match(outline, /Meaning two/);
 });
 
+
+test("table readers share unchanged cells while edits, undo and mutable copies stay independent", () => {
+  const source = createTable(1, 2);
+  const row = source.rows[0].id;
+  const [a, b] = source.columns.map(column => column.id);
+  const template = newHomeworkTemplate("shared-view");
+  const field = template.rows[0].fields[0].id;
+  const filled = (text: string) => [{ id: "first", values: { [field]: { text } }, extraRows: [] }];
+  const original = updateCellSections(applyCellTemplate(applyCellTemplate(source, template, a, row), template, b, row), b, row, filled("महे"));
+  const before = readTable(original);
+  assert.equal(readTable(original), before);
+  assert.deepEqual(before, normalizeTable(original));
+  const oldText = tablePlainText(before);
+  const edited = updateCellSections(before, a, row, filled("खाद्"));
+  const after = readTable(edited);
+  assert.notEqual(after.rows[0].templates![a], before.rows[0].templates![a]);
+  assert.equal(after.rows[0].templates![b], before.rows[0].templates![b]);
+  assert.match(tablePlainText(after), /खाद्.*महे/s);
+  assert.equal(tablePlainText(after), tablePlainText(normalizeTable(edited)));
+  const copy = normalizeTable(edited);
+  copy.rows[0].templates![b].sections[0].values[field].text = "changed";
+  assert.match(tablePlainText(copy), /changed/);
+  assert.match(tablePlainText(after), /महे/);
+  assert.equal(tablePlainText(readTable(original)), oldText);
+  assert.doesNotMatch(oldText, /खाद्/);
+});
+
+test("move controls agree with actual moves without reading cell answers", () => {
+  const source = createTable(4, 4);
+  const merged = mergeTableCells(source,
+    { rowId: source.rows[1].id, columnId: source.columns[1].id },
+    { rowId: source.rows[2].id, columnId: source.columns[2].id });
+  const withoutContent = { ...merged, rows: merged.rows.map(row => ({
+    ...row, get cells(): string[] { throw new Error("Control read cell text"); },
+    get templates(): never { throw new Error("Control copied templates"); },
+  })) };
+  for (const { id: rowId } of merged.rows) for (const { id: columnId } of merged.columns) {
+    for (const direction of [-1, 1] as const) {
+      const cell = { rowId, columnId };
+      assert.equal(canMoveTableAxis(withoutContent, "row", cell, direction), moveTableRow(merged, rowId, direction, columnId) !== merged);
+      assert.equal(canMoveTableAxis(withoutContent, "column", cell, direction), moveTableColumn(merged, columnId, direction) !== merged);
+    }
+  }
+});
 
 test("cell templates preserve headings and labels with independent, portable answers", () => {
   const source = createTable(2, 2);
