@@ -5,7 +5,9 @@ import puppeteer from 'puppeteer-core';
 
 const base = process.env.BOARD_TEST_URL ?? 'http://localhost:3106';
 const repeats = Number(process.env.PROFILE_TEMPLATE_REPEATS ?? 100);
-const tag = process.env.PROFILE_TAG ?? 'baseline';
+const liveSync = process.env.PROFILE_LIVE_SYNC;
+assert.ok(liveSync === undefined || ['on', 'off'].includes(liveSync), 'PROFILE_LIVE_SYNC must be on or off');
+const tag = process.env.PROFILE_TAG ?? (liveSync ? `sync-${liveSync}` : 'baseline');
 const folder = `.tmp/template-typing-${tag}-${repeats}`;
 mkdirSync(folder, { recursive: true });
 const browser = await puppeteer.launch({ executablePath: process.env.BOARD_TEST_BROWSER ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, protocolTimeout: 120000 });
@@ -37,7 +39,7 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const round = value => Math.round(value * 100) / 100;
 const percentile = (values, q) => [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * q))] ?? 0;
 const metrics = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(item => [item.name, item.value]));
-const results = { repeats, errors, phases: {} };
+const results = { repeats, liveSync, errors, phases: {} };
 const sourceFiles = new Map();
 function summarize(profile) {
   const nodes = new Map(profile.nodes.map(node => [node.id, node]));
@@ -81,8 +83,34 @@ async function phase(name, action) {
 }
 const boardId = 'guest-heavy-template-performance';
 const host = '[data-id="table"] [data-cell-row="row0"][data-cell-column="col0"]';
+const neighbor = '[data-id="table"] [data-cell-row="row0"][data-cell-column="col1"]';
 const typedText = ' परीक्षणम्';
-const fieldText = () => page.$eval(host, cell => [...cell.querySelectorAll('[data-field-instance]')].filter(element => element.dataset.fieldInstance === JSON.stringify(['section-one', 'repeat0', 'meaning']) && !element.parentElement.closest('[data-field-instance]')).map(element => element.textContent).join(''));
+const fieldText = (selector = host) => page.$eval(selector, cell => [...cell.querySelectorAll('[data-field-instance]')].filter(element => element.dataset.fieldInstance === JSON.stringify(['section-one', 'repeat0', 'meaning']) && !element.parentElement.closest('[data-field-instance]')).map(element => element.textContent).join(''));
+async function checkLiveSwitch(configure = false) {
+  const selector = '#properties-template [role="switch"][aria-label="Live template sync"], #properties-template [role="switch"][data-profile-sync]';
+  await page.waitForFunction(() => {
+    const panel = document.querySelector('#properties-template');
+    if (!panel) return false;
+    const label = [...panel.querySelectorAll('label')].find(item => item.textContent.trim() === 'Live template sync');
+    const control = panel.querySelector('[role="switch"][aria-label="Live template sync"]') ?? label?.control;
+    if (!control?.checkVisibility() || control.getAttribute('role') !== 'switch') return false;
+    control.dataset.profileSync = 'true';
+    return true;
+  }, { timeout: 10000 });
+  const waitForState = enabled => page.waitForFunction((selector, enabled) =>
+    document.querySelector(selector)?.getAttribute('aria-checked') === String(enabled)
+      && JSON.parse(localStorage.getItem('vidyamap.settings') || '{}').liveTemplateSync === enabled,
+  { timeout: 10000 }, selector, enabled);
+  if (configure) {
+    assert.equal(await page.$eval(selector, element => element.getAttribute('aria-checked')), 'true', 'Live sync defaults to on');
+    await page.click(selector);
+    if (liveSync === 'on') {
+      await waitForState(false);
+      await page.click(selector);
+    }
+  }
+  await waitForState(liveSync === 'on');
+}
 const editorSnapshot = () => page.$eval(host, cell => {
   const editor = cell.querySelector('.tiptap').editor;
   const selection = getSelection();
@@ -99,11 +127,15 @@ async function focusCanvas() {
     editor.focus();
     const key = JSON.stringify(['section-one', 'repeat0', 'meaning']);
     const mark = [...editor.querySelectorAll('[data-field-instance]')].find(element => element.dataset.fieldInstance === key && !element.parentElement.closest('[data-field-instance]'));
-    const range = document.createRange(); range.selectNodeContents(mark); range.collapse(false);
+    const walker = document.createTreeWalker(mark, NodeFilter.SHOW_TEXT);
+    let last;
+    while (walker.nextNode()) last = walker.currentNode;
+    if (!last) throw new Error('Measured field has no text');
+    const range = document.createRange(); range.setStart(last, last.length); range.collapse(true);
     const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
     document.dispatchEvent(new Event('selectionchange'));
   });
-  await page.waitForFunction(host => document.querySelector(`${host} .tiptap`).editor.state.selection.$from.marks().some(mark => mark.attrs.fieldInstance === JSON.stringify(['section-one', 'repeat0', 'meaning'])), {}, host);
+  await page.waitForFunction(host => document.querySelector(`${host} .tiptap`).editor.state.selection.$from.marks().some(mark => mark.attrs.fieldInstance === JSON.stringify(['section-one', 'repeat0', 'meaning'])), { timeout: 5000 }, host);
 }
 async function type() {
   const inputMs = [];
@@ -150,8 +182,13 @@ try {
   await page.focus(`${host} [data-row]`);
   await page.locator('button[role="tab"]::-p-text(Template)').click();
   await page.waitForSelector('details[aria-label="Row 1"]');
+  if (liveSync) await checkLiveSwitch(true);
   await page.evaluate(() => { document.querySelector('details[aria-label="Row 1 repeat 1"]').open = true; });
   await focusCanvas();
+  // Double-clicking may reveal the Text tab. Keep the cursor on the canvas
+  // while measuring the actual, visible template form.
+  await page.locator('button[role="tab"]::-p-text(Template)').click();
+  await page.waitForSelector('#card-field-meaning-repeat0', { visible: true, timeout: 6000 });
   await pause(600);
   let expectedText = await fieldText();
   await page.screenshot({ path: `${folder}/fixture.png` });
@@ -163,6 +200,11 @@ try {
   console.log('typing selection', JSON.stringify({ before: results.selectionBeforeTyping, after: results.selectionAfterTyping }));
   expectedText += typedText;
   assert.equal(await fieldText(), expectedText, 'Direct typing changes the intended repeated field');
+  if (liveSync) {
+    await page.waitForFunction(text => document.querySelector('#card-field-meaning-repeat0')?.textContent === text,
+      { timeout: 10000 }, expectedText);
+    results.canvasIdleSync = true;
+  }
   await page.locator('button[role="tab"]::-p-text(Text)').click();
   await focusCanvas();
   await page.click('[aria-label="Close editing panel"]');
@@ -181,6 +223,14 @@ try {
   await pause(600);
   await phase('sidebar-field-typing', type);
   expectedText += typedText;
+  if (liveSync) {
+    await page.waitForFunction((host, text) => {
+      const fields = [...document.querySelectorAll(`${host} [data-field-instance]`)];
+      return fields.filter(element => element.dataset.fieldInstance === JSON.stringify(['section-one', 'repeat0', 'meaning'])
+        && !element.parentElement.closest('[data-field-instance]')).map(element => element.textContent).join('') === text;
+    }, { timeout: 10000 }, host, expectedText);
+    results.sidebarIdleSync = true;
+  }
   assert.equal(await fieldText(), expectedText, 'Sidebar typing updates the same canvas field');
   if (process.env.PROFILE_VERIFY_PREVIEW === '1') {
     const preview = 'details[data-profile-preview]';
@@ -196,19 +246,44 @@ try {
     await page.waitForFunction(selector => !document.querySelector(`${selector} .tiptap`), {}, preview);
     results.preview = { latestTextShown: true, closedEditorUnmounted: true };
   }
-  await page.waitForFunction(async ({ boardId, expectedText }) => {
+  let neighborText;
+  if (liveSync) {
+    neighborText = await fieldText(neighbor);
+    await focusCanvas();
+    // Switch directly after the input, without waiting for the idle timer.
+    const suffix = ' क्ष';
+    await page.keyboard.sendCharacter(suffix);
+    await page.focus(`${neighbor} [data-row]`);
+    expectedText += suffix;
+    assert.ok(await page.$eval(neighbor, cell => cell.contains(document.activeElement)), 'Focus moved to the adjacent cell');
+    assert.equal(await fieldText(), expectedText, 'The last input stays with the cell being left');
+    assert.equal(await fieldText(neighbor), neighborText, 'Switching cells does not move the edit to the neighboring cell');
+    results.immediateCellSwitch = true;
+  }
+  await page.waitForFunction(async ({ boardId, expectedText, neighborText }) => {
     const db = await new Promise(resolve => { const request = indexedDB.open('manojalam-guest-boards', 1); request.onsuccess = () => resolve(request.result); });
     const board = await new Promise(resolve => { const request = db.transaction('boards').objectStore('boards').get(boardId); request.onsuccess = () => resolve(request.result); });
     db.close();
-    return board.content.nodes[0].data.table.rows[0].templates.col0.sections[0].rowRepeats[0].values.meaning.text === expectedText;
-  }, { polling: 250 }, { boardId, expectedText });
+    const cells = board.content.nodes[0].data.table.rows[0].templates;
+    return cells.col0.sections[0].rowRepeats[0].values.meaning.text === expectedText
+      && (neighborText === undefined || cells.col1.sections[0].rowRepeats[0].values.meaning.text === neighborText);
+  }, { polling: 250 }, { boardId, expectedText, neighborText });
   await page.reload({ waitUntil: 'networkidle0' });
   await page.waitForSelector(`${host} [data-field-instance]`);
   assert.equal(await fieldText(), expectedText, 'All profiled typing survives save and reload');
+  if (liveSync) {
+    assert.equal(await fieldText(neighbor), neighborText, 'Adjacent cell remains intact after reload');
+    await page.focus(`${host} [data-row]`);
+    await page.locator('button[role="tab"]::-p-text(Template)').click();
+    await checkLiveSwitch();
+    results.switchPersisted = true;
+  }
   results.saveReload = true;
   assert.deepEqual(errors, []);
   console.log(`Profiles saved to ${folder}`);
 } catch (error) {
+  console.error('Last editable selection', await editorSnapshot().catch(() => null));
+  console.error('Last field', await page.evaluate(() => document.querySelector('#card-field-meaning-repeat0')?.textContent));
   results.failure = String(error); console.error(error); process.exitCode = 1;
   await page.screenshot({ path: `${folder}/failure.png` }).catch(() => {});
 } finally {

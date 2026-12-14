@@ -16,6 +16,7 @@ export function normalizeAppSettings(value: unknown): AppSettings {
   return {
     ...DEFAULT_APP_SETTINGS,
     ...saved,
+    liveTemplateSync: typeof saved.liveTemplateSync === "boolean" ? saved.liveTemplateSync : DEFAULT_APP_SETTINGS.liveTemplateSync,
     sutraDelimiter: typeof saved.sutraDelimiter === "string" ? saved.sutraDelimiter.slice(0, 80) : DEFAULT_APP_SETTINGS.sutraDelimiter,
     sutraAdvance: saved.sutraAdvance === "across" || saved.sutraAdvance === "down" ? saved.sutraAdvance : "stay",
     sutraIncludeMeaning: saved.sutraIncludeMeaning === true,

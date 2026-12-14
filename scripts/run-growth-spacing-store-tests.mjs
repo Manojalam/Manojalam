@@ -60,6 +60,7 @@ function fixture(nodes) {
     if (name === "@xyflow/react") return { MarkerType: { ArrowClosed: "arrowclosed" } };
     if (name === "@/lib/types") return types;
     if (name === "@/lib/config") return config;
+    if (name === "@/lib/canvas/text-editing-session") return pureModule("src/lib/canvas/text-editing-session.ts");
     if (name === "@/lib/layout") return { ...layout, ...geometry };
     if (name === "@/lib/layout/hierarchy") return hierarchy;
     if (name === "@/lib/canvas/growth-spacing") return growth;

@@ -1,6 +1,47 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { RichTextContentSync, TextEditingSessions } from "./text-editing-session";
+import { PendingTemplateEdits, RichTextContentSync, TextEditingSessions } from "./text-editing-session";
+
+test("rapid edits commit only the latest document after a pause or editor change", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const edits = new PendingTemplateEdits();
+  const a = {}, b = {};
+  const commits: string[] = [];
+  const type = (owner: object, value: string) => edits.schedule(owner, () => commits.push(value), () => false);
+  type(a, "भ");
+  t.mock.timers.tick(200);
+  type(a, "भू");
+  t.mock.timers.tick(200);
+  assert.deepEqual(commits, []);
+  t.mock.timers.tick(150);
+  assert.deepEqual(commits, ["भू"]);
+  type(a, "भूवादयो");
+  type(b, "धातवः");
+  edits.flush(a);
+  assert.deepEqual(commits, ["भू", "भूवादयो"]);
+  edits.flush();
+  t.mock.timers.tick(3000);
+  assert.deepEqual(commits, ["भू", "भूवादयो", "धातवः"]);
+});
+
+test("continuous input reaches autosave, and a composition waits for the keyboard", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const edits = new PendingTemplateEdits();
+  const owner = {};
+  const commits: number[] = [];
+  for (let i = 0; i < 10; i++) {
+    edits.schedule(owner, () => commits.push(i), () => false);
+    t.mock.timers.tick(200);
+  }
+  assert.deepEqual(commits, [9]);
+  let composing = true;
+  edits.schedule(owner, () => commits.push(10), () => composing);
+  t.mock.timers.tick(350);
+  assert.deepEqual(commits, [9]);
+  composing = false;
+  t.mock.timers.tick(100);
+  assert.deepEqual(commits, [9, 10]);
+});
 
 test("matrix reflows coalesce until the last editor in that matrix closes", () => {
   const sessions = new TextEditingSessions();

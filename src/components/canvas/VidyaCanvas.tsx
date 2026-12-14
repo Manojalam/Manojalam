@@ -5,6 +5,7 @@ import { useBoardAppearance } from "./useBoardAppearance";
 import { clearBoardSearchHighlight, highlightBoardSearch, observeBoardSearch } from "@/lib/canvas/search-highlight";
 import { backupKey, writeBoardBackup, acknowledgeBoardBackup, saveErrorMessage, type BoardBackup } from "@/lib/storage/board-backup";
 import { BoardBackupQueue } from "@/lib/storage/board-backup-queue";
+import { pendingTemplateEdits } from "@/lib/canvas/text-editing-session";
 import { getRecoveryUserId } from "@/lib/storage/board-store";
 
 import { imageNotePairs, reflowImageNoteRows } from "@/lib/canvas/image-note-pairs";
@@ -547,10 +548,22 @@ function VidyaCanvasInner({
       clearTimeout(timer);
       timer = setTimeout(flush, 200);
     });
-    const onHidden = () => { if (document.visibilityState === "hidden") flush(); };
+    const flushDraftAndBackup = () => {
+      if (useCanvasStore.getState().board?.id === boardId) pendingTemplateEdits.flush();
+      flush();
+    };
+    const onHidden = () => { if (document.visibilityState === "hidden") flushDraftAndBackup(); };
     document.addEventListener("visibilitychange", onHidden);
-    window.addEventListener("beforeunload", flush);
-    return () => { unsubscribe(); document.removeEventListener("visibilitychange", onHidden); window.removeEventListener("beforeunload", flush); flush(); flushLocalBackupRef.current = () => {}; };
+    window.addEventListener("beforeunload", flushDraftAndBackup);
+    window.addEventListener("pagehide", flushDraftAndBackup);
+    return () => {
+      flushDraftAndBackup();
+      unsubscribe();
+      document.removeEventListener("visibilitychange", onHidden);
+      window.removeEventListener("beforeunload", flushDraftAndBackup);
+      window.removeEventListener("pagehide", flushDraftAndBackup);
+      flushLocalBackupRef.current = () => {};
+    };
   }, [boardId, canEdit, preserveBackup]);
 
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -570,7 +583,8 @@ function VidyaCanvasInner({
   }, [boardId]);
   const saveTimerRef = useRef<number | null>(null);
   const enqueueSave = useCallback(() => {
-    if (!canEdit) return;
+    if (!canEdit || useCanvasStore.getState().board?.id !== boardId) return;
+    pendingTemplateEdits.flush();
     const state = useCanvasStore.getState();
     if (state.board?.id !== boardId || !state.hasHydratedBoard || !state.hasUserChangedBoard || state.saveStatus === "saved" || state.saveConflict) return;
     // Keep a snapshot for unmount, but use the latest state if this board is still open.
@@ -578,6 +592,7 @@ function VidyaCanvasInner({
     const captured = state;
     const session = saveSessionRef.current;
     saveQueueRef.current = saveQueueRef.current.catch(() => undefined).then(async () => {
+      if (useCanvasStore.getState().board?.id === boardId && !pendingTemplateEdits.composing) pendingTemplateEdits.flush();
       const current = useCanvasStore.getState();
       const snapshot = current.board?.id === boardId ? current : captured;
       if (snapshot.saveStatus === "saved" || snapshot.saveConflict) return;
@@ -637,14 +652,46 @@ function VidyaCanvasInner({
   }, [enqueueSave]);
 
   useEffect(() => {
+    // A click can change the active table cell before the previous editor
+    // receives blur. Commit first so the new target reads the latest values.
+    const beforeAction = (event: PointerEvent) => {
+      if (!pendingTemplateEdits.hasPending) return;
+      if (event.target instanceof globalThis.Node && document.activeElement?.contains(event.target)
+        && document.activeElement.matches('[contenteditable="true"]')) return;
+      pendingTemplateEdits.flush();
+    };
+    // Template field panels stop keyboard events before they reach the
+    // canvas shortcuts. A save requested there must include the draft.
+    const saveDraft = (event: KeyboardEvent) => {
+      if (!pendingTemplateEdits.hasPending || !canEdit || event.defaultPrevented
+        || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "s") return;
+      event.preventDefault();
+      flushSave();
+    };
+    window.addEventListener("pointerdown", beforeAction, true);
+    window.addEventListener("keydown", saveDraft, true);
+    return () => {
+      window.removeEventListener("pointerdown", beforeAction, true);
+      window.removeEventListener("keydown", saveDraft, true);
+    };
+  }, [canEdit, flushSave]);
+
+  useEffect(() => {
     if (!canEdit || saveStatus !== "unsaved" || !hasHydratedBoard) return;
     if (!hasUserChangedBoard) {
       useCanvasStore.setState({ hasUserChangedBoard: true });
     }
-    saveTimerRef.current = window.setTimeout(() => {
+    const autosave = () => {
+      // A Devanagari input method may still be composing a word. Wait for
+      // the final characters instead of rebuilding fields mid-composition.
+      if (pendingTemplateEdits.composing) {
+        saveTimerRef.current = window.setTimeout(autosave, 100);
+        return;
+      }
       saveTimerRef.current = null;
       enqueueSave();
-    }, AUTOSAVE_DELAY_MS);
+    };
+    saveTimerRef.current = window.setTimeout(autosave, AUTOSAVE_DELAY_MS);
     return () => {
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);

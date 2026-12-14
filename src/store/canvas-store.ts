@@ -20,7 +20,7 @@ import type { SampleCardTemplate, SampleCardEntry } from "@/lib/types";
 
 
 import { create } from "zustand";
-import { textEditingSessions } from "@/lib/canvas/text-editing-session";
+import { pendingTemplateEdits, textEditingSessions } from "@/lib/canvas/text-editing-session";
 import { MarkerType } from "@xyflow/react";
 import type { Node, Edge, Viewport } from "@xyflow/react";
 import type {
@@ -3102,6 +3102,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   undo: () => {
+    pendingTemplateEdits.flush();
     cancelPendingLayoutReflows();
     const { history, historyIndex, nodes, edges, relationships, relationshipFans, layers, settings } = get();
     if (historyIndex < 0) return;
@@ -3130,6 +3131,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   redo: () => {
+    pendingTemplateEdits.flush();
     cancelPendingLayoutReflows();
     const { history, historyIndex } = get();
     if (historyIndex >= history.length - 1) return;
