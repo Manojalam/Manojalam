@@ -3,17 +3,17 @@ import type { BoardCardTemplate, CardSection } from "../types";
 import { objectTemplateFields, readFieldTemplates } from "./apply-content-template";
 import { cardSections, cardTemplateNodeData, expandedCardRows, normalizeCardTemplates, syncCardSectionLinks, templateInputFields } from "./card-templates";
 import { searchTextOffsets, type SearchField } from "./search-highlight";
-import { replaceSearchText } from "./search-replace";
-import { getCellTemplate, readTable, TABLE_LABEL, tableMergeAt, tablePlainText, tableRowOrder, updateCellSections } from "./table";
+import { replaceSearchText, tableSearchOrder } from "./search-replace";
+import { getCellTemplate, readTable, tablePlainText, updateCellSections, type TableAddress } from "./table";
 import { templateValueText } from "./template-value-html";
 import { valueKeys } from "./field-occurrences";
 
 /** Traverse the same cell order for Find, Replace and Replace all. Never mutate a shared table view. */
-function visitTemplates(node: Node, definitions: BoardCardTemplate[],
+function visitTemplates(node: Node, definitions: BoardCardTemplate[], cells: readonly TableAddress[] | undefined,
   visit: (template: BoardCardTemplate, sections: CardSection[]) => CardSection[] | undefined) {
   const data = node.data;
   const patch: Record<string, unknown> = {};
-  if (data.cardTemplateId && !data.freeCardLayout) {
+  if (!cells && data.cardTemplateId && !data.freeCardLayout) {
     const template = definitions.find(item => item.id === data.cardTemplateId) ?? normalizeCardTemplates([data.cardTemplateSnapshot])[0];
     if (template) {
       const next = visit(template, cardSections(data));
@@ -23,20 +23,15 @@ function visitTemplates(node: Node, definitions: BoardCardTemplate[],
   if (data.table) {
     const table = readTable(data.table);
     let next = table;
-    const columns = [...(table.showRowLabels ? [TABLE_LABEL] : []), ...table.columns.map(column => column.id)];
-    for (const rowId of tableRowOrder(table)) for (const columnId of columns) {
-      const merge = tableMergeAt(table, { rowId, columnId });
-      if (merge && (merge.rowIds[0] !== rowId || merge.columnIds[0] !== columnId)) continue;
-      for (const row of merge?.rowIds ?? [rowId]) for (const column of merge?.columnIds ?? [columnId]) {
-        const item = getCellTemplate(table, column, row);
-        if (!item) continue;
-        const sections = visit(item.template, item.sections);
-        if (sections) next = updateCellSections(next, column, row, sections);
-      }
+    for (const { rowId, columnId } of tableSearchOrder(table, cells)) {
+      const item = getCellTemplate(table, columnId, rowId);
+      if (!item) continue;
+      const sections = visit(item.template, item.sections);
+      if (sections) next = updateCellSections(next, columnId, rowId, sections);
     }
     if (next !== table) Object.assign(patch, { table: next, text: tablePlainText(next) });
   }
-  if (data.fieldTemplates) {
+  if (!cells && data.fieldTemplates) {
     const fields = readFieldTemplates(data);
     let next = fields;
     for (const name of objectTemplateFields(node)) {
@@ -51,9 +46,9 @@ function visitTemplates(node: Node, definitions: BoardCardTemplate[],
 }
 
 /** Use IDs for matching, names only for display. Mirrored fields are changed through their source. */
-export function templateSearchOptions(nodes: Node[], definitions: BoardCardTemplate[]) {
+export function templateSearchOptions(nodes: Node[], definitions: BoardCardTemplate[], cells?: readonly TableAddress[]) {
   const applied = new Map<string, BoardCardTemplate>();
-  for (const node of nodes) visitTemplates(node, definitions, template => {
+  for (const node of nodes) visitTemplates(node, definitions, cells, template => {
     applied.set(template.id, template);
     return undefined;
   });
@@ -69,9 +64,9 @@ export function templateSearchOptions(nodes: Node[], definitions: BoardCardTempl
 }
 
 /** Omit replacement to count only. A supplied occurrence is relative to this field in this object. */
-export function searchTemplateField(node: Node, definitions: BoardCardTemplate[], field: SearchField, query: string, replacement?: string, occurrence?: number) {
+export function searchTemplateField(node: Node, definitions: BoardCardTemplate[], field: SearchField, query: string, replacement?: string, occurrence?: number, cells?: readonly TableAddress[]) {
   let count = 0;
-  const patch = visitTemplates(node, definitions, (template, sections) => {
+  const patch = visitTemplates(node, definitions, cells, (template, sections) => {
     if (template.id !== field.templateId || template.fieldLinks?.some(link => link.mode === "live" && link.to === field.fieldId)) return;
     const target = template.rows.find(row => templateInputFields(row.fields).some(input => input.kind !== "constant" && input.id === field.fieldId));
     if (!target) return;

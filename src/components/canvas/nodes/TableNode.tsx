@@ -28,8 +28,9 @@ import { objectRotationStyle } from "@/lib/canvas/object-rotation";
 import { useNodeManualResize } from "./useNodeManualResize";
 import { clearTableCells, addTableFooter, moveTableColumn, getCellTemplate, updateCellSections, TABLE_HEADER, TABLE_LABEL, tableRowOrder, tableMergeAt, tableRange, mergeTableCells, splitTableCells, addTableHeading, type TableAddress, tableMinimumWidth, tableTemplateDesign, addTableColumn, addTableRow, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS, normalizeTable, parseTablePaste, pasteTableCells, removeTableColumn, removeTableRow, tablePlainText, type CanvasTable } from "@/lib/canvas/table";
 
-function TableInput(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+function TableInput(props: TextareaHTMLAttributes<HTMLTextAreaElement> & { "data-row": string; "data-column": string }) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const searching = useUIStore(state => state.searchPanelOpen);
   useLayoutEffect(() => {
     const input = ref.current;
     if (!input) return;
@@ -40,7 +41,16 @@ function TableInput(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
     observer.observe(input);
     return () => observer.disconnect();
   }, [props.value]);
-  return <textarea {...props} ref={ref} data-table-input rows={1} className="nodrag nopan nowheel block w-full resize-none overflow-hidden bg-transparent px-2 py-2 outline-none focus:bg-primary/5 focus:ring-2 focus:ring-inset focus:ring-primary" style={{ font: "inherit", lineHeight: "inherit", textAlign: "inherit", ...props.style }} />;
+  const style = { font: "inherit", lineHeight: "inherit", textAlign: "inherit", ...props.style } as const;
+  return <div className="relative">
+    <textarea {...props} ref={ref} data-table-input rows={1} className="peer nodrag nopan nowheel block w-full resize-none overflow-hidden bg-transparent px-2 py-2 outline-none focus:bg-primary/5 focus:ring-2 focus:ring-inset focus:ring-primary" style={style} />
+    {/* Native textareas can't paint CSS Highlight ranges. Only the highlight
+        colors are visible on this search-only copy of a cell's extra text. */}
+    {searching && <div aria-hidden="true" data-table-search-text data-export-ignore
+      data-row={props["data-row"]} data-column={props["data-column"]}
+      className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-2 py-2 text-transparent select-none peer-focus:hidden"
+      style={{ ...style, backgroundColor: "transparent" }}>{props.value}</div>}
+  </div>;
 }
 
 function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps) {

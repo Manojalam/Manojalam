@@ -48,7 +48,7 @@ import { Focus, Minus, Plus } from "lucide-react";
 import { nodeTypes } from "./nodes";
 import { CanvasHandwriting } from "./CanvasHandwriting";
 import { MatrixResizeHandles } from "./MatrixResizeHandles";
-import { createTable, tablePlainText } from "@/lib/canvas/table";
+import { createTable, tablePlainText, type TableAddress } from "@/lib/canvas/table";
 import { edgeTypes } from "./edges/VidyaEdge";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
@@ -788,6 +788,7 @@ function VidyaCanvasInner({
         forceFit?: boolean;
         searchFocus?: boolean;
         field?: SearchField;
+        cells?: readonly TableAddress[];
         query?: string;
         occurrence?: number;
       }>).detail;
@@ -817,7 +818,7 @@ function VidyaCanvasInner({
         // Fitting the whole object made large tables shrink to unreadable sizes.
         void (async () => {
           const selector = `.react-flow__node[data-id="${CSS.escape(node.id)}"]`;
-          const searchTarget = JSON.stringify([node.id, detail.query, detail.field]);
+          const searchTarget = JSON.stringify([node.id, detail.query, detail.field, detail.cells]);
           const sameObject = lastSearchTarget === searchTarget;
           let revealed = false;
           if (!document.querySelector(selector)) {
@@ -828,7 +829,7 @@ function VidyaCanvasInner({
             await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
             if (generation !== searchGeneration) return;
             const element = document.querySelector(selector);
-            const ranges = element ? highlightBoardSearch(element, detail.query ?? "", detail.occurrence ?? 0, detail.field) : [];
+            const ranges = element ? highlightBoardSearch(element, detail.query ?? "", detail.occurrence ?? 0, detail.field, detail.cells) : [];
             if (!element || !ranges.length) {
               // A node can disappear between the initial DOM check and this frame.
               if (!revealed) { revealed = true; await setCenter(x + 150, y + 75, { zoom: 1 }); }
@@ -838,12 +839,12 @@ function VidyaCanvasInner({
             const report = (currentRanges: Range[]) => {
               if (!currentRanges.length || generation !== searchGeneration) return;
               window.dispatchEvent(new CustomEvent("vidya:search-match-count", {
-                detail: { nodeId: node.id, query: detail.query, count: currentRanges.length },
+                detail: { nodeId: node.id, query: detail.query, cells: detail.cells, count: currentRanges.length },
               }));
             };
             report(ranges);
             const container = element.closest(".react-flow__nodes");
-            if (container) stopWatching = observeBoardSearch(container, selector, detail.query ?? "", occurrence, report, detail.field);
+            if (container) stopWatching = observeBoardSearch(container, selector, detail.query ?? "", occurrence, report, detail.field, detail.cells);
             const rect = ranges[occurrence].getBoundingClientRect();
             const canvas = element.closest(".react-flow")?.getBoundingClientRect();
             const toolbar = document.querySelector('[aria-label="Board match navigation"]')?.getBoundingClientRect();
@@ -858,7 +859,7 @@ function VidyaCanvasInner({
             if (generation !== searchGeneration) return;
             // Centering can cause an editor to remount: repaint against the final DOM.
             const current = document.querySelector(selector);
-            if (current) report(highlightBoardSearch(current, detail.query ?? "", occurrence, detail.field));
+            if (current) report(highlightBoardSearch(current, detail.query ?? "", occurrence, detail.field, detail.cells));
             return;
           }
         })();
