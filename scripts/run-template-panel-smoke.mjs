@@ -91,13 +91,13 @@ async function selectSaved(target, design) {
   await page.waitForSelector(target + input, { hidden: true });
   await page.locator('[role="tab"][aria-controls="properties-template"]').click();
   await page.waitForFunction((selector, expected) => document.querySelector(selector)?.value === expected, {}, select, design);
-  await page.waitForSelector(panel + " button::-p-text(Edit in place)", { visible: true });
+  await page.waitForSelector(panel + " button::-p-text(Edit fields)", { visible: true });
   assert.equal(await page.$(panel + ' [contenteditable="true"], ' + panel + " textarea"), null);
   await checkWidth();
 }
 
 async function editSaved(target, before, after) {
-  await click("Edit in place");
+  await click("Edit fields");
   await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, target + input);
   assert.equal(await page.$eval(target + input, el => el.value), before);
   await page.keyboard.sendCharacter(after);
@@ -129,12 +129,7 @@ try {
   assert.equal(await page.$$eval(panel + " details[open]", entries => entries.length), 1);
   await screenshot("sections");
   await click("Sections and values");
-  const sync = panel + ' [role="switch"]';
-  assert.match(await page.$eval(panel, el => el.innerText), /Live template sync/);
-  const initial = await page.$eval(sync, el => el.getAttribute("aria-checked"));
-  await page.locator(sync).click();
-  await page.waitForFunction((selector, initial) => document.querySelector(selector)?.getAttribute("aria-checked") !== initial, {}, sync, initial);
-  await page.locator(sync).click();
+  assert.doesNotMatch(await page.$eval(panel, el => el.innerText), /Live template sync/);
   await click("From other boards");
   await page.waitForSelector(library, { visible: true });
   await checkWidth();
@@ -209,7 +204,7 @@ try {
   await click("Create template");
   await page.waitForSelector('[role="dialog"] button::-p-text(Save template)', { visible: true });
   assert.deepEqual(errors, []);
-  console.log("PASS legacy inline edits, library, shortcuts, sync, reload, cell ranges, snapshots and empty state");
+  console.log("PASS legacy inline edits, library, shortcuts, reload, cell ranges, snapshots and empty state");
 } catch (error) {
   console.error(errors, await page.evaluate(() => document.querySelector("#board-properties")?.innerText));
   if (process.env.PANEL_SCREENSHOT) await page.screenshot({ path: process.env.PANEL_SCREENSHOT + "-failure.png" });

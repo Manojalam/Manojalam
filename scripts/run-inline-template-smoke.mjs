@@ -23,6 +23,13 @@ page.on("pageerror", error => errors.push(error.message));
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const focus = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
 const press = async key => { await page.keyboard.press(key); await wait(80); };
+const historyKey = async (redo = false) => {
+  await page.keyboard.down("Control");
+  if (redo) await page.keyboard.down("Shift");
+  await press("z");
+  if (redo) await page.keyboard.up("Shift");
+  await page.keyboard.up("Control");
+};
 const type = async text => { await page.keyboard.sendCharacter(text); await wait(60); };
 const host = '[data-id="target"]';
 const active = host + ' [data-inline-template]';
@@ -163,6 +170,20 @@ try {
     assert.equal(await page.$eval(first, el => el.value), "खाद्");
     assert.equal(await page.$eval(active + ' [aria-label="Pratyaya"]', el => el.value), "");
     assert.equal(await page.$$eval(active + " [data-inline-row]", rows => rows.length), 4);
+    await historyKey();
+    assert.equal(await page.$$eval(active + " [data-inline-row]", rows => rows.length), 3, "undo removes just the repeated row");
+    assert.equal(await focus(), "Pratyaya");
+    assert.equal(await page.$eval(active + ' [aria-label="Pratyaya"]', el => el.value), "महे");
+    assert.equal(await page.$eval(first, el => el.value), "खाद्");
+    await historyKey(true);
+    assert.equal(await page.$$eval(active + " [data-inline-row]", rows => rows.length), 4, "redo restores repeat");
+    assert.equal(await focus(), "Dhatu");
+    if (kind === "table") {
+      await type("x");
+      await historyKey();
+      assert.equal(await page.$$eval(active + " [data-inline-row]", rows => rows.length), 4, "native text undo keeps the row");
+      assert.equal(await page.$eval(first, el => el.value), "खाद्");
+    }
     await type("ख");
     await page.keyboard.down("Control"); await press("Enter"); await page.keyboard.up("Control");
     assert.equal(await focus(), "Result");
@@ -193,7 +214,7 @@ try {
     }
   }
   assert.deepEqual(errors, []);
-  console.log("Inline keyboard navigation, selective repeats, removal, linked fields and persistence passed.");
+  console.log("Inline navigation, row undo/redo, native text undo, linked fields and persistence passed.");
 } catch (error) {
   console.error(errors, await focus(), await page.evaluate(() => document.body.innerText.slice(0, 550)));
   if (process.env.INLINE_TEST_SCREENSHOT) await page.screenshot({ path: process.env.INLINE_TEST_SCREENSHOT });

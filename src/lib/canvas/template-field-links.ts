@@ -44,7 +44,7 @@ export function normalizeTemplateFieldLinks(rows: CardTemplateRow[], value: unkn
  * Pass false while typing, true on field commit. Persistence uses "preserve" to
  * keep pending copies live through idle saves without starting new drafts.
  */
-export function syncCardSectionLinks(template: BoardCardTemplate, section: CardSection, commit: boolean | "preserve" = true): CardSection {
+export function syncCardSectionLinks(template: BoardCardTemplate, section: CardSection, commit: boolean | "preserve" | "render" = true): CardSection {
   if (!template.fieldLinks?.length) return section;
   const links = normalizeTemplateFieldLinks(template.rows, template.fieldLinks);
   const locations = new Map(linkableTemplateFields(template.rows).map(item => [item.field.id, item]));
@@ -68,7 +68,7 @@ export function syncCardSectionLinks(template: BoardCardTemplate, section: CardS
         if (mode === "once") {
           const pending = target?.pendingCopyFrom === from;
           if (!pending && (Object.prototype.hasOwnProperty.call(values, key) || !text.trim())) continue;
-          const keepPending = commit === false || (commit === "preserve" && pending);
+          const keepPending = commit === false || (commit !== true && pending);
           if (pending && !text.trim()) {
             if (values === original) values = { ...original };
             if (target.occurrenceIds?.length) values[key] = { text: "", ...structure };
@@ -80,7 +80,10 @@ export function syncCardSectionLinks(template: BoardCardTemplate, section: CardS
           values[key] = { text, ...structure, ...(keepPending ? { pendingCopyFrom: from } : {}) };
           continue;
         }
-        if ((target?.text ?? "") === text) continue;
+        // Older live mirrors can have matching text but stale inline typography.
+        // Display the linked text with its own field design without rewriting
+        // stored answers, one-time copies or the formatting of the source.
+        if ((target?.text ?? "") === text && !(commit === "render" && target?.richText)) continue;
         if (values === original) values = { ...original };
         // Transfer only the text. Font and marks come from the destination's design.
         values[key] = { text, ...structure, ...(target?.paragraphStyle ? { paragraphStyle: target.paragraphStyle } : {}) };

@@ -37,3 +37,36 @@ test("complete text, phrase prefix and phrase precede unordered partial words", 
   assert.deepEqual(searchSutras(entries, "॥"), []);
   assert.deepEqual(searchSutras(entries, "unmatched"), []);
 });
+
+test("all six ranks keep catalog order across repeated queries and the 30-result limit", () => {
+  const words = { number: "7.3.1", text: "पूर्व १", roman: "two 2" };
+  const substring = { number: "7.3.2", text: "पूर्व १ २", roman: "" };
+  const prefix = { number: "7.3.3", text: "१ २ च", roman: "" };
+  const numberPrefix = { number: "1.20", text: "अन्य", roman: "" };
+  const exactRoman = { number: "7.3.4", text: "अन्य", roman: "12" };
+  const exactText = { number: "7.3.5", text: "१ २।", roman: "" };
+  const exactNumber = { number: "1.2", text: "इति", roman: "" };
+  const entries = [words, substring, prefix, numberPrefix, exactRoman, exactText, exactNumber];
+  assert.deepEqual(searchSutras(entries, "१ २"), [exactNumber, exactRoman, exactText, numberPrefix, prefix, substring, words]);
+
+  const many = Array.from({ length: 40 }, (_, i) => ({ ...prefix, number: "7.4." + i }));
+  entries.unshift(...many);
+  const expected = [exactNumber, exactRoman, exactText, numberPrefix, ...many.slice(0, 26)];
+  assert.deepEqual(searchSutras(entries, "1 2"), expected);
+  assert.deepEqual(searchSutras(entries.reverse(), "1 2"), [exactNumber, exactText, exactRoman, numberPrefix, prefix, ...many.slice(-25).reverse()]);
+});
+
+test("reused entries reflect Sanskrit, Roman and number corrections independently", () => {
+  const entry = { number: "1.1.1", text: "धि च", roman: "dhi cha" };
+  const entries = [entry];
+  assert.equal(searchSutras(entries, "dhicha")[0], entry);
+  entry.text = "भूवादयो धातवः";
+  assert.deepEqual(searchSutras(entries, "धि च"), []);
+  assert.equal(searchSutras(entries, "भूवादयो")[0], entry);
+  entry.roman = "bhūvādayo dhātavaḥ";
+  assert.deepEqual(searchSutras(entries, "dhicha"), []);
+  assert.equal(searchSutras(entries, "bhuvadayodhatavah")[0], entry);
+  entry.number = "1.3.1";
+  assert.deepEqual(searchSutras(entries, "1.1.1"), []);
+  assert.equal(searchSutras(entries, "१.३.१")[0], entry);
+});

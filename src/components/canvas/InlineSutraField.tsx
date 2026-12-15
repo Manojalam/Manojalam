@@ -98,7 +98,7 @@ export function InlineSutraField(props: Props) {
       </button>}
       {templateValueText(item.after)}
     </span>)}
-    {Array.from({ length: visibleSlots }, (_, i) => <button key={i} type="button" data-add-sutra="" data-inline-sutra-add=""
+    {Array.from({ length: visibleSlots }, (_, i) => <button key={i} type="button" data-add-sutra=""
       aria-label={i ? `Add sūtra for ${label} ${items.length + i + 1}` : `Add sūtra for ${label}`} aria-expanded={target?.mode === "add" && target.position === items.length}
       aria-haspopup="dialog" title="Add sūtra (Alt+Enter)"
       className="inline-flex items-center gap-1 rounded border border-dashed px-1 align-baseline text-[0.85em] hover:bg-primary/10"
@@ -212,6 +212,7 @@ function SutraPicker({ root, field, value, target, items, limit, delimiter, onCh
   const waiting = include && !!number && !meaning && !meanings && !meaningError;
   const invalid = !!query.trim() && !entry;
   const moreAllowed = items.length + (selected ? 0 : 1) < limit;
+  const previous = () => { onClose(); onReturn(); onPrevious(); };
   const finish = () => { onClose(); onReturn(); onAdvance(); };
   const save = (another: boolean) => {
     if (invalid || waiting || (another && !moreAllowed)) return;
@@ -241,7 +242,8 @@ function SutraPicker({ root, field, value, target, items, limit, delimiter, onCh
     if (event.key === "Escape") { event.preventDefault(); finish(); return; }
     if (event.target === input.current && ["Tab", "ArrowDown", "ArrowUp"].includes(event.key)) {
       event.preventDefault();
-      const back = event.key === "ArrowUp" || (event.shiftKey && event.key === "Tab");
+      if (event.key === "Tab" && event.shiftKey) return previous();
+      const back = event.key === "ArrowUp";
       if (results.length) setCursor(i => i < 0 ? (back ? results.length - 1 : 0) : (i + (back ? -1 : 1) + results.length) % results.length);
     } else if (event.key === "Enter" && (event.target === input.current || (event.target instanceof HTMLTextAreaElement && !event.shiftKey))) {
       event.preventDefault();
@@ -254,7 +256,7 @@ function SutraPicker({ root, field, value, target, items, limit, delimiter, onCh
     className="nodrag nopan nowheel fixed z-[120] space-y-2 overflow-y-auto overscroll-contain rounded-xl border bg-popover p-3 text-left text-sm text-popover-foreground shadow-xl"
     onKeyDown={keyDown} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
     <div className="flex items-center gap-2">
-      <button type="button" aria-label="Previous field" className="rounded p-1 hover:bg-muted" onClick={() => { onClose(); onReturn(); onPrevious(); }}><ArrowLeft className="size-4" /></button>
+      <button type="button" aria-label="Previous field" aria-keyshortcuts="Shift+Tab" title="Previous field (Shift+Tab)" className="rounded p-1 hover:bg-muted" onClick={previous}><ArrowLeft className="size-4" /></button>
       <strong className="min-w-0 flex-1 truncate">{selected ? `Edit ${selected.text}` : target.position < items.length ? `Insert after ${items[target.position - 1]?.text}` : `Add · ${label}`}</strong>
       <button type="button" aria-label="Close lookup" className="rounded p-1 hover:bg-muted" onClick={() => { onClose(); onReturn(); }}><X className="size-4" /></button>
     </div>
@@ -299,6 +301,6 @@ function SutraPicker({ root, field, value, target, items, limit, delimiter, onCh
       </button>}
       <button type="button" disabled={invalid || waiting} className={(!moreAllowed ? "ml-auto " : "") + "rounded bg-primary px-2 py-1.5 text-primary-foreground disabled:opacity-50"} onClick={() => save(false)}>{selected || entry ? "Save & next" : "Skip"}</button>
     </div>
-    <p className="text-xs text-muted-foreground">Tab / Shift+Tab to browse · Enter to save · Esc to skip</p>
+    <p className="text-xs text-muted-foreground">Tab or ↑/↓ to browse · Shift+Tab for previous field · Enter to save · Esc to skip</p>
   </div>;
 }

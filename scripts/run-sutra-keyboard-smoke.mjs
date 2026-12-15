@@ -1,50 +1,199 @@
-import assert from 'node:assert/strict';
-import puppeteer from 'puppeteer-core';
-const browser = await puppeteer.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
-const page = await browser.newPage(); page.setDefaultTimeout(10000);
-const base = process.env.BOARD_TEST_URL ?? 'http://localhost:3095';
+// A guest-only table with a linked first line, a table size override and a
+// legacy answer that still carries the old font size inside a nested span.
+import assert from "node:assert/strict";
+import puppeteer from "puppeteer-core";
+
+const base = new URL(process.env.BOARD_TEST_URL ?? "http://127.0.0.1:3281").origin;
+const id = "guest-inline-sutra-keys";
+const browser = await puppeteer.launch({
+  executablePath: process.env.BOARD_TEST_BROWSER ?? "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  headless: true,
+});
+const page = await browser.newPage();
+const errors = [];
+page.on("pageerror", error => errors.push(error.message));
+page.on("dialog", dialog => { if (dialog.type() === "beforeunload") void dialog.accept(); else void dialog.dismiss(); });
+page.setDefaultTimeout(15000);
+page.setDefaultNavigationTimeout(120000);
+await page.setViewport({ width: 1550, height: 950 });
+await page.setRequestInterception(true);
+page.on("request", request => {
+  const url = new URL(request.url());
+  if (url.origin === base || ["data:", "blob:"].includes(url.protocol)) void request.continue();
+  else void request.abort();
+});
+
+async function seed(id) {
+  const text = (id, label, props = {}) => ({ id, label, kind: "text", color: "", ...props });
+  const template = {
+    id: "practice", name: "Prakriya",
+    style: { fillColor: "", borderColor: "", textColor: "#334155", fontSize: 22, lineSpacing: 1.5, width: 700 },
+    fieldLinks: [{ from: "result", to: "heading", mode: "live" }],
+    rows: [
+      { id: "headingRow", indent: 0, fields: [text("heading", "Form", { bold: true, fontSize: 26, color: "#fb80ca" })] },
+      { id: "step", indent: 1, fields: [
+        text("root", "Dhatu"), text("suffix", "Pratyaya", { prefix: "+ " }),
+        text("sutra", "Sutra", { kind: "sutra", prefix: "[ ", suffix: " ]", separator: ", " }),
+        text("note", "Explanation"),
+      ] },
+      { id: "reference", indent: 1, fields: [text("lookup", "Reference", { kind: "sutra" })] },
+      { id: "last", indent: 1, fields: [text("result", "FinalForm")] },
+    ],
+  };
+  const cell = result => ({ template, independent: true, sections: [{ id: "one", extraRows: [], values: {
+    root: { text: "पठ्" }, suffix: { text: "अ" }, result: { text: result },
+    heading: { text: result, richText: '<span style="font-size: 18px">' + result + "</span>" },
+  } }] });
+  const data = { text: "", fontSize: 20, tableTextStyle: { fontSize: 20 }, table: {
+    columns: [{ id: "col", name: "एकवचनम्", width: 760 }],
+    rows: [{ id: "a", cells: [""], templates: { col: cell("पपाठ") } }, { id: "b", cells: [""], templates: { col: cell("बभूव") } }],
+  } };
+  const db = await new Promise((resolve, reject) => {
+    const request = indexedDB.open("manojalam-guest-boards", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("boards", { keyPath: "id" });
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction("boards", "readwrite");
+    tx.oncomplete = resolve;
+    tx.onabort = () => reject(tx.error);
+    const now = new Date().toISOString();
+    tx.objectStore("boards").put({ id, title: "Keyboard and type size", storageMode: "local", accessRole: "owner",
+      createdAt: now, updatedAt: now, content: {
+        nodes: [{ id: "table", type: "table", position: { x: 140, y: 140 }, style: { width: 760, height: 400 }, data }],
+        edges: [], settings: { cardTemplates: [template] }, viewport: { x: 0, y: 0, zoom: 1 },
+      } });
+  });
+  db.close();
+}
+
+const first = '[data-cell-row="a"]';
+const second = '[data-cell-row="b"]';
+const title = ' [data-field-label="heading"]';
+const active = first + " [data-inline-template]";
+const suffix = active + ' textarea[aria-label="Pratyaya"]';
+const search = '[data-inline-template-popup] input[role="combobox"]';
+const selected = '[data-inline-template-popup] [role="option"][aria-selected="true"]';
+const waitFocus = selector => page.waitForFunction(selector => document.activeElement?.matches(selector), {}, selector);
+const press = key => page.keyboard.press(key);
+async function previous() {
+  await page.keyboard.down("Shift");
+  try { await press("Tab"); } finally { await page.keyboard.up("Shift"); }
+  await waitFocus(suffix);
+  assert.equal(await page.$(search), null);
+  assert.equal(await page.$eval(suffix, el => el.value), "अ");
+}
+
+async function checkSize(selector, expected) {
+  await page.waitForSelector(selector, { visible: true });
+  const actual = await page.$eval(selector, el => {
+    const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
+    return getComputedStyle(text.parentElement).fontSize;
+  });
+  assert.equal(actual, expected + "px", selector + " actual text size");
+}
+
 try {
- await page.setViewport({width:1500,height:1000}); await page.goto(base);
- await page.evaluate(async()=>{
- const template={id:'clear-test',name:'Clear test',rows:[{id:'r',indent:0,fields:[{id:'answer',label:'Answer',kind:'sutra',color:'#ffffff'}]}],style:{fillColor:'',borderColor:'',textColor:'#ffffff',fontSize:22,lineSpacing:1.5,width:400}};
- const sections=[{id:'one',values:{answer:{text:'Open documentation',href:'https://example.com/docs'}},extraRows:['Extra note'],rowRepeats:[{id:'rep',rowId:'r',values:{answer:{text:'Repeated value'}}}]},{id:'two',values:{answer:{text:'Second section'}},extraRows:[]}];
- const db=await new Promise(resolve=>{const r=indexedDB.open('manojalam-guest-boards',1);r.onupgradeneeded=()=>r.result.createObjectStore('boards',{keyPath:'id'});r.onsuccess=()=>resolve(r.result);});
- await new Promise(resolve=>{const tx=db.transaction('boards','readwrite');tx.oncomplete=resolve;tx.objectStore('boards').put({id:'guest-clear-template',title:'Clear test',storageMode:'local',accessRole:'owner',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),content:{nodes:[{id:'object',type:'shape',position:{x:150,y:150},style:{width:400,height:300},data:{text:'Open documentation',href:'https://example.com/docs',cardTemplateId:template.id,cardTemplateSnapshot:template,cardSections:sections}}],edges:[],settings:{cardTemplates:[template]},viewport:{x:0,y:0,zoom:1}}});});db.close();
- });
- await page.goto(base+'/app/boards/guest-clear-template',{waitUntil:'networkidle0'});
- await page.click('[data-id="object"]');
- await page.waitForFunction(()=>document.activeElement?.matches('[data-id=object] [contenteditable=true]'));
-
- await page.locator('button[role="tab"]::-p-text(Template)').click();
- await page.waitForSelector('details[aria-label="Row 1"]');
- assert.equal(await page.$eval('details[aria-label="Row 1"]',e=>e.open),false);
- await page.click('details[aria-label="Row 1"] > summary');
-
- const search='details[aria-label="Row 1"] input[role=combobox]';
- await page.waitForSelector(search);
- await page.focus(search);await page.keyboard.type('3.4.');
- await page.waitForSelector('[role=option]');
- const first=await page.$eval('[role=option]',e=>e.id);
- await page.keyboard.press('Tab');
- assert.equal(await page.evaluate(()=>document.activeElement.id),first);
- await page.keyboard.press('Tab');
- assert.notEqual(await page.evaluate(()=>document.activeElement.id),first);
- await page.keyboard.down('Shift');await page.keyboard.press('Tab');await page.keyboard.up('Shift');
- assert.equal(await page.evaluate(()=>document.activeElement.id),first);
- const selected=await page.$eval('[role=option]',e=>e.textContent.trim().replace(/\s+/g,' '));
- assert.match(selected, /[0-9]+\.[0-9]+\.[0-9]+$/);
- await page.keyboard.press('Enter');
- await page.waitForFunction(()=>document.activeElement?.getAttribute('role')==='textbox'&&document.activeElement.getAttribute('aria-label')==='Answer');
- assert.equal(await page.$('[role=listbox]'),null);
- assert.ok(await page.$eval('details[aria-label="Row 1"] [role=textbox]',e=>e.innerHTML.includes('ashtadhyayi.com')));
- assert.equal(await page.$eval('details[aria-label="Row 1"] [role=textbox] a[href*="ashtadhyayi.com"]',e=>e.textContent.trim().replace(/\s+/g,' ')), selected.replace(/[0-9]/g,d=>String.fromCharCode(0x966+Number(d))));
- await page.keyboard.press('Tab');
- assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),'Answer link');
- await page.keyboard.press('Tab');
- assert.equal(await page.evaluate(()=>document.activeElement.textContent),'Repeat after');
- await page.focus(search);await page.keyboard.type('3.4.');await page.waitForSelector('[role=option]');
- await page.keyboard.press('Tab');await page.keyboard.press('Escape');
- assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('role')),'combobox');
- assert.equal(await page.$('[role=listbox]'),null);
- console.log('PASS: Tab/Shift+Tab select sutra results; Enter appends and focuses value; Tab continues to link/repeat; Escape dismisses results');
-} finally {await browser.close();}
+  await page.goto(base, { waitUntil: "domcontentloaded" });
+  await page.evaluate(seed, id);
+  await page.goto(base + "/app/boards/" + id, { waitUntil: "domcontentloaded" });
+  await checkSize(first + title, 26);
+  await page.locator(first + ' [data-field-label="suffix"]').click();
+  await waitFocus(suffix);
+  await press("Escape");
+  await page.locator('[role="tab"][aria-controls="properties-template"]').click();
+  await page.locator('#properties-template button::-p-text(Update template)').click();
+  await page.locator('[aria-label="Template row 1"] > summary').click();
+  await page.locator('[data-template-field="heading"] summary::-p-text(Field styling)').click();
+  await page.locator('input[aria-label="Form font size"]').fill("30");
+  await press("Enter");
+  await checkSize('[aria-label="Template text preview"]' + title, 30);
+  await page.locator('[role="dialog"] button::-p-text(Save template)').click();
+  await page.waitForSelector('[role="dialog"]', { hidden: true });
+  await checkSize(first + title, 30);
+  await checkSize(second + title, 30);
+  await checkSize(first + ' [data-field-label="result"]', 20);
+  await page.locator(first + ' [data-field-label="suffix"]').click();
+  await waitFocus(suffix);
+  await checkSize(active + ' [data-row-field="heading"]', 30);
+  await press("Tab");
+  await waitFocus(search);
+  await page.keyboard.type("xyz-no-match");
+  await previous();
+  await press("Tab");
+  await waitFocus(search);
+  await page.keyboard.type("3.4.");
+  await page.waitForSelector(selected);
+  const choice = () => page.$eval(selected, el => el.id);
+  const original = await choice();
+  await press("Tab");
+  assert.notEqual(await choice(), original);
+  await press("ArrowUp");
+  assert.equal(await choice(), original);
+  await previous();
+  assert.equal(await page.$(active + " [data-edit-sutra]"), null);
+  await press("Tab");
+  await waitFocus(search);
+  await page.keyboard.type("1.3.1");
+  await page.waitForFunction(sel => document.querySelector(sel)?.textContent.includes("1.3.1"), {}, selected);
+  await press("Enter");
+  await waitFocus(active + ' textarea[aria-label="Explanation"]');
+  const existing = active + " [data-edit-sutra]";
+  const label = await page.$eval(existing, el => el.textContent);
+  await page.click(existing);
+  await waitFocus(search);
+  await page.keyboard.type("1.3.2");
+  await previous();
+  assert.equal(await page.$eval(existing, el => el.textContent), label);
+  await press("Tab");
+  await waitFocus(search);
+  await page.click('[data-inline-template-popup] [aria-label="Close lookup"]');
+  await waitFocus(active + " [data-add-sutra]");
+  await previous();
+  // Tab after a row that starts with a lookup immediately opens a new picker.
+  // Undo must reach the repeated row even while the popup owns focus.
+  await page.keyboard.down("Control");
+  await press("Enter");
+  await page.keyboard.up("Control");
+  await waitFocus(search);
+  await page.click('[data-inline-template-popup] [aria-label="Close lookup"]');
+  await waitFocus(active + ' [aria-label="Add sūtra for Reference"]');
+  await press("Tab");
+  await waitFocus(search);
+  const rowCount = () => page.$$eval(active + " [data-inline-row]", rows => rows.length);
+  assert.equal(await rowCount(), 5);
+  await page.keyboard.down("Control");
+  await press("z");
+  await page.keyboard.up("Control");
+  await page.waitForFunction(sel => document.querySelectorAll(sel).length === 4, {}, active + " [data-inline-row]");
+  await waitFocus(search);
+  await page.click('[data-inline-template-popup] [aria-label="Close lookup"]');
+  await waitFocus(active + ' [aria-label="Add sūtra for Reference"]');
+  await press("Escape");
+  await page.waitForSelector(active, { hidden: true });
+  await page.waitForFunction(async id => {
+    const db = await new Promise(resolve => {
+      const request = indexedDB.open("manojalam-guest-boards", 1);
+      request.onsuccess = () => resolve(request.result);
+    });
+    const saved = await new Promise(resolve => {
+      const request = db.transaction("boards").objectStore("boards").get(id);
+      request.onsuccess = () => resolve(request.result);
+    });
+    db.close();
+    const section = saved.content.nodes[0].data.table.rows[0].templates.col.sections[0];
+    return !section.rowRepeats?.length && !!section.values.sutra?.text;
+  }, { polling: 200 }, id);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await checkSize(first + title, 30);
+  await checkSize(second + title, 30);
+  assert.ok(await page.$(first + ' a[href*="/sutraani/1/3/1"]'));
+  assert.deepEqual(errors, []);
+  console.log("PASS 30px linked heading in preview, saved cells, editing and reload, 20px body, sūtra Tab, Shift+Tab, arrow keys and Enter");
+} catch (error) {
+  console.error(errors, await page.evaluate(() => [document.activeElement?.outerHTML.slice(0, 230), document.body.innerText.slice(0, 430)]));
+  throw error;
+} finally {
+  await browser.close();
+}

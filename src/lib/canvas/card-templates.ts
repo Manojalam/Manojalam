@@ -171,7 +171,7 @@ export function repeatCardSectionRow(template: BoardCardTemplate, section: CardS
 /** Repeat the row design with independent answers on either side of its original. */
 export function expandedCardRows(template: BoardCardTemplate, values: CardFieldValues, repeats: CardRowRepeat[] = [], deletedRowIds: string[] = []) {
   if (template.fieldLinks?.length) {
-    const linked = syncCardSectionLinks(template, { id: "", values, extraRows: [], rowRepeats: repeats, deletedRowIds }, "preserve");
+    const linked = syncCardSectionLinks(template, { id: "", values, extraRows: [], rowRepeats: repeats, deletedRowIds }, "render");
     values = linked.values;
     repeats = linked.rowRepeats ?? [];
   }

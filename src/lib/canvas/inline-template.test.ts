@@ -3,7 +3,7 @@ import test from "node:test";
 import type { BoardCardTemplate, CardSection, CardTemplateField } from "../types";
 import { cardSections, cardTemplateNodeData, newHomeworkTemplate, normalizeCardTemplates, renderCardSections } from "./card-templates";
 import { readFieldTemplates } from "./field-templates";
-import { changeField, copyInlineRow, entryFocus, inlineRows, moveField, removeInlineRow, rowFocus } from "./inline-template";
+import { changeField, copyInlineRow, entryFocus, InlineRepeatHistory, inlineRows, moveField, removeInlineRow, rowFocus } from "./inline-template";
 import { refreshConnectorTemplate } from "./refresh-template-content";
 
 const field = (id: string, options: Partial<CardTemplateField> = {}): CardTemplateField =>
@@ -63,6 +63,80 @@ test("go to the clicked instance and skip constants and linked destinations when
   assert.equal(moveField(rows, rows[1], "ending", "next"), "repeat");
   assert.deepEqual(moveField(rows, rows[1], "ending", "back"), rowFocus(rows[1]));
   assert.equal(moveField(rows, rows[1], "base", "back"), undefined);
+});
+
+test("back from a sūtra skips brackets and linked fields and respects the current repeat", () => {
+  const design: BoardCardTemplate = { ...template, rows: [
+    { id: "step", indent: 0, fields: [
+      field("result"), field("ending"), field("summary"),
+      field("open", { kind: "constant", constantText: "[" }),
+      field("sutra", { kind: "sutra" }),
+    ] },
+    { id: "reference", indent: 0, fields: [field("source", { kind: "sutra" })] },
+  ] };
+  const rows = inlineRows(design, [{ ...section, rowRepeats: [{ id: "again", rowId: "step", values: {} }] }]);
+  assert.deepEqual(moveField(rows, rows[1], "sutra", "back"), { key: rows[1].key, fieldId: "ending" });
+  assert.deepEqual(moveField(rows, rows[2], "source", "back"), { key: rows[1].key, fieldId: "sutra" });
+});
+
+test("row repeat undo and redo restore the original last field and the copy's first field", () => {
+  const repeats = new InlineRepeatHistory();
+  const source = { key: "row", fieldId: "ending" };
+  const copy = { key: "copy", fieldId: "base" };
+  const before = { history: ["earlier edit"], historyIndex: 0 };
+  let current = { history: [...before.history, "typed answer"], historyIndex: 1 };
+  const state = () => ({
+    ...current,
+    undo: () => { current = { history: [...current.history, "row repeated"], historyIndex: 1 }; },
+    redo: () => { current = { ...current, historyIndex: 2 }; },
+  });
+  repeats.record(before, current, source, copy);
+  assert.equal(repeats.restore("undo", "unrelated", state), undefined);
+  assert.equal(repeats.restore("redo", source.key, state), undefined);
+  assert.deepEqual(repeats.restore("undo", copy.key, state), source);
+  assert.equal(current.history[current.historyIndex], "typed answer");
+  assert.equal(repeats.restore("undo", source.key, state), undefined);
+  assert.deepEqual(repeats.restore("redo", source.key, state), copy);
+  assert.equal(current.history[current.historyIndex], "row repeated");
+  repeats.clear(); // Native input now owns Undo, even before the debounced save.
+  assert.equal(repeats.restore("undo", copy.key, state), undefined);
+});
+
+test("row repeats cannot undo rejected writes, a different history branch or an external history step", () => {
+  const repeats = new InlineRepeatHistory();
+  const before = { history: [], historyIndex: -1 };
+  const after = { history: ["answer"], historyIndex: 0 };
+  const source = { key: "row" }, copy = { key: "copy" };
+  const unexpected = () => assert.fail("unrelated board history must be left alone");
+  const actions = { undo: unexpected, redo: unexpected };
+  repeats.record(after, after, source, copy);
+  assert.equal(repeats.restore("undo", copy.key, () => ({ ...after, ...actions })), undefined);
+  repeats.record(before, after, source, copy);
+  assert.equal(repeats.restore("undo", copy.key, () => ({ ...after, ...actions, history: [...after.history] })), undefined);
+  assert.equal(repeats.restore("undo", copy.key, () => ({ ...after, ...actions, historyIndex: 1 })), undefined);
+});
+
+test("consecutive repeats can step back to the original row without undoing anything earlier", () => {
+  const repeats = new InlineRepeatHistory();
+  const original = { key: "first" }, one = { key: "one" }, two = { key: "two" };
+  const first = { history: ["earlier", "first"], historyIndex: 1 };
+  let current = { history: [...first.history, "one"], historyIndex: 2 };
+  repeats.record({ history: ["earlier"], historyIndex: 0 }, first, original, one);
+  repeats.record(first, current, one, two);
+  const state = () => ({
+    ...current,
+    undo: () => {
+      current = current.history.length === 3 ? { history: [...current.history, "two"], historyIndex: 2 }
+        : { history: [...current.history], historyIndex: current.historyIndex - 1 };
+    },
+    redo: () => { current = { ...current, historyIndex: current.historyIndex + 1 }; },
+  });
+  assert.deepEqual(repeats.restore("undo", two.key, state), one);
+  assert.deepEqual(repeats.restore("undo", one.key, state), original);
+  assert.equal(repeats.restore("undo", original.key, state), undefined);
+  assert.equal(current.historyIndex, 1);
+  assert.deepEqual(repeats.restore("redo", original.key, state), one);
+  assert.deepEqual(repeats.restore("redo", one.key, state), two);
 });
 
 test("repeat immediately below the active instance, keep copy rules and skip repeats on Ctrl+Enter", () => {

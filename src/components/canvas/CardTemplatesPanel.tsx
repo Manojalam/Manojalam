@@ -74,7 +74,7 @@ export function CardTemplatesPanel({ scope, applied, canApply, connectors, edit,
       </div>
       <div className="flex flex-wrap items-stretch gap-2 [&>button]:h-auto [&>button]:min-h-9 [&>button]:flex-1 [&>button]:whitespace-normal [&>button]:px-2 [&>button]:py-1.5">
         {connectors ? <ConnectorTemplateActions template={template} onEdit={current ? edit : undefined} />
-          : current && edit ? <Button size="sm" disabled={locked} onClick={edit}><PenLine aria-hidden />Edit in place</Button>
+          : current && edit ? <Button size="sm" disabled={locked} onClick={edit}><PenLine aria-hidden />Edit fields</Button>
           : canApply ? <TemplateUseActions kind="card" template={template} applyOnly />
           : <Button size="sm" disabled={readOnly} onClick={() => createTemplateText(template.id)}><FilePlus2 aria-hidden />Create new text</Button>}
         <Button size="sm" variant="outline" className="border-foreground/15 bg-card" disabled={readOnly} onClick={() => setDesign(template)}>Update template</Button>

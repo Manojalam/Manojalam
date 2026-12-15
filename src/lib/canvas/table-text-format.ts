@@ -16,20 +16,23 @@ export function mapTableRichText(table: CanvasTable, format: (html: string) => s
   return walk(table) as CanvasTable;
 }
 
-/** Table-wide style overrides are local; shared template definitions stay intact. */
+/** The table size is the default for unsized fields. Explicit field and group
+ * sizes keep the same hierarchy as the template preview. */
 export function tableTextTemplate(template: BoardCardTemplate, value: unknown): BoardCardTemplate {
   const overrides = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
-  if (!Object.keys(overrides).length) return template;
+  const keys = Object.keys(overrides);
+  if (!keys.length) return template;
+  const style = { ...template.style, ...overrides };
+  if (keys.length === 1 && keys[0] === "fontSize") return { ...template, style };
   const fields = (items: CardTemplateField[]): CardTemplateField[] => items.map(field => ({ ...field,
     ...(overrides.fontFamily !== undefined ? { fontFamily: String(overrides.fontFamily) } : {}),
-    ...(overrides.fontSize !== undefined ? { fontSize: Number(overrides.fontSize) } : {}),
     ...(overrides.fontWeight !== undefined ? { bold: overrides.fontWeight === "bold" } : {}),
     ...(overrides.fontStyle !== undefined ? { italic: overrides.fontStyle === "italic" } : {}),
     ...(overrides.textColor !== undefined ? { color: String(overrides.textColor) } : {}),
     ...(overrides.textHighlightColor !== undefined ? { highlightColor: String(overrides.textHighlightColor) } : {}),
     ...(field.parts ? { parts: fields(field.parts) } : {}),
   }));
-  return { ...template, style: { ...template.style, ...overrides }, rows: template.rows.map(row => ({ ...row,
+  return { ...template, style, rows: template.rows.map(row => ({ ...row,
     ...(overrides.lineSpacing !== undefined ? { lineSpacing: Number(overrides.lineSpacing) } : {}),
     ...(overrides.textAlign !== undefined ? { textAlign: overrides.textAlign as typeof row.textAlign } : {}),
     fields: fields(row.fields),

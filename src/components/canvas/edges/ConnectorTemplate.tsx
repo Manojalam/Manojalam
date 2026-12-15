@@ -43,7 +43,7 @@ export function ConnectorTemplateActions({ template, onEdit }: { template: Board
   }));
   const applied = useCanvasStore(state => ids.some(id => readFieldTemplates(findConnectorLabelOwnerEdge(state.edges, id)?.data ?? {}).label));
   return <>
-    <Button size="sm" disabled={!enabled} onClick={onEdit ?? (() => changeLabels(ids, template))}>{onEdit ? "Edit in place" : "Use on selected connectors"}</Button>
+    <Button size="sm" disabled={!enabled} onClick={onEdit ?? (() => changeLabels(ids, template))}>{onEdit ? "Edit fields" : "Use on selected connectors"}</Button>
     {applied && <Button className="order-last basis-full text-foreground/70 hover:text-destructive" variant="ghost" size="sm" disabled={!enabled} onClick={() => changeLabels(ids)}>Remove template and contents</Button>}
   </>;
 }

@@ -17,7 +17,6 @@ import { useUIStore } from "@/store/ui-store";
 import { useTheme } from "next-themes";
 import { isSupabaseConfigured } from "@/lib/config";
 import { PasswordSettings } from "@/components/auth/PasswordSettings";
-import { LiveTemplateSyncSwitch } from "@/components/canvas/LiveTemplateSyncSwitch";
 
 export default function SettingsPage() {
   const { appSettings, updateAppSettings, loadAppSettings } = useUIStore();
@@ -99,7 +98,6 @@ export default function SettingsPage() {
                 onCheckedChange={(v) => updateAppSettings({ autosaveEnabled: v })}
               />
             </div>
-            <div className="mt-4"><LiveTemplateSyncSwitch /></div>
             <div className="mt-4 flex items-center justify-between">
               <Label htmlFor="grid">Default grid</Label>
               <Switch
