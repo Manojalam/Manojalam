@@ -186,6 +186,43 @@ test("field replacement respects table heading, label and cell order without tou
   assert.match(String(patch.text), /महि/);
 });
 
+test("selected cells limit field choices, occurrences, repeated values and linked updates", () => {
+  const table = createTable(1, 3);
+  const [a, b, c] = table.columns.map(column => column.id);
+  const rowId = table.rows[0].id;
+  table.rows[0].templates = {
+    [a]: content(),
+    [b]: { ...content(), sections: [{ ...content().sections[0], rowRepeats: [
+      { id: "repeat", rowId: "answer_row", values },
+    ] }] },
+    [c]: { ...content(), template: newHomeworkTemplate("other") },
+  };
+  table.headerTemplates = { [b]: content() };
+  const object = { ...node, type: "table", data: { table } };
+  const cells = [{ rowId, columnId: b }];
+  const options = templateSearchOptions([object], [], cells);
+  assert.ok(options.some(option => option.fieldId === "answer"));
+  assert.ok(options.every(option => option.templateId === template.id && option.fieldId !== "question"));
+  assert.equal(searchTemplateField(object, [], target, "महे", undefined, undefined, cells).count, 2);
+  const one = searchTemplateField(object, [], target, "महे", "महि", 1, cells);
+  assert.equal(one.count, 1);
+  const selected = readTable(one.patch.table).rows[0].templates![b].sections[0];
+  assert.equal(selected.values.answer.text, "महे");
+  assert.equal(selected.rowRepeats![0].values.answer.text, "महि");
+  const all = searchTemplateField(object, [], target, "महे", "महि", undefined, cells);
+  assert.equal(all.count, 2);
+  const next = readTable(all.patch.table);
+  const changed = next.rows[0].templates![b].sections[0];
+  assert.equal(changed.values.answer.text, "महि");
+  assert.equal(changed.values.question.text, "महि");
+  assert.equal(changed.values.example.text, "महे");
+  assert.equal(next.rows[0].templates![a].sections[0].values.answer.text, "महे");
+  assert.equal(next.headerTemplates![b].sections[0].values.answer.text, "महे");
+  assert.equal(table.rows[0].templates[b].sections[0].values.answer.text, "महे");
+  assert.deepEqual(templateSearchOptions([object], [], []), []);
+  assert.equal(searchTemplateField(object, [], target, "महे", "", undefined, []).count, 0);
+});
+
 test("rich label replacements on a specific object field preserve links, marks and neighboring text", () => {
   const value = { text: "महे", richText: '<a href="https://example.org/sutra"><strong>महे</strong></a>' };
   const fieldTemplates = { rule: { ...content(), sections: [{ id: "one", values: { answer: value }, extraRows: [] }] }, topic: content() };

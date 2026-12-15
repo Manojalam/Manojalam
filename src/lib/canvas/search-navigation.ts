@@ -1,7 +1,37 @@
 import type { Node, Edge } from "@xyflow/react";
 import { getNodeRect } from "../layout/geometry";
 import { nodePlainText } from "./node-text";
-import { normalizeTable, tablePlainText } from "./table";
+import { hasTableCell, normalizeTable, readTable, tableMergeAt, tablePlainText, type TableAddress } from "./table";
+
+type SelectedCell = TableAddress & { nodeId: string };
+
+/** Snapshot the selected display cells before navigating changes the selection.
+ * A merged cell can contain several independent answers behind one visible cell. */
+export function selectedSearchCells(node: Node | undefined, ui: {
+  selectedTableCell: SelectedCell | null;
+  selectedTableCells: readonly SelectedCell[];
+  wholeTableNodeId: string | null;
+}) {
+  if (!node || node.type !== "table" || ui.wholeTableNodeId === node.id) return;
+  const selected = ui.selectedTableCell?.nodeId === node.id ? [ui.selectedTableCell]
+    : ui.selectedTableCells.filter(cell => cell.nodeId === node.id);
+  if (!selected.length) return;
+  const table = readTable(node.data.table);
+  const seen = new Set<string>();
+  const cells: TableAddress[] = [];
+  for (const cell of selected) {
+    const merge = tableMergeAt(table, cell);
+    const key = JSON.stringify([merge?.rowIds[0] ?? cell.rowId, merge?.columnIds[0] ?? cell.columnId]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (!hasTableCell(table, cell.columnId, cell.rowId)) continue;
+    for (const rowId of merge?.rowIds ?? [cell.rowId]) {
+      for (const columnId of merge?.columnIds ?? [cell.columnId]) cells.push({ rowId, columnId });
+    }
+  }
+  // A deleted selection must yield no results, never a table-wide replacement.
+  return { nodeId: node.id, cells, count: seen.size };
+}
 
 /** Count displayed content once, rather than both rich text and its plain-text cache. */
 export function searchOccurrenceText(data: Record<string, unknown>): string {

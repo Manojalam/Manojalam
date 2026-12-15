@@ -1,7 +1,28 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nextSearchIndex, searchOccurrenceText, orderSearchResults, searchScopeIds } from "./search-navigation";
+import { nextSearchIndex, searchOccurrenceText, orderSearchResults, searchScopeIds, selectedSearchCells } from "./search-navigation";
 import { searchTextOffsets } from "./search-highlight";
+
+test("cell scope follows a single selected table and expands each merged cell just once", () => {
+  const node = { id: "t", type: "table", position: { x: 0, y: 0 }, data: { table: {
+    columns: [{ id: "a", name: "A" }, { id: "b", name: "B" }],
+    rows: [{ id: "r", cells: ["1", "2"] }, { id: "s", cells: ["3", "4"] }],
+    merges: [{ rowIds: ["r"], columnIds: ["a", "b"] }],
+  } } };
+  const first = { nodeId: "t", rowId: "r", columnId: "a" };
+  const second = { ...first, columnId: "b" };
+  const third = { ...first, rowId: "s" };
+  const ui = { wholeTableNodeId: null, selectedTableCell: null, selectedTableCells: [first, second, third] };
+  const scope = selectedSearchCells(node, ui);
+  assert.deepEqual(scope, { nodeId: "t", count: 2, cells: [
+    { rowId: "r", columnId: "a" }, { rowId: "r", columnId: "b" }, { rowId: "s", columnId: "a" },
+  ] });
+  assert.equal(selectedSearchCells(node, { ...ui, selectedTableCell: second })?.count, 1);
+  assert.deepEqual(selectedSearchCells(node, { ...ui, selectedTableCell: { ...first, rowId: "deleted" } })?.cells, []);
+  assert.equal(selectedSearchCells(node, { ...ui, wholeTableNodeId: "t" }), undefined);
+  assert.equal(selectedSearchCells({ ...node, id: "other" }, ui), undefined);
+  assert.equal(selectedSearchCells(undefined, ui), undefined);
+});
 
 test("next and previous wrap, including one or no matches", () => {
   assert.equal(nextSearchIndex(2, 1, 3), 0);
