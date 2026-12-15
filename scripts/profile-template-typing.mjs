@@ -151,8 +151,8 @@ try {
   assert.equal(await page.$eval(input, el => el.value), expected);
   await page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent === text,
     {}, cell + ' [data-row-field="heading"]', expected);
-  await page.keyboard.press("Escape");
-  await page.waitForSelector(input, { hidden: true });
+  // Check autosave while the field still owns focus. Blurring it would force
+  // a commit and mask a stalled autosave.
   await page.waitForFunction(async ({ boardId, expected }) => {
     const db = await new Promise(resolve => {
       const request = indexedDB.open("manojalam-guest-boards", 1);
@@ -166,6 +166,9 @@ try {
     const values = saved.content.nodes[0].data.table.rows[0].templates.col0.sections[0].values;
     return values.result.text === expected && values.heading?.text === expected;
   }, { polling: 200 }, { boardId, expected });
+  assert.ok(await page.$eval(input, element => element === document.activeElement));
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(input, { hidden: true });
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForSelector(answer, { visible: true });
   assert.equal(await page.$eval(answer, el => el.textContent), expected);
