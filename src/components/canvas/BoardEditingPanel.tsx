@@ -5,7 +5,7 @@ import { useShallow } from "zustand/react/shallow";
 import { ContentCollapseControls } from "./ContentCollapseControls";
 import { CellSutraLookup } from "./CellSutraLookup";
 import { BoardSutraMeaningSize } from "./BoardSutraMeaningSize";
-import { Pin, X, Lock, Unlock, Trash2 } from "lucide-react";
+import { X, Lock, Unlock, Trash2 } from "lucide-react";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
 import { CanvasInspector, type InspectorTab } from "./CanvasInspector";
@@ -20,12 +20,12 @@ import { CanvasLayersPanel } from "./CanvasLayersPanel";
 import { MatrixFoldPanel } from "./MatrixFoldPanel";
 import { MatrixCreationControls } from "./MatrixCreationControls";
 import { ChildOrderControls } from "./ChildOrderControls";
-import { readTable } from "@/lib/canvas/table";
+import { getCellTemplate, readTable } from "@/lib/canvas/table";
 import { objectPropertiesLabel, supportsShapePadding } from "@/lib/canvas/property-tabs";
 import { objectCapabilities } from "@/lib/canvas/object-capabilities";
-import { TableCellFillPanel } from "./TableCellFillPanel";
+import { RemoveAppliedTemplate } from "./RemoveAppliedTemplate";
+import { TemplateContentActions } from "./TemplateContentActions";
 import { MediaAttachmentMenu } from "./MediaAttachmentMenu";
-import { FillCardDialog } from "./FillCardDialog";
 
 function ObjectToolsSlot({ nodeId, hidden }: { nodeId: string; hidden: boolean }) {
   const attach = useCallback((element: HTMLDivElement | null) => {
@@ -57,8 +57,6 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
     propertiesTab: state.propertiesTab,
     layoutPanelOpen: state.layoutPanelOpen,
     layersPanelOpen: state.layersPanelOpen,
-    fillingCardNodeId: state.fillingCardNodeId,
-    pinnedCardNodeId: state.pinnedCardNodeId,
     fillingTableColumn: state.fillingTableColumn,
     setBoardPanel: state.setBoardPanel,
     setLayoutPanelOpen: state.setLayoutPanelOpen,
@@ -75,10 +73,9 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
   const candidate = selected.length === 1 ? selected[0] : undefined;
   const noteImageId = candidate?.type === "image" ? candidate.id : typeof candidate?.data.imageNotesFor === "string" || typeof candidate?.data.noteForAttachmentId === "string" ? String(candidate.data.noteForNodeId) : undefined;
   const noteAttachmentId = typeof candidate?.data.noteForAttachmentId === "string" ? candidate.data.noteForAttachmentId : undefined;
-  const card = nodes.find(node => node.id === ui.pinnedCardNodeId) ?? (candidate?.data.cardTemplateId ? candidate : undefined) ?? nodes.find(node => node.id === ui.fillingCardNodeId);
   const target = ui.fillingTableColumn;
-  const table = readTable(nodes.find(node => node.id === target?.nodeId)?.data.table);
-  const cell = target && table.columns.some(column => column.id === target.columnId) && table.rows.some(row => row.id === target.rowId);
+  const cell = candidate?.type === "table" && target?.nodeId === candidate.id && target.rowId && getCellTemplate(readTable(candidate.data.table), target.columnId, target.rowId)
+    ? { columnId: target.columnId, rowId: target.rowId } : undefined;
   const auxiliary = ui.layoutPanelOpen || ui.layersPanelOpen;
   const editing = !auxiliary && ui.boardPanel !== "board";
   const labels = selected.map(node => objectPropertiesLabel(node, nodes, edges));
@@ -93,64 +90,16 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
     : ui.propertiesTab === "specific" && !specific ? "layout" : ui.propertiesTab;
   const changeInspectorTab = useCallback((tab: InspectorTab) => useUIStore.setState({ propertiesTab: tab }), []);
   useEffect(() => {
-    const revealSelection = () => {
-      const selection = window.getSelection();
-      if (!selection?.rangeCount) return;
-      const range = selection.getRangeAt(0);
-      const element = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
-      const node = element?.closest<HTMLElement>(".react-flow__node[data-id]");
-      if (!node || !node.contains(range.endContainer)) return;
-      // Most selections start inside a field. Avoid scanning a large table's
-      // entire rendered template on every selectionchange while dragging.
-      let mark = element?.closest<HTMLElement>("[data-field-instance]");
-      if (!mark) {
-        const paragraph = element?.closest("p");
-        const fields = Array.from((paragraph ?? node).querySelectorAll<HTMLElement>("[data-field-instance]"));
-        mark = fields.find(item => range.intersectsNode(item));
-        if (!mark && paragraph?.contains(range.endContainer)) {
-          // Unlabelled text can sit in a later inline repeat. Use surrounding
-          // fields only when they agree, rather than the paragraph's first row.
-          const before = fields.filter(item => range.comparePoint(item, item.childNodes.length) < 0).at(-1);
-          const after = fields.find(item => range.comparePoint(item, 0) > 0);
-          const context = (field: HTMLElement | undefined) => {
-            try {
-              const key = JSON.parse(field?.dataset.fieldInstance || "null");
-              return Array.isArray(key) && key.length === 3 ? JSON.stringify(key.slice(0, 2)) : null;
-            } catch { return null; }
-          };
-          if ((!before || !after || context(before) === context(after)) && context(before ?? after)) mark = before ?? after;
-        }
-      }
-      if (!mark) {
-        if (useUIStore.getState().templateTextTarget !== null) {
-          useUIStore.setState({ templateTextTarget: null });
-        }
-        return;
-      }
-      try {
-        const identity: unknown = JSON.parse(mark.dataset.fieldInstance!);
-        if (!Array.isArray(identity) || identity.length !== 3 || !identity.every(value => typeof value === "string")) return;
-        const [sectionId, repeatId, fieldId] = identity;
-        const cell = mark.closest<HTMLElement>("[data-row][data-column]");
-        const target = { nodeId: node.dataset.id!, sectionId, repeatId, fieldId, columnId: cell?.dataset.column, rowId: cell?.dataset.row };
-        if (JSON.stringify(target) !== JSON.stringify(useUIStore.getState().templateTextTarget)) useUIStore.setState({ templateTextTarget: target });
-      } catch { /* Ignore text without valid template identity. */ }
-    };
-    document.addEventListener("selectionchange", revealSelection);
-    return () => { document.removeEventListener("selectionchange", revealSelection); useUIStore.setState({ templateTextTarget: null }); };
-  }, []);
-  useEffect(() => {
     const selection = useCanvasStore.subscribe((next, previous) => {
       if (next.selectedNodeIds.join() === previous.selectedNodeIds.join() && next.selectedEdgeIds.join() === previous.selectedEdgeIds.join()) return;
       const state = useUIStore.getState();
-      const node = next.selectedNodeIds.length === 1 ? next.nodes.find(node => node.id === next.selectedNodeIds[0]) : undefined;
       if (!state.layoutPanelOpen && !state.layersPanelOpen && (next.selectedNodeIds.length || next.selectedEdgeIds.length)) {
         state.setBoardPanel("selection");
         const selectedNodes = next.nodes.filter(item => next.selectedNodeIds.includes(item.id));
         const keepMatrixTab = state.propertiesTab === "specific" && !next.selectedEdgeIds.length
           && selectedNodes.length > 0
           && selectedNodes.every(item => objectPropertiesLabel(item, next.nodes, next.edges) === "Matrix");
-        if (!state.pinnedCardNodeId && !keepMatrixTab && state.propertiesTab !== "sutra") useUIStore.setState({ propertiesTab: node?.data.cardTemplateId ? "template" : "style" });
+        if (!keepMatrixTab && state.propertiesTab !== "sutra" && state.propertiesTab !== "template") useUIStore.setState({ propertiesTab: "style" });
       }
       if (state.fillingCardNodeId && !next.selectedNodeIds.includes(state.fillingCardNodeId)) useUIStore.setState({ fillingCardNodeId: null });
       if (state.tableTextCell && !next.selectedNodeIds.includes(state.tableTextCell.nodeId)) useUIStore.setState({ tableTextCell: null });
@@ -158,15 +107,20 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
       if (state.fillingTableColumn && !next.selectedNodeIds.includes(state.fillingTableColumn.nodeId)) useUIStore.setState({ fillingTableColumn: null });
     });
     const filling = useUIStore.subscribe((next, previous) => {
-      const key = (state: typeof next) => state.fillingCardNodeId || (state.fillingTableColumn ? JSON.stringify(state.fillingTableColumn) : "");
-      if (key(next) && key(next) !== key(previous) && next.propertiesTab !== "text" && next.propertiesTab !== "sutra") useUIStore.setState({ propertiesTab: "template" });
+      const nodeId = next.fillingCardNodeId;
+      if (!nodeId || nodeId === previous.fillingCardNodeId) return;
+      requestAnimationFrame(() => {
+        if (!useCanvasStore.getState().selectedNodeIds.includes(nodeId)) return;
+        useUIStore.getState().setFillingCardNodeId(null);
+        window.dispatchEvent(new CustomEvent("vidya:edit-node", { detail: { nodeId } }));
+      });
     });
     return () => { selection(); filling(); useUIStore.setState({ fillingTableColumn: null, selectedTableCell: null, tableTextCell: null, fillingCardNodeId: null, pinnedCardNodeId: null, objectToolsHost: null }); };
   }, []);
   const close = () => { ui.setBoardPanel(null); ui.setLayoutPanelOpen(false); ui.setLayersPanelOpen(false); ui.setFillingCardNodeId(null); useUIStore.setState({ fillingTableColumn: null }); };
   const tabs: { id: typeof ui.propertiesTab; label: string }[] = [
     ...(supportsStyle ? [{ id: "style" as const, label: "Style" }] : []), ...(supportsText ? [{ id: "text" as const, label: "Text" }] : []),
-    ...(supportsText && !edgeIds.length ? [{ id: "template" as const, label: "Template" }] : []),
+    ...(supportsText ? [{ id: "template" as const, label: "Template" }] : []),
     ...(supportsText && !edgeIds.length ? [{ id: "sutra" as const, label: "Sūtra lookup" }] : []),
     ...(supportsShape ? [{ id: "shape" as const, label: "Shape" }] : []),
     ...(specific && specific !== "Shape" ? [{ id: "specific" as const, label: specific }] : []),
@@ -206,9 +160,14 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
     <div id="properties-template" role="tabpanel" aria-label="Template" className={editing && activeTab === "template" ? "min-h-0 flex-1 overflow-y-auto" : "hidden"}>
       {editing && activeTab === "template" && candidate?.type === "table" && <RemoveTableTemplates key={candidate.id} nodeId={candidate.id} />}
       <TemplateLauncher />
-      {card && !cell && <button className="m-2 flex shrink-0 items-center gap-1 text-xs" aria-label="Keep this template open" aria-pressed={!!ui.pinnedCardNodeId} onClick={() => useUIStore.setState({ pinnedCardNodeId: ui.pinnedCardNodeId ? null : card.id })}><Pin size={12} />Keep open while copying</button>}
-      {ui.pinnedCardNodeId && card && card.id !== candidate?.id && <p className="px-3 text-xs text-muted-foreground">Showing the pinned object’s template. Turn off “Keep open while copying” to follow your selection.</p>}
-      {cell ? <TableCellFillPanel /> : card ? <FillCardDialog embedded key={card.id} nodeId={card.id} onClose={() => { ui.setFillingCardNodeId(null); useUIStore.setState({ propertiesTab: "style" }); }} /> : null}
+      {editing && activeTab === "template" && candidate && (cell || !!candidate.data.cardTemplateId) && <div className="space-y-3 border-b p-3">
+        {!candidate.data.freeCardLayout && <p className="text-xs leading-relaxed text-muted-foreground">
+          Tab moves between fields and repeats the row at the end. Ctrl+Enter jumps to the next defined row.
+          Alt+Enter repeats a field. Alt+Shift+Enter repeats its multipart group.
+        </p>}
+        <TemplateContentActions nodeId={candidate.id} cell={cell} />
+        <RemoveAppliedTemplate nodeId={candidate.id} cell={cell} onRemoved={() => useUIStore.setState({ fillingTableColumn: null })} />
+      </div>}
     </div>
     <div role="tabpanel" id={`properties-${activeTab === "template" || activeTab === "sutra" ? "style" : activeTab}`} aria-label={specific && activeTab === "specific" ? specific : activeTab} className={editing && activeTab !== "template" && activeTab !== "sutra" ? "min-h-0 flex-1 overflow-y-auto overscroll-contain" : "hidden"}>
       {editing && activeTab === "specific" && candidate?.type === "table" && <RemoveTableTemplates key={candidate.id} nodeId={candidate.id} />}

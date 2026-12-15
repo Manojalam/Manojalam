@@ -64,7 +64,7 @@ import {
   hierarchyNumberMap,
 } from "@/lib/canvas/hierarchy-numbering";
 import { MediaAttachmentMenu } from "../MediaAttachmentMenu";
-import { RichTextEditor } from "../RichTextEditor";
+import { ObjectTextEditor } from "../ObjectTextEditor";
 
 type PolarPoint = { x: number; y: number };
 
@@ -2352,8 +2352,9 @@ function SunburstNodeComponent({ data, id, selected }: NodeProps) {
                 textAlign: selectedTextStyle.textAlign,
               }}
             >
-              <RichTextEditor
+              <ObjectTextEditor
                 key={selectedId}
+                data={selectedNode.data}
                 nodeId={selectedId}
                 initialContent={selectedRichText}
                 editable

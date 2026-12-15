@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyContentTemplate, mergeTableTemplate } from "./apply-content-template";
+import { applyContentTemplate, applyTableContentTemplate, mergeTableTemplate, objectTemplateFields, readFieldTemplates } from "./apply-content-template";
+import { removeAppliedTemplateData } from "./remove-applied-template";
+import { nodePlainText } from "./node-text";
+import { chartWithTemplateLabels, radialTemplateFields } from "./radial-template";
+import { pasteTemplateContent, copyTemplateContent } from "./template-clipboard";
 import { newHomeworkTemplate, cardTemplateNodeData } from "./card-templates";
 import { normalizeSampleTemplates } from "./sample-templates";
 import { applyCellTemplate, cellSections, updateCellSections, createTable, tableTemplateDesign, tablePlainText, addTableColumn, removeTableColumn, normalizeTable } from "./table";
@@ -49,10 +53,11 @@ test("blank boxes become fillable in place; existing rich text survives and old 
   assert.equal(filled.data.freeCardLayout, false);
   const source = { ...blank, data: { text: "Keep me", richText: '<p><strong>Keep me</strong></p>', layerId: "layer", sampleTemplateId: "old", sampleEntries: [] } };
   const updated = applyContentTemplate(source, card, "card");
-  assert.equal(updated.data.richText, source.data.richText);
-  assert.equal(updated.data.text, source.data.text);
+  assert.equal(updated.data.templateExtraRichText, source.data.richText);
+  assert.equal(updated.data.templateExtraText, source.data.text);
+  assert.equal(nodePlainText(updated.data), source.data.text);
   assert.equal(updated.data.layerId, "layer");
-  assert.equal(updated.data.freeCardLayout, true);
+  assert.equal(updated.data.freeCardLayout, false);
   assert.equal(updated.data.sampleTemplateId, undefined);
   assert.equal(updated.data.sampleEntries, undefined);
 });
@@ -66,9 +71,40 @@ test("locked and unsupported objects cannot be changed", () => {
 test("plain-text content becomes safe rich text so later template edits cannot erase it", () => {
   const source = { ...node, type: "shape", data: { text: "A < B\nSecond line" } };
   const updated = applyContentTemplate(source, card, "card");
-  assert.match(String(updated.data.richText), /A &lt; B/);
-  assert.match(String(updated.data.richText), /Second line/);
-  assert.equal(updated.data.text, source.data.text);
+  assert.match(String(updated.data.templateExtraRichText), /A &lt; B/);
+  assert.match(String(updated.data.templateExtraRichText), /Second line/);
+  assert.equal(updated.data.templateExtraText, source.data.text);
+  assert.equal(updated.data.freeCardLayout, false);
+});
+
+test("reapplying a previously free-layout template enables inline editing and keeps the old text", () => {
+  const source = { ...node, type: "shape", data: { text: "Original", richText: "<p>Original</p>", freeCardLayout: true, cardTemplateId: card.id } };
+  const applied = applyContentTemplate(source, card, "card");
+  assert.equal(applied.data.freeCardLayout, false);
+  assert.equal(applied.data.templateExtraRichText, source.data.richText);
+  assert.equal(applyContentTemplate(applied, card, "card"), applied);
+});
+
+test("each editable field of a multi-part card has its own template without replacing existing text", () => {
+  for (const type of ["sanskrit", "grammar", "shloka", "frame"]) {
+    const source = { ...node, type, data: { title: "Old title", rule: "Old rule" } };
+    const targets = objectTemplateFields(source);
+    assert.ok(targets.length > 0);
+    let result: Node = source;
+    for (const field of targets) result = applyContentTemplate(result, card, "card", undefined, undefined, field);
+    const saved = JSON.parse(JSON.stringify(result.data));
+    const templates = readFieldTemplates(saved);
+    assert.deepEqual(Object.keys(templates), targets);
+    assert.equal(saved.title, "Old title");
+    assert.equal(saved.rule, "Old rule");
+    if (targets.length > 1) assert.notEqual(templates[targets[0]].sections, templates[targets[1]].sections);
+    const removed = removeAppliedTemplateData(saved, { field: targets[0] });
+    assert.deepEqual(Object.keys(readFieldTemplates(removed)), targets.slice(1));
+    assert.equal(removed.title, "Old title");
+    assert.equal(applyContentTemplate(source, card, "card", undefined, undefined, "other"), source);
+  }
+  assert.equal(objectTemplateFields({ ...node, type: "sanskrit", data: { displayMode: "iast" } })[0], "iast");
+  assert.equal(objectTemplateFields({ ...node, type: "shloka", data: { studySection: "memorization" } })[0], "memorizationNotes");
 });
 
 
@@ -125,7 +161,41 @@ test("text templates leave object appearance and geometry alone on apply, fill a
   }
 });
 
+test("radial templates follow visible sectors by identity and keep authored labels", () => {
+  const chart = { enabled: true, centerText: "Original", rings: [
+    { id: "inner", segmentCount: 2, segments: [{ id: "a", text: "A", childCount: 0 }, { id: "b", text: "B", childCount: 1 }] },
+    { id: "outer", segmentCount: 2 },
+  ] };
+  const source: Node = { ...node, type: "shape", data: { radialChart: chart } };
+  const fields = [...radialTemplateFields(chart)];
+  assert.deepEqual(fields.map(([, name]) => name), ["Center", "Ring 1 · Segment 1", "Ring 1 · Segment 2", "Ring 2 · Segment 2"]);
+  const sector = fields[2][0];
+  const applied = applyContentTemplate(source, card, "card", undefined, undefined, sector);
+  assert.equal(readFieldTemplates(applied.data)[sector].template.id, card.id);
+  const content = { template: card, sections: [{ id: "first", values: { question: { text: "भवति" } }, extraRows: [] }] };
+  const pasted = pasteTemplateContent(applied, content, undefined, sector);
+  const reloaded = JSON.parse(JSON.stringify(pasted));
+  assert.deepEqual(copyTemplateContent(reloaded, [], undefined, sector)?.sections, content.sections);
+  const displayed = chartWithTemplateLabels(chart, reloaded.data);
+  assert.equal(displayed.rings![0].segments![1].text, "भवति\nB");
+  assert.equal(displayed.rings![0].segments![0].text, "A");
+  assert.equal(chart.rings[0].segments![1].text, "B");
+  assert.equal(displayed.centerText, "Original");
+});
+
 
 test("a text template without an explicit cell target cannot modify a table", () => {
   assert.equal(applyContentTemplate(node, card, "card"), node);
+});
+
+test("one range application creates independent instances and ignores missing targets", () => {
+  const table = createTable(2, 2);
+  const source = { ...node, data: { table } };
+  const targets = table.rows.flatMap(row => table.columns.map(column => ({ rowId: row.id, columnId: column.id })));
+  const result = applyTableContentTemplate(source, card, [...targets, { rowId: "missing", columnId: "missing" }]);
+  assert.equal(result.count, 4);
+  const updated = normalizeTable(result.node.data.table);
+  const id = table.columns[0].id;
+  assert.notEqual(updated.rows[0].templates![id].sections, updated.rows[1].templates![id].sections);
+  assert.equal(source.data.table.rows[0].templates, undefined);
 });

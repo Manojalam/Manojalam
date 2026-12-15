@@ -87,6 +87,6 @@ export function BoardTemplatesButton() {
       </PopoverContent>
     </Popover>
     {selectedNode && <SaveBoxTemplateButton key={selectedNode.id} node={selectedNode} />}
-    {card && <button type="button" className="h-9 shrink-0 rounded-md bg-primary px-2 text-xs font-medium text-primary-foreground disabled:opacity-50" disabled={!!card.data.locked} onClick={() => useUIStore.getState().setFillingCardNodeId(card.id)}>Fill card / sections</button>}
+    {card && <button type="button" className="h-9 shrink-0 rounded-md bg-primary px-2 text-xs font-medium text-primary-foreground disabled:opacity-50" disabled={!!card.data.locked} onClick={() => useUIStore.getState().setFillingCardNodeId(card.id)}>Edit in place</button>}
   </BoardToolGroup>;
 }

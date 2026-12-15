@@ -18,7 +18,8 @@ import { shouldConstrainTextToNode } from "@/lib/canvas/node-sizing";
 import type { MindMapNodeData, InternalFillRegion, BorderLayer } from "@/lib/types";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
-import { RichTextEditor } from "../RichTextEditor";
+import { ObjectTextEditor, startInlineTemplate } from "../ObjectTextEditor";
+import { textEntryPoint } from "@/lib/canvas/text-entry";
 import { InternalFillLayer } from "../InternalFillLayer";
 import { BorderLayers } from "../BorderLayers";
 import { NodeQuickActions } from "./NodeQuickActions";
@@ -94,7 +95,7 @@ function MindMapNodeComponent({ id, data, selected, width, height }: NodeProps) 
     if (d.locked || isDrawing) return;
     editHistoryCaptured.current = false;
     editDirty.current = false;
-    setEditFocusPoint({ clientX, clientY });
+    setEditFocusPoint(textEntryPoint({ clientX, clientY }));
     setEditing(true);
   };
 
@@ -178,12 +179,15 @@ function MindMapNodeComponent({ id, data, selected, width, height }: NodeProps) 
         <div
           data-node-content-layer="true"
           data-node-owner={id}
+          onPointerDownCapture={event => {
+            if (!isDrawing && data.cardTemplateId) startInlineTemplate(event, id, editing, point => { setEditFocusPoint(point); setEditing(true); });
+          }}
           className={cn(
             "relative z-10 text-sm font-medium",
-            editing ? "nodrag nopan cursor-text" : "cursor-grab active:cursor-grabbing"
+            editing || data.cardTemplateId ? "nodrag nopan cursor-text" : "cursor-grab active:cursor-grabbing"
           )}>
           <div className="w-full" style={{ ...textPresentation.style, ...textRotationStyle(textRotation) }}>
-            <RichTextEditor
+            <ObjectTextEditor data={data}
             nodeId={id}
             initialContent={initialContent}
             editable={editing}

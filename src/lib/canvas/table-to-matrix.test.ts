@@ -2,6 +2,26 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Node } from "@xyflow/react";
 import { expandTablesForMatrix } from "./table-to-matrix";
+import { applyCellTemplate, createTable, TABLE_HEADER, TABLE_LABEL, updateCellSections } from "./table";
+import { newHomeworkTemplate } from "./card-templates";
+
+test("converting a table to a matrix keeps templates editable on headers and labels alongside extra text", () => {
+  let table = createTable(1, 1);
+  table.showRowLabels = true;
+  table.rows[0].label = "Extra";
+  const template = newHomeworkTemplate("card");
+  for (const [c, r, text] of [[TABLE_LABEL, table.rows[0].id, "Label"], [table.columns[0].id, TABLE_HEADER, "Heading"]]) {
+    table = applyCellTemplate(table, template, c, r);
+    table = updateCellSections(table, c, r, [{ id: "first", values: { question: { text } }, extraRows: [] }]);
+  }
+  const source: Node = { id: "t", type: "table", position: { x: 0, y: 0 }, data: { table } };
+  let index = 0;
+  const result = expandTablesForMatrix([source], [], new Set(["t"]), () => String(++index));
+  const converted = result.nodes.filter(item => item.data.cardTemplateId === "card");
+  assert.deepEqual(converted.map(item => item.data.text), ["Label", "Heading"]);
+  assert.deepEqual(converted.map(item => item.data.templateExtraText), ["Extra", "Column 1"]);
+  assert.ok(converted.every(item => !item.data.freeCardLayout));
+});
 
 test("single-column table becomes a heading and independent cells, preserving links and external hierarchy", () => {
   const table: Node = { id: "t", type: "table", position: { x: 30, y: 50 }, data: {

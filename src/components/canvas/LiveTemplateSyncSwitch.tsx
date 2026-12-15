@@ -17,7 +17,7 @@ export function LiveTemplateSyncSwitch() {
     </div>
     <p id={`${id}-help`} className="text-xs text-muted-foreground">
       {enabled
-        ? "Object text and template fields update as you type."
+        ? "Preview linked answers and separators as you type. Changes save after a pause or when you leave the field."
         : "Changes sync after a pause or when you leave the editor. Your autosave setting stays the same."}
     </p>
   </div>;

@@ -1,3 +1,5 @@
+import { additionalTemplateText } from "./field-templates";
+
 export const NODE_TEXT_FIELDS = [
   "text",
   "title",
@@ -74,6 +76,6 @@ export function nodePlainText(
   separator = "\n"
 ): string {
   const richText = nodeRichTextPlainText(data.richText);
-  if (richText) return richText;
-  return uniqueNodeTextValues(data).join(separator).trim();
+  const plain = richText || uniqueNodeTextValues(data).join(separator).trim();
+  return [plain, additionalTemplateText(data)].filter(Boolean).join(separator);
 }

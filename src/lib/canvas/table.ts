@@ -1,5 +1,5 @@
 import type { BoardCardTemplate, CardSection } from "../types";
-import { cardSections, clearTemplateValues, normalizeCardTemplates, renderCardSections } from "./card-templates";
+import { cardSections, clearTemplateValues, normalizeCardTemplates, renderCardSections, syncCardSectionLinks } from "./card-templates";
 export interface TableTemplateContent { template: BoardCardTemplate; sections: CardSection[]; independent?: true }
 export interface TableColumn { id: string; textAlign?: "left" | "center" | "right" | "justify"; name: string; richText?: string; width?: number; /** Legacy storage, migrated to cells on read. */ card?: TableTemplateContent }
 export interface TableRow { id: string; minHeight?: number; cellAlign?: Record<string, "left" | "center" | "right" | "justify">; cells: string[]; richCells?: Record<string, string>; labelRichText?: string; label?: string; header?: boolean; aboveHeader?: boolean; footer?: boolean; cellHeaders?: string[]; templates?: Record<string, TableTemplateContent> }
@@ -7,19 +7,18 @@ export interface TableMerge { rowIds: string[]; columnIds: string[] }
 export interface TableAddress { rowId: string; columnId: string }
 /** Remove one cell's template and all its text, retaining table structure and appearance. */
 export function removeCellTemplate(table: CanvasTable, columnId: string, rowId: string): CanvasTable {
-  const index = table.columns.findIndex(column => column.id === columnId);
-  if (index < 0 || !table.rows.find(row => row.id === rowId)?.templates?.[columnId]) return table;
-  const next = structuredClone(table);
-  const row = next.rows.find(row => row.id === rowId)!;
-  delete row.templates![columnId];
-  if (row.richCells) delete row.richCells[columnId];
-  row.cells[index] = "";
+  if (!getCellTemplate(table, columnId, rowId)) return table;
+  const next = clearTableCells(table, { rowIds: [rowId], columnIds: [columnId] });
+  if (rowId === TABLE_HEADER) delete next.headerTemplates![columnId];
+  else delete next.rows.find(row => row.id === rowId)!.templates![columnId];
   return next;
 }
 export function clearTableCells(table: CanvasTable, range: TableMerge): CanvasTable {
   const next = structuredClone(table);
   for (const rowId of range.rowIds) for (const columnId of range.columnIds) {
     const index = next.columns.findIndex(column => column.id === columnId);
+    const card = getCellTemplate(next, columnId, rowId);
+    if (card) card.sections = clearTemplateValues(card.sections);
     if (rowId === TABLE_HEADER) {
       if (columnId === TABLE_LABEL) { next.labelHeader = ""; delete next.labelHeaderRichText; }
       else if (index >= 0) { next.columns[index].name = ""; delete next.columns[index].richText; }
@@ -31,13 +30,11 @@ export function clearTableCells(table: CanvasTable, range: TableMerge): CanvasTa
     if (index < 0) continue;
     row.cells[index] = "";
     if (row.richCells) delete row.richCells[columnId];
-    const card = row.templates?.[columnId];
-    if (card) card.sections = clearTemplateValues(card.sections);
   }
   return next;
 }
 export type CellVerticalAlign = "top" | "middle" | "bottom";
-export interface CanvasTable { headerMinHeight?: number; cellVerticalAlign?: Record<string, Record<string, CellVerticalAlign>>; columns: TableColumn[]; rows: TableRow[]; showRowLabels?: boolean; labelHeader?: string; labelHeaderRichText?: string; labelWidth?: number; merges?: TableMerge[] }
+export interface CanvasTable { headerTemplates?: Record<string, TableTemplateContent>; headerMinHeight?: number; cellVerticalAlign?: Record<string, Record<string, CellVerticalAlign>>; columns: TableColumn[]; rows: TableRow[]; showRowLabels?: boolean; labelHeader?: string; labelHeaderRichText?: string; labelWidth?: number; merges?: TableMerge[] }
 export const TABLE_HEADER = "$table-header";
 export const TABLE_LABEL = "$row-label";
 export const MAX_TABLE_COLUMNS = 30;
@@ -88,26 +85,32 @@ function buildTable(value: unknown, shared: boolean): CanvasTable {
   };
   const sourceColumns = (Array.isArray(source?.columns) && source.columns.length ? source.columns : [{ id: "column_0", name: "Column 1" }]).slice(0, MAX_TABLE_COLUMNS);
   const columns = sourceColumns.map((column, index) => ({ id: safeId(column?.id, `column_${index}`), name: typeof column?.name === "string" ? column.name : `Column ${index + 1}`, ...(column?.textAlign && ["left", "center", "right", "justify"].includes(column.textAlign) ? { textAlign: column.textAlign } : {}), ...(typeof column?.richText === "string" ? { richText: column.richText } : {}), ...(typeof column?.width === "number" && Number.isFinite(column.width) ? { width: Math.max(60, Math.min(4000, column.width)) } : {}) }));
-  const rows: TableRow[] = (Array.isArray(source?.rows) && source.rows.length ? source.rows : [{ id: "row_0", cells: [] }]).slice(0, MAX_TABLE_ROWS).map((row, index) => {
+  const normalizeTemplates = (input?: Record<string, TableTemplateContent>) => {
     const templates: Record<string, TableTemplateContent> = {};
-    columns.forEach((column, i) => {
-      const content = row?.templates?.[sourceColumns[i].id];
+    if (!input) return templates;
+    const read = (id: string, content?: TableTemplateContent) => {
       if (!content) return;
       const cached = shared && cellViews.get(content);
       if (cached) {
-        templates[column.id] = cached;
+        templates[id] = cached;
         return;
       }
       const template = normalizeCardTemplates([content.template])[0];
       if (!template) return;
       const cell: TableTemplateContent = { template, sections: independentSections(content), independent: true };
-      templates[column.id] = cell;
+      templates[id] = cell;
       if (shared) {
         cellViews.set(content, cell);
         // updateCellSections carries these cells into the next snapshot.
         cellViews.set(cell, cell);
       }
-    });
+    };
+    columns.forEach((column, i) => read(column.id, input[sourceColumns[i].id]));
+    read(TABLE_LABEL, input[TABLE_LABEL]);
+    return templates;
+  };
+  const rows: TableRow[] = (Array.isArray(source?.rows) && source.rows.length ? source.rows : [{ id: "row_0", cells: [] }]).slice(0, MAX_TABLE_ROWS).map((row, index) => {
+    const templates = normalizeTemplates(row?.templates);
     return { id: safeId(row?.id, `row_${index}`), ...(typeof row?.minHeight === "number" && Number.isFinite(row.minHeight) ? { minHeight: Math.max(0, Math.min(10000, row.minHeight)) } : {}), ...(row?.cellAlign ? { cellAlign: Object.fromEntries(columns.flatMap((column, i) => { const align = row.cellAlign?.[sourceColumns[i].id]; return align && ["left", "center", "right", "justify"].includes(align) ? [[column.id, align]] : []; })) } : {}), ...(typeof row?.labelRichText === "string" ? { labelRichText: row.labelRichText } : {}), ...(row?.richCells ? { richCells: Object.fromEntries(columns.flatMap((column, i) => typeof row?.richCells?.[sourceColumns[i].id] === "string" ? [[column.id, row.richCells[sourceColumns[i].id]]] : [])) } : {}), ...(Array.isArray(row?.cellHeaders) && row.cellHeaders.length ? { cellHeaders: columns.filter((column, i) => row.cellHeaders!.includes(sourceColumns[i].id)).map(column => column.id) } : {}), ...(typeof row?.label === "string" ? { label: row.label } : {}), ...(row?.header === true ? { header: true } : {}), ...(row?.aboveHeader === true ? { aboveHeader: true } : {}), ...(row?.footer === true && !row?.aboveHeader ? { footer: true } : {}), cells: columns.map((_, i) => typeof row?.cells?.[i] === "string" ? row.cells[i] : ""), ...(Object.keys(templates).length ? { templates } : {}) };
   });
   // Older template paste wrote a generated mirror into the ordinary cell text.
@@ -133,6 +136,8 @@ function buildTable(value: unknown, shared: boolean): CanvasTable {
     });
   });
   const table: CanvasTable = { columns, rows, ...(typeof source?.headerMinHeight === "number" && Number.isFinite(source.headerMinHeight) ? { headerMinHeight: Math.max(0, Math.min(10000, source.headerMinHeight)) } : {}), ...(typeof source?.labelHeader === "string" ? { labelHeader: source.labelHeader } : {}), ...(typeof source?.labelHeaderRichText === "string" ? { labelHeaderRichText: source.labelHeaderRichText } : {}), ...(typeof source?.labelWidth === "number" && Number.isFinite(source.labelWidth) ? { labelWidth: Math.max(60, Math.min(4000, source.labelWidth)) } : {}), ...(source?.showRowLabels === true ? { showRowLabels: true } : {}) };
+  const headerTemplates = normalizeTemplates(source?.headerTemplates);
+  if (Object.keys(headerTemplates).length) table.headerTemplates = headerTemplates;
   const rowOrder = tableRowOrder(table);
   const columnOrder = [...(table.showRowLabels ? [TABLE_LABEL] : []), ...columns.map(column => column.id)];
   const vertical: NonNullable<CanvasTable["cellVerticalAlign"]> = {};
@@ -227,9 +232,15 @@ export function tableDisplayRows(table: CanvasTable): { text: string; header: bo
   const columns = [...(table.showRowLabels ? [TABLE_LABEL] : []), ...table.columns.map(column => column.id)];
   const textAt = (rowId: string, columnId: string) => {
     const columnIndex = table.columns.findIndex(column => column.id === columnId);
-    if (rowId === TABLE_HEADER) return columnId === TABLE_LABEL ? table.labelHeader ?? "Row label" : table.columns[columnIndex].name;
+    if (rowId === TABLE_HEADER) {
+      const card = table.headerTemplates?.[columnId];
+      const text = columnId === TABLE_LABEL ? table.labelHeader ?? (card ? "" : "Row label") : table.columns[columnIndex].name;
+      return [text, card && templateCellText(card)].filter(Boolean).join("\n");
+    }
     const rowIndex = table.rows.findIndex(row => row.id === rowId);
-    return columnId === TABLE_LABEL ? table.rows[rowIndex].label ?? "" : tableCellText(table, rowIndex, columnIndex);
+    if (columnId !== TABLE_LABEL) return tableCellText(table, rowIndex, columnIndex);
+    const card = table.rows[rowIndex].templates?.[TABLE_LABEL];
+    return [table.rows[rowIndex].label, card && templateCellText(card)].filter(Boolean).join("\n");
   };
   return tableRowOrder(table).map(rowId => columns.flatMap(columnId => {
     const merge = tableMergeAt(table, { rowId, columnId });
@@ -242,7 +253,11 @@ export function tableDisplayRows(table: CanvasTable): { text: string; header: bo
 /** Save structure and headings, never another card's answers. */
 export function tableTemplateDesign(value: unknown): CanvasTable {
   const table = normalizeTable(value);
-  return { ...table, rows: table.rows.map(row => ({ ...row, cells: row.header ? [...row.cells] : table.columns.map(() => ""), ...(row.templates ? { templates: Object.fromEntries(Object.entries(row.templates).map(([key, content]) => [key, { ...content, sections: [{ id: "first", values: {}, extraRows: [] }] }])) } : {}) })) };
+  for (const templates of [table.headerTemplates, ...table.rows.map(row => row.templates)]) {
+    for (const card of Object.values(templates ?? {})) card.sections = [{ id: "first", values: {}, extraRows: [] }];
+  }
+  for (const row of table.rows) if (!row.header) row.cells.fill("");
+  return table;
 }
 
 
@@ -253,22 +268,36 @@ export function tableMinimumWidth(table: CanvasTable, fontSize = 16): number {
 }
 
 
+export function hasTableCell(table: CanvasTable, columnId: string, rowId: string): boolean {
+  return (columnId === TABLE_LABEL ? !!table.showRowLabels : table.columns.some(column => column.id === columnId))
+    && (rowId === TABLE_HEADER || table.rows.some(row => row.id === rowId));
+}
+
+export function getCellTemplate(table: CanvasTable, columnId: string, rowId: string): TableTemplateContent | undefined {
+  return rowId === TABLE_HEADER ? table.headerTemplates?.[columnId] : table.rows.find(row => row.id === rowId)?.templates?.[columnId];
+}
+
+function setCellTemplate(table: CanvasTable, columnId: string, rowId: string, content: TableTemplateContent): CanvasTable {
+  if (rowId === TABLE_HEADER) return { ...table, headerTemplates: { ...table.headerTemplates, [columnId]: content } };
+  return { ...table, rows: table.rows.map(row => row.id !== rowId ? row : { ...row, templates: { ...row.templates, [columnId]: content } }) };
+}
+
 /** Text templates occupy only the selected cell; structure and object styling are untouched. */
 export function applyCellTemplate(table: CanvasTable, template: BoardCardTemplate, columnId?: string, rowId?: string): CanvasTable {
-  if (!columnId || !rowId || !table.columns.some(column => column.id === columnId) || !table.rows.some(row => row.id === rowId)) return table;
-  return { ...table, rows: table.rows.map(row => row.id !== rowId ? row : { ...row, templates: { ...row.templates, [columnId]: { template: structuredClone(template), independent: true, sections: independentSections(row.templates?.[columnId]) } } }) };
+  if (!columnId || !rowId || !hasTableCell(table, columnId, rowId)) return table;
+  const content = getCellTemplate(table, columnId, rowId);
+  return setCellTemplate(table, columnId, rowId, { template: structuredClone(template), independent: true, sections: independentSections(content) });
 }
 
 export function cellSections(table: CanvasTable, columnId: string, rowId: string): CardSection[] {
-  return independentSections(table.rows.find(row => row.id === rowId)?.templates?.[columnId]);
+  return independentSections(getCellTemplate(table, columnId, rowId));
 }
 
 export function updateCellSections(table: CanvasTable, columnId: string, rowId: string, sections: CardSection[], template?: BoardCardTemplate): CanvasTable {
-  if (!sections.length) return table;
-  return { ...table, rows: table.rows.map(row => {
-    const content = row.templates?.[columnId];
-    return row.id !== rowId || !content ? row : { ...row, templates: { ...row.templates, [columnId]: { ...content, template: structuredClone(template ?? content.template), independent: true, sections: structuredClone(sections) } } };
-  }) };
+  const content = getCellTemplate(table, columnId, rowId);
+  if (!content || !sections.length) return table;
+  const design = template ?? content.template;
+  return setCellTemplate(table, columnId, rowId, { template: structuredClone(design), independent: true, sections: structuredClone(sections.map(section => syncCardSectionLinks(design, section, "preserve"))) });
 }
 
 

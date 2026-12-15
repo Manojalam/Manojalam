@@ -29,7 +29,7 @@ import { shouldConstrainTextToNode } from "@/lib/canvas/node-sizing";
 import type { TextBlockNodeData, InternalFillRegion, BorderLayer } from "@/lib/types";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
-import { RichTextEditor } from "../RichTextEditor";
+import { ObjectTextEditor, startInlineTemplate } from "../ObjectTextEditor";
 import { InternalFillLayer } from "../InternalFillLayer";
 import { BorderLayers } from "../BorderLayers";
 import { NodeQuickActions } from "./NodeQuickActions";
@@ -305,10 +305,13 @@ function TextBlockNodeComponent({
         <div
           data-node-content-layer="true"
           data-node-owner={id}
+          onPointerDownCapture={event => {
+            if (!isDrawing && data.cardTemplateId) startInlineTemplate(event, id, editing, point => { setEditFocusPoint(point); setEditing(true); });
+          }}
           className={cn(
             "z-10 text-sm text-foreground",
             hasTextFrame ? "absolute flex items-center p-2" : "relative",
-            editing ? "nodrag nopan cursor-text" : "cursor-grab active:cursor-grabbing"
+            editing || data.cardTemplateId ? "nodrag nopan cursor-text" : "cursor-grab active:cursor-grabbing"
           )}
           style={hasTextFrame ? {
             padding: typeof dd.textPadding === "number" ? textPadding : 8,
@@ -319,7 +322,7 @@ function TextBlockNodeComponent({
           } : undefined}
         >
           <div className="w-full" style={{ ...textPresentation.style, ...textRotationStyle(textRotation) }}>
-            <RichTextEditor
+            <ObjectTextEditor data={data}
             nodeId={id}
             initialContent={initialContent}
             editable={editing}

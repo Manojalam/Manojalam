@@ -292,6 +292,15 @@ export interface CardTemplateField {
   color: string;
   kind: "text" | "multiline" | "link" | "sutra" | "constant" | "multipart";
   parts?: CardTemplateField[];
+  /** A field or an entire multipart set can repeat independently within a row. */
+  repeatable?: boolean;
+  maxOccurrences?: number;
+  copyOnFieldRepeat?: boolean;
+  rowRepeatMode?: "copy" | "structure" | "fresh";
+  prefix?: string;
+  separator?: string;
+  suffix?: string;
+  showWhenEmpty?: boolean;
   /** Defaults to true for existing templates. Constants follow their display rules. */
   copyOnRepeat?: boolean;
   constantText?: string;
@@ -322,15 +331,31 @@ export interface CardTemplateRow {
   fields: CardTemplateField[];
 }
 
+/** Links point to stable leaf field IDs, including text parts of a multi-part field. */
+export interface CardTemplateFieldLink {
+  from: string;
+  to: string;
+  mode: "live" | "once";
+}
+
 export interface BoardCardTemplate {
   id: string;
   name: string;
   starter?: "homework";
   rows: CardTemplateRow[];
+  fieldLinks?: CardTemplateFieldLink[];
   style: { fillColor: string; borderColor: string; textColor: string; fontFamily?: string; fontSize: number; lineSpacing: number; width: number };
 }
 
-export type CardFieldValues = Record<string, { text: string; href?: string; richText?: string; paragraphStyle?: string }>;
+export type CardFieldValues = Record<string, {
+  text: string; href?: string; richText?: string; paragraphStyle?: string;
+  /** Ordered IDs after the original occurrence. Stored separately from display punctuation. */
+  occurrenceIds?: string[];
+  sutraSlots?: number;
+  sutraSeparator?: string;
+  /** During an idle save, a one-time copy still follows its source until the field loses focus. */
+  pendingCopyFrom?: string;
+}>;
 
 export interface CardRowRepeat {
   newLine?: boolean;

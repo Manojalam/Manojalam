@@ -2,7 +2,7 @@
 import { rememberObjectStyle, withRememberedObjectStyle } from "@/lib/canvas/remembered-object-style";
 import { boardNodeRect, resizeAlignmentGuides } from "@/lib/canvas/resize-alignment-guides";
 import { useBoardAppearance } from "./useBoardAppearance";
-import { clearBoardSearchHighlight, highlightBoardSearch, observeBoardSearch } from "@/lib/canvas/search-highlight";
+import { clearBoardSearchHighlight, highlightBoardSearch, observeBoardSearch, type SearchField } from "@/lib/canvas/search-highlight";
 import { backupKey, writeBoardBackup, acknowledgeBoardBackup, saveErrorMessage, type BoardBackup } from "@/lib/storage/board-backup";
 import { BoardBackupQueue } from "@/lib/storage/board-backup-queue";
 import { pendingTemplateEdits } from "@/lib/canvas/text-editing-session";
@@ -799,6 +799,7 @@ function VidyaCanvasInner({
         rootId?: string;
         forceFit?: boolean;
         searchFocus?: boolean;
+        field?: SearchField;
         query?: string;
         occurrence?: number;
       }>).detail;
@@ -828,7 +829,7 @@ function VidyaCanvasInner({
         // Fitting the whole object made large tables shrink to unreadable sizes.
         void (async () => {
           const selector = `.react-flow__node[data-id="${CSS.escape(node.id)}"]`;
-          const searchTarget = JSON.stringify([node.id, detail.query]);
+          const searchTarget = JSON.stringify([node.id, detail.query, detail.field]);
           const sameObject = lastSearchTarget === searchTarget;
           let revealed = false;
           if (!document.querySelector(selector)) {
@@ -839,7 +840,7 @@ function VidyaCanvasInner({
             await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
             if (generation !== searchGeneration) return;
             const element = document.querySelector(selector);
-            const ranges = element ? highlightBoardSearch(element, detail.query ?? "", detail.occurrence ?? 0) : [];
+            const ranges = element ? highlightBoardSearch(element, detail.query ?? "", detail.occurrence ?? 0, detail.field) : [];
             if (!element || !ranges.length) {
               // A node can disappear between the initial DOM check and this frame.
               if (!revealed) { revealed = true; await setCenter(x + 150, y + 75, { zoom: 1 }); }
@@ -854,7 +855,7 @@ function VidyaCanvasInner({
             };
             report(ranges);
             const container = element.closest(".react-flow__nodes");
-            if (container) stopWatching = observeBoardSearch(container, selector, detail.query ?? "", occurrence, report);
+            if (container) stopWatching = observeBoardSearch(container, selector, detail.query ?? "", occurrence, report, detail.field);
             const rect = ranges[occurrence].getBoundingClientRect();
             const canvas = element.closest(".react-flow")?.getBoundingClientRect();
             const toolbar = document.querySelector('[aria-label="Board match navigation"]')?.getBoundingClientRect();
@@ -869,7 +870,7 @@ function VidyaCanvasInner({
             if (generation !== searchGeneration) return;
             // Centering can cause an editor to remount: repaint against the final DOM.
             const current = document.querySelector(selector);
-            if (current) report(highlightBoardSearch(current, detail.query ?? "", occurrence));
+            if (current) report(highlightBoardSearch(current, detail.query ?? "", occurrence, detail.field));
             return;
           }
         })();
@@ -1211,7 +1212,7 @@ function VidyaCanvasInner({
       };
     });
     setGuides({ h: snap.horizontalGuides, v: snap.verticalGuides });
-  }, [getViewport, screenToFlowPosition]);
+  }, [getViewport]);
 
   // Push history when a drag ends (safe: fires once, not on every frame)
   const onNodeDragStop = useCallback((event: MouseEvent | TouchEvent, draggedNode: Node) => {
@@ -1917,13 +1918,15 @@ function VidyaCanvasInner({
       const cellElement = element?.closest<HTMLElement>("[data-cell-row][data-cell-column]");
       const selectedCell = useUIStore.getState().selectedTableCell;
       const cell = cellElement ? { rowId: cellElement.dataset.cellRow!, columnId: cellElement.dataset.cellColumn! } : selectedCell?.nodeId === node.id ? selectedCell : undefined;
-      return { node, cell };
+      const objectField = useUIStore.getState().selectedObjectField;
+      const field = element?.closest<HTMLElement>("[data-object-text-field]")?.dataset.objectTextField ?? (objectField?.nodeId === node.id ? objectField.field : undefined);
+      return { node, cell, field };
     };
     const copyTemplate = (event: ClipboardEvent) => {
       if (useUIStore.getState().presentationMode || !event.clipboardData) return;
       const target = templateTarget(event);
       if (!target) return;
-      const content = copyTemplateContent(target.node, useCanvasStore.getState().settings.cardTemplates ?? [], target.cell);
+      const content = copyTemplateContent(target.node, useCanvasStore.getState().settings.cardTemplates ?? [], target.cell, target.field);
       if (!content) return;
       if (!target.cell) useCanvasStore.getState().copySelected();
       const textNode = pasteTemplateContent({ id: "template-copy", type: "text", position: { x: 0, y: 0 }, data: {} }, content);
@@ -1953,7 +1956,7 @@ function VidyaCanvasInner({
       if (!target) return;
       const store = useCanvasStore.getState();
       if (store.layers.some(layer => layer.id === target.node.data.layerId && layer.locked)) return;
-      const next = pasteTemplateContent(target.node, content, target.cell);
+      const next = pasteTemplateContent(target.node, content, target.cell, target.field);
       if (next === target.node) return;
       event.preventDefault(); event.stopImmediatePropagation();
       store.pushHistory();

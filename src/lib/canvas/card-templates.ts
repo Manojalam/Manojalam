@@ -2,7 +2,12 @@ import { decorateTemplateValue, valueParagraphStyle, inlineValueHtml, refreshEdi
 import type { BoardCardTemplate, CardTemplateRow, CardTemplateField, CardFieldValues, CardRowRepeat, CardSection } from "../types";
 import { normalizeHexColor } from "./custom-colors";
 import { TemplateRenderCache } from "./template-render-cache";
+import { decodeValueKey, repeatRowValues, rowRepeatMode, valueKeys } from "./field-occurrences";
+import { templateInputFields, fieldEntries } from "./template-field-entries";
+export { templateInputFields, fieldEntries } from "./template-field-entries";
 import { recoverTemplateFieldsInBody, type TemplateFieldAmbiguity } from "./template-field-recovery";
+import { normalizeTemplateFieldLinks, syncCardSectionLinks } from "./template-field-links";
+export { syncCardSectionLinks } from "./template-field-links";
 export type { TemplateFieldAmbiguity } from "./template-field-recovery";
 
 const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -55,6 +60,10 @@ export function normalizeCardTemplates(value: unknown): BoardCardTemplate[] {
         fieldIds.add(field.id);
         fields.push({ id: field.id, label: field.label, color: templateColor(field.color, "#334155"), kind: ["link", "multiline", "sutra", "constant", ...(!nested ? ["multipart"] : [])].includes(field.kind) ? field.kind : "text",
           ...(typeof field.copyOnRepeat === "boolean" ? { copyOnRepeat: field.copyOnRepeat } : {}),
+          ...Object.fromEntries((["prefix", "suffix", "separator"] as const).filter(key => typeof field[key] === "string").map(key => [key, field[key]])),
+          ...Object.fromEntries((["repeatable", "copyOnFieldRepeat", "showWhenEmpty"] as const).filter(key => typeof field[key] === "boolean").map(key => [key, field[key]])),
+          ...(typeof field.maxOccurrences === "number" && Number.isSafeInteger(field.maxOccurrences) && field.maxOccurrences > 0 ? { maxOccurrences: field.maxOccurrences } : {}),
+          ...(field.rowRepeatMode === "copy" || field.rowRepeatMode === "structure" || field.rowRepeatMode === "fresh" ? { rowRepeatMode: field.rowRepeatMode } : {}),
           ...(field.kind === "multipart" && !nested ? { parts: readFields(Array.isArray(field.parts) ? field.parts : [], true) } : {}),
           ...(field.kind === "constant" ? { constantText: typeof field.constantText === "string" ? field.constantText : "", ...(field.constantAlways === true ? { constantAlways: true } : {}), ...(typeof field.constantWhenFieldId === "string" && field.constantWhenFieldId ? { constantWhenFieldId: field.constantWhenFieldId } : {}) } : {}),
           ...(typeof field.fontFamily === "string" && field.fontFamily ? { fontFamily: field.fontFamily } : {}),
@@ -76,7 +85,8 @@ export function normalizeCardTemplates(value: unknown): BoardCardTemplate[] {
     if (!rows.length) return [];
     ids.add(item.id);
     const style = item.style ?? {};
-    return [{ id: item.id, name: item.name.trim(), ...(item.starter === "homework" ? { starter: "homework" as const } : {}), rows, style: {
+    const fieldLinks = normalizeTemplateFieldLinks(rows, item.fieldLinks);
+    return [{ id: item.id, name: item.name.trim(), ...(item.starter === "homework" ? { starter: "homework" as const } : {}), rows, ...(fieldLinks.length ? { fieldLinks } : {}), style: {
       fillColor: templateColor(style.fillColor, "#ffffff"),
       borderColor: templateColor(style.borderColor, "#6366f1"),
       textColor: templateColor(style.textColor, "#334155"),
@@ -115,19 +125,27 @@ export function insertCardRowRepeat(repeats: CardRowRepeat[], rowId: string, anc
 export function repeatCardSectionRow(template: BoardCardTemplate, section: CardSection, rowId: string, anchorId: string, side: "before" | "after", id: string, copyContents: boolean): CardSection {
   const row = template.rows.find(row => row.id === rowId);
   if (!row) return section;
+  section = syncCardSectionLinks(template, section);
   const source = anchorId ? section.rowRepeats?.find(repeat => repeat.id === anchorId)?.values ?? {} : section.values;
-  const values = copyContents ? Object.fromEntries(templateInputFields(row.fields)
-    .filter(field => field.kind !== "constant" && field.copyOnRepeat !== false && source[field.id]).map(field => [field.id, source[field.id]])) : {};
-  const next = { ...section, rowRepeats: insertCardRowRepeat(section.rowRepeats ?? [], rowId, anchorId, side, id, values) };
+  const values = copyContents ? repeatRowValues(row.fields, source) : {};
+  const excluded = new Set(row.fields.flatMap(field => templateInputFields([field])
+    .filter(part => rowRepeatMode(field) !== "copy" || rowRepeatMode(part) !== "copy").map(part => part.id)));
+  // A one-time link must not undo an explicit instruction to start blank.
+  for (const link of template.fieldLinks ?? []) {
+    if (link.mode !== "once" || !excluded.has(link.to)) continue;
+    const parent = row.fields.find(group => group.kind === "multipart" && group.parts?.some(part => part.id === link.to));
+    for (const key of valueKeys(values, link.to, parent?.id)) values[key] ??= { text: "" };
+  }
+  const next = syncCardSectionLinks(template, { ...section, rowRepeats: insertCardRowRepeat(section.rowRepeats ?? [], rowId, anchorId, side, id, values) });
   if (!copyContents || !section.editedText || typeof DOMParser === "undefined") return next;
   // Generate selective copies from their field values. Cloning the old visible
   // row would also copy excluded text and constants whose dependencies are empty.
-  if (templateInputFields(row.fields).some(field => field.kind !== "constant" && field.copyOnRepeat === false)) return next;
+  if (excluded.size) return next;
   const body = new DOMParser().parseFromString(renderCardSections(template, [section]).richText, "text/html").body;
   const identity = (element: Element): string[] | undefined => {
     try { return JSON.parse(element.getAttribute("data-field-instance") || "null") ?? undefined; } catch { return undefined; }
   };
-  const fields = new Set(templateInputFields(row.fields).map(field => field.id));
+  const fields = new Set(fieldEntries(row, source).map(entry => entry.field.id));
   const belongs = (element: Element) => { const key = identity(element); return key?.[0] === section.id && key[1] === anchorId && fields.has(key[2]); };
   const paragraphs = Array.from(body.querySelectorAll("p")).filter(paragraph => {
     const spans = Array.from(paragraph.querySelectorAll("[data-field-instance]"));
@@ -152,6 +170,11 @@ export function repeatCardSectionRow(template: BoardCardTemplate, section: CardS
 
 /** Repeat the row design with independent answers on either side of its original. */
 export function expandedCardRows(template: BoardCardTemplate, values: CardFieldValues, repeats: CardRowRepeat[] = [], deletedRowIds: string[] = []) {
+  if (template.fieldLinks?.length) {
+    const linked = syncCardSectionLinks(template, { id: "", values, extraRows: [], rowRepeats: repeats, deletedRowIds }, "preserve");
+    values = linked.values;
+    repeats = linked.rowRepeats ?? [];
+  }
   return template.rows.flatMap((row, index) => {
     const copies = repeats.filter(repeat => repeat.rowId === row.id && !deletedRowIds.includes(repeat.id));
     const ordered = [...copies.filter(repeat => repeat.position === "before"), ...copies.filter(repeat => repeat.position !== "before")];
@@ -161,35 +184,13 @@ export function expandedCardRows(template: BoardCardTemplate, values: CardFieldV
   });
 }
 
-/** Leaf parts keep their stable IDs so answers survive reordering and redesign. */
-export function templateInputFields(fields: CardTemplateField[]): CardTemplateField[] {
-  return fields.flatMap(field => field.kind === "multipart" ? (field.parts ?? []).map(part => ({ ...field, ...part, color: part.color || field.color, fontFamily: part.fontFamily || field.fontFamily, fontSize: part.fontSize ?? field.fontSize, bold: part.bold ?? field.bold, italic: part.italic ?? field.italic, underline: part.underline ?? field.underline, strike: part.strike ?? field.strike, superscript: part.superscript ?? field.superscript, subscript: part.subscript ?? field.subscript, highlightColor: part.highlightColor ?? field.highlightColor, parts: undefined })) : [field]);
-}
-
-function fieldEntries(row: CardTemplateRow, values: CardFieldValues) {
-  return row.fields.flatMap(field => {
-    const scope = field.kind === "multipart" ? { ...row, fields: templateInputFields([field]) } : row;
-    return (field.kind === "multipart" ? scope.fields : [field]).map(part => ({ field: part, value: fieldValue(part, scope, values) }));
-  });
-}
-
-/** Constants depend on actual input in the same row/copy, never other constants or stale values. */
-function fieldValue(field: CardTemplateField, row: CardTemplateRow, values: CardFieldValues): { text: string; href?: string; richText?: string } | undefined {
-  if (field.kind !== "constant") return values[field.id];
-  if (field.constantAlways) return { text: field.constantText ?? "" };
-  const dependency = row.fields.find(input => input.id === field.constantWhenFieldId);
-  const populated = templateInputFields(dependency ? [dependency] : row.fields).some(input => input.kind !== "constant"
-    && (!field.constantWhenFieldId || !!dependency || input.id === field.constantWhenFieldId)
-    && !!values[input.id]?.text.trim());
-  return populated ? { text: field.constantText ?? "" } : undefined;
-}
-
 /** Escape values and label metadata, and validate link destinations. */
 export function renderCardTemplate(template: BoardCardTemplate, values: CardFieldValues = {}, extraRows: string[] = [], repeats: CardRowRepeat[] = [], sectionId = "first", deletedRowIds: string[] = []) {
-  const rows = expandedCardRows(template, values, repeats, deletedRowIds);
+  const rows = expandedCardRows(template, values, repeats, deletedRowIds)
+    .map(entry => ({ ...entry, fields: fieldEntries(entry.row, entry.values) }));
   const paragraphs: (typeof rows)[] = [];
   for (const entry of rows) {
-    if (!fieldEntries(entry.row, entry.values).some(({ value }) => value?.text.trim())) continue;
+    if (!entry.fields.some(({ value }) => value?.text.trim())) continue;
     const previous = paragraphs.at(-1);
     if (!previous || previous[0].row.id !== entry.row.id || entry.newLine || previous.at(-1)!.newLine) paragraphs.push([entry]);
     else previous.push(entry);
@@ -199,7 +200,7 @@ export function renderCardTemplate(template: BoardCardTemplate, values: CardFiel
   const textStyle = `color: ${template.style.textColor || "inherit"}; font-size: ${template.style.fontSize}px; font-family: ${escapeHtml((template.style.fontFamily || "inherit").replace(/[;{}<>]/g, ""))};`;
   const richText = paragraphs.map(entries => {
     const row = entries[0].row;
-    const fields = entries.map(({ values, repeatId }) => fieldEntries(row, values).map(({ field, value }) => {
+    const fields = entries.map(({ fields: items, repeatId }) => items.map(({ field, value }) => {
       if (!value?.text) return "";
       const text = value.richText ? inlineValueHtml(value.richText) : escapeHtml(value.text).replace(/\r?\n/g, "<br>");
       const href = field.kind === "link" || field.kind === "sutra" ? safeCardLink(value?.href) : undefined;
@@ -218,7 +219,7 @@ export function renderCardTemplate(template: BoardCardTemplate, values: CardFiel
       if (field.highlightColor) styledContent = `<mark style="background-color: ${field.highlightColor}; color: inherit">${styledContent}</mark>`;
       const fontStyle = `; font-size: ${bounded(field.fontSize ?? template.style.fontSize, 22, 8, 100)}px`
         + ((field.fontFamily || template.style.fontFamily) ? `; font-family: ${escapeHtml((field.fontFamily || template.style.fontFamily!).replace(/[;{}<>]/g, ""))}` : "");
-      const attributes = { "data-field-instance": JSON.stringify([sectionId, repeatId, field.id]), "data-field-label": field.id, "data-field-owner": "card:" + template.id, "data-field-name": field.label };
+      const attributes = { "data-field-instance": JSON.stringify([sectionId, repeatId, field.id]), "data-field-label": decodeValueKey(field.id).fieldId, "data-field-owner": "card:" + template.id, "data-field-name": field.label };
       const style = `color: ${field.color || template.style.textColor || "inherit"}${fontStyle}`;
       return `<span ${Object.entries(attributes).map(([name, value]) => `${name}="${escapeHtml(value)}"`).join(" ")} style="${style}">${decorateTemplateValue(styledContent, attributes, style)}</span>`;
     }).join("")).join("");
@@ -228,7 +229,7 @@ export function renderCardTemplate(template: BoardCardTemplate, values: CardFiel
     const collapse = ` data-template-row="${rowKey}"${row.collapsible ? ` data-template-collapsible="true" data-template-collapsed="${row.collapsedByDefault === true}"` : ""}${parent ? ` data-template-parent="${escapeHtml(JSON.stringify([sectionId, parent.id]))}"` : ""}`;
     return `<p${collapse} style="${textStyle} text-align: ${row.textAlign || "left"}; white-space: pre-wrap; padding-left: ${row.indent}em; text-indent: 0em; line-height: ${row.lineSpacing ?? template.style.lineSpacing}; ${localParagraph}">${fields}</p>`;
   }).join("") + filledExtraRows.map(row => `<p style="${textStyle} text-align: left; white-space: pre-wrap; line-height: ${template.style.lineSpacing}"><span style="${textStyle}">${escapeHtml(row).replace(/\r?\n/g, "<br>")}</span></p>`).join("");
-  const text = paragraphs.map(entries => entries.map(({ row, values }) => fieldEntries(row, values).map(({ value }) => value?.text ?? "").join("")).join("")).concat(filledExtraRows).join("\n");
+  const text = paragraphs.map(entries => entries.map(({ fields }) => fields.map(({ value }) => value?.text ?? "").join("")).join("")).concat(filledExtraRows).join("\n");
   return { richText, text };
 }
 
@@ -288,6 +289,7 @@ export function renderCardSections(template: BoardCardTemplate, sections: CardSe
 }
 
 export function cardTemplateNodeData(template: BoardCardTemplate, values: CardFieldValues = {}, extraRows: string[] = [], sections: CardSection[] = [{ id: "first", values, extraRows }]) {
+  if (template.fieldLinks?.length) sections = sections.map(section => syncCardSectionLinks(template, section, "preserve"));
   const first = sections[0] ?? { values, extraRows };
   return {
     ...renderCardSections(template, sections),
@@ -301,6 +303,12 @@ export function cardTemplateNodeData(template: BoardCardTemplate, values: CardFi
 
 export function detachCardTemplateData(data: Record<string, unknown>) {
   const next = { ...data };
+  if (data.templateExtraText || data.templateExtraRichText) {
+    next.text = [data.text, data.templateExtraText].filter(Boolean).join("\n");
+    next.richText = [data.richText, data.templateExtraRichText].filter(Boolean).join("");
+    delete next.templateExtraText;
+    delete next.templateExtraRichText;
+  }
   delete next.cardTemplateId;
   delete next.cardTemplateSnapshot;
   delete next.cardFieldValues;
@@ -316,6 +324,8 @@ export function cardSectionsFromText(template: BoardCardTemplate, sections: Card
   recoverTemplateFieldsInBody(body, template, sections, templateInputFields);
   const next = structuredClone(sections);
   const inputFields = template.rows.flatMap(row => templateInputFields(row.fields)).filter(field => field.kind !== "constant");
+  const parentIds = new Map(template.rows.flatMap(row => row.fields.flatMap(group => group.kind === "multipart"
+    ? (group.parts ?? []).map(part => [part.id, group.id] as const) : [])));
   const withoutParagraphOverrides = (values: CardFieldValues): CardFieldValues => Object.fromEntries(Object.entries(values).map(([id, value]) => [id, { ...value, paragraphStyle: undefined }]));
   const defaults = new DOMParser().parseFromString(sections.map(section => renderCardTemplate(template, withoutParagraphOverrides(section.values), section.extraRows, section.rowRepeats?.map(repeat => ({ ...repeat, values: withoutParagraphOverrides(repeat.values) })), section.id).richText).join(""), "text/html").body;
   // A repeated card can contain hundreds of fields. Scan each document once,
@@ -354,8 +364,8 @@ export function cardSectionsFromText(template: BoardCardTemplate, sections: Card
     return [field, probe.style.backgroundColor] as const;
   }));
   for (const section of next) for (const entry of [{ id: "", values: section.values }, ...(section.rowRepeats ?? [])]) {
-    for (const field of inputFields) {
-      const key = JSON.stringify([section.id, entry.id, field.id]);
+    for (const field of inputFields) for (const id of valueKeys(entry.values, field.id, parentIds.get(field.id))) {
+      const key = JSON.stringify([section.id, entry.id, id]);
       const inheritedHighlight = inheritedHighlights.get(field);
       const fragments = editedFields.outer.get(key) ?? [], original = defaultFields.outer.get(key)?.[0];
       if (!fragments.length && !original) continue;
@@ -390,16 +400,33 @@ export function cardSectionsFromText(template: BoardCardTemplate, sections: Card
       const richText = inlineValueHtml(local.map((item, index) => (index && item.paragraph !== local[index - 1].paragraph ? "<br>" : "") + item.html).join(""));
       const paragraph = fragments[0]?.closest("p"), baseParagraph = inherited?.closest("p");
       const paragraphStyle = valueParagraphOverrides(paragraph?.getAttribute("style") || "", baseParagraph?.getAttribute("style") || "");
-      entry.values[field.id] = { ...entry.values[field.id], text: templateValueText(richText), richText, paragraphStyle: paragraphStyle || undefined };
+      entry.values[id] = { ...entry.values[id], text: templateValueText(richText), richText, paragraphStyle: paragraphStyle || undefined };
     }
   }
   // New text can inherit the preceding constant's mark when typed at the end of a line.
   // Keep those authored additions independent rather than letting a constant refresh erase them.
   const constants = new Set(template.rows.flatMap(row => templateInputFields(row.fields)).filter(field => field.kind === "constant").map(field => field.id));
+  let activeLiterals: Set<string> | undefined;
   for (const span of editedFields.all) {
-    if (!constants.has(span.dataset.fieldLabel || "")) continue;
+    const label = span.dataset.fieldLabel || "";
+    if (!constants.has(label) && !label.startsWith("@literal:")) continue;
     const original = defaultFields.first.get(span.dataset.fieldInstance!);
-    if (original && span.textContent !== original.textContent) for (const attr of Array.from(span.attributes)) if (attr.name.startsWith("data-field-")) span.removeAttribute(attr.name);
+    if (original && span.textContent !== original.textContent) {
+      for (const attr of Array.from(span.attributes)) if (attr.name.startsWith("data-field-")) span.removeAttribute(attr.name);
+    } else if (label.startsWith("@literal:")) {
+      // A whole-board replacement can empty an answer while leaving its
+      // generated commas and brackets in the captured HTML. Drop only those
+      // no longer supplied by the design, preserving any hand-edited text.
+      if (!activeLiterals) {
+        activeLiterals = new Set();
+        for (const section of next) for (const entry of expandedCardRows(template, section.values, section.rowRepeats, section.deletedRowIds)) {
+          for (const { field } of fieldEntries(entry.row, entry.values)) {
+            if (field.id.startsWith("@literal:")) activeLiterals.add(JSON.stringify([section.id, entry.repeatId, field.id]));
+          }
+        }
+      }
+      if (!activeLiterals.has(span.dataset.fieldInstance!)) span.remove();
+    }
   }
   const chunks = new Map(next.map(section => [section.id, ""]));
   let active = next[0]?.id;
@@ -418,8 +445,12 @@ export function cardSectionsFromText(template: BoardCardTemplate, sections: Card
     const previous = sections.find(item => item.id === section.id)!;
     const before = new DOMParser().parseFromString(previous.editedText?.html ?? renderCardTemplate(template, previous.values, previous.extraRows, previous.rowRepeats, previous.id, previous.deletedRowIds).richText, "text/html").body;
     const previousFields = new Set(Array.from(before.querySelectorAll<HTMLElement>("[data-field-instance]")).map(span => span.dataset.fieldInstance!));
-    const present = (fields: ReadonlySet<string>, row: CardTemplateRow, repeatId: string) => rowFields.get(row)!
-      .some(field => fields.has(JSON.stringify([section.id, repeatId, field.id])));
+    const repeatValues = new Map(section.rowRepeats?.map(copy => [copy.id, copy.values]));
+    const present = (fields: ReadonlySet<string>, row: CardTemplateRow, repeatId: string) => {
+      const values = repeatValues.get(repeatId) ?? section.values;
+      return rowFields.get(row)!.some(field => valueKeys(values, field.id, parentIds.get(field.id))
+        .some(id => fields.has(JSON.stringify([section.id, repeatId, id]))));
+    };
     const deleted = new Set(section.deletedRowIds ?? []);
     for (const repeat of section.rowRepeats ?? []) {
       const row = template.rows.find(row => row.id === repeat.rowId);
@@ -433,8 +464,11 @@ export function cardSectionsFromText(template: BoardCardTemplate, sections: Card
     }
     section.deletedRowIds = [...deleted];
   }
-  for (const section of next) section.editedText = { html: chunks.get(section.id) || "", baseline: renderCardTemplate(template, section.values, section.extraRows, section.rowRepeats, section.id, section.deletedRowIds).richText };
-  return next;
+  // The captured HTML still shows the old destination. Keep that exact value in
+  // the baseline so refreshEditedTemplate can update it without losing free text.
+  const capturedTemplate = template.fieldLinks?.length ? { ...template, fieldLinks: undefined } : template;
+  for (const section of next) section.editedText = { html: chunks.get(section.id) || "", baseline: renderCardTemplate(capturedTemplate, section.values, section.extraRows, section.rowRepeats, section.id, section.deletedRowIds).richText };
+  return template.fieldLinks?.length ? next.map(section => syncCardSectionLinks(template, section)) : next;
 }
 
 /** Explicitly recognize old visible text without scanning or modifying other objects. */

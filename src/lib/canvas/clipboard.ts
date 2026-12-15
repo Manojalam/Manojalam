@@ -3,6 +3,8 @@ import { normalizeTable, tableTemplateDesign, tablePlainText } from "./table";
 import { buildHierarchy, getSubtree } from "../layout/hierarchy";
 import { includeAttachedExternalNoteIds } from "./node-note";
 import { trimRichTextContent, trimTextContentLines } from "./rich-text-paste";
+import { additionalTemplateText, readFieldTemplates } from "./field-templates";
+import { clearTemplateValues } from "./card-templates";
 
 export const MANOJALAM_NODES_MIME = "application/x-manojalam-nodes";
 export const MANOJALAM_CLIPBOARD_VERSION = 1;
@@ -27,6 +29,8 @@ export interface CanvasObjectSelection {
 const NODE_CONTENT_FIELDS = [
   "text",
   "richText",
+  "templateExtraText",
+  "templateExtraRichText",
   "label",
   "title",
   "topic",
@@ -212,6 +216,7 @@ export function prepareDuplicatedNodeData(
 }
 
 export function hasNodeContent(data: Record<string, unknown>): boolean {
+  if (data.fieldTemplates && additionalTemplateText(data)) return true;
   return !!(data.ink as { strokes?: unknown[] } | undefined)?.strokes?.length || NODE_CONTENT_FIELDS.some((field) =>
     typeof data[field] === "string" && data[field].length > 0
   ) || NODE_CONTENT_COLLECTIONS.some((field) =>
@@ -228,6 +233,10 @@ export function clearNodeContent(data: Record<string, unknown>): Record<string, 
   }
   for (const field of NODE_CONTENT_COLLECTIONS) {
     if (Array.isArray(next[field])) next[field] = [];
+  }
+  if (next.fieldTemplates) {
+    next.fieldTemplates = Object.fromEntries(Object.entries(readFieldTemplates(data)).map(([name, card]) =>
+      [name, { ...card, sections: clearTemplateValues(card.sections) }]));
   }
   if (data.table) {
     const table = normalizeTable(data.table);
@@ -267,7 +276,7 @@ export function trimNodeContent(
   for (const field of NODE_CONTENT_FIELDS) {
     const value = data[field];
     if (typeof value !== "string") continue;
-    const trimmed = field === "richText"
+      const trimmed = field === "richText" || field === "templateExtraRichText"
       ? trimRichTextContent(value)
       : trimTextContentLines(value);
     if (trimmed !== value) setField(field, trimmed);

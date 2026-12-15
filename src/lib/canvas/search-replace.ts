@@ -1,7 +1,8 @@
 import { searchTextOffsets } from "./search-highlight";
 import { NODE_TEXT_FIELDS, nodeRichTextPlainText } from "./node-text";
-import { normalizeTable, tableRowOrder, tableMergeAt, tablePlainText, TABLE_HEADER, TABLE_LABEL } from "./table";
-import { cardSectionsFromText, renderCardSections } from "./card-templates";
+import { getCellTemplate, normalizeTable, tableRowOrder, tableMergeAt, tablePlainText, TABLE_HEADER, TABLE_LABEL, type TableTemplateContent } from "./table";
+import { cardSections, cardSectionsFromText, cardTemplateNodeData, normalizeCardTemplates, renderCardSections } from "./card-templates";
+import { readFieldTemplates } from "./field-templates";
 
 /** Edit only text nodes: never interpret replacement text as HTML or change link URLs. */
 export function replaceSearchText(value: string, query: string, replacement: string, occurrence?: number, rich = false) {
@@ -40,6 +41,11 @@ export function replaceNodeSearch(data: Record<string, unknown>, query: string, 
     count += result.count;
     return rich !== undefined ? { plain: nodeRichTextPlainText(result.value), rich: result.value } : { plain: result.value, rich };
   };
+  const editTemplate = (card: TableTemplateContent) => {
+    const rendered = renderCardSections(card.template, card.sections);
+    const result = edit(rendered.text, rendered.richText);
+    if (result.rich !== rendered.richText) card.sections = cardSectionsFromText(card.template, card.sections, result.rich!);
+  };
   if (data.table) {
     const table = normalizeTable(data.table);
     const columns = [...(table.showRowLabels ? [TABLE_LABEL] : []), ...table.columns.map(column => column.id)];
@@ -49,44 +55,60 @@ export function replaceNodeSearch(data: Record<string, unknown>, query: string, 
       for (const r of merge?.rowIds ?? [rowId]) for (const c of merge?.columnIds ?? [columnId]) {
         const columnIndex = table.columns.findIndex(column => column.id === c);
         const column = table.columns[columnIndex], row = table.rows.find(row => row.id === r);
+        const card = getCellTemplate(table, c, r);
         if (r === TABLE_HEADER) {
-          if (c === TABLE_LABEL) { const result = edit(table.labelHeader ?? "Row label", table.labelHeaderRichText); table.labelHeader = result.plain; table.labelHeaderRichText = result.rich; }
+          if (c === TABLE_LABEL) { const result = edit(table.labelHeader ?? (card ? "" : "Row label"), table.labelHeaderRichText); table.labelHeader = result.plain; table.labelHeaderRichText = result.rich; }
           else { const result = edit(column.name, column.richText); column.name = result.plain; column.richText = result.rich; }
         } else if (row) {
           if (c === TABLE_LABEL) { const result = edit(row.label ?? "", row.labelRichText); row.label = result.plain; row.labelRichText = result.rich; }
-          else if (row.templates?.[c]) {
-            const card = row.templates[c];
-            const rendered = renderCardSections(card.template, card.sections);
-            const result = edit(rendered.text, rendered.richText);
-            if (result.rich !== rendered.richText) card.sections = cardSectionsFromText(card.template, card.sections, result.rich!);
-          } else {
+          else {
             const result = edit(row.cells[columnIndex], row.richCells?.[c]);
             row.cells[columnIndex] = result.plain;
             if (result.rich !== undefined) row.richCells = { ...row.richCells, [c]: result.rich };
           }
         }
+        if (card) editTemplate(card);
       }
     }
     return { patch: { table, text: tablePlainText(table) } as Record<string, unknown>, count };
   }
+  const patch: Record<string, unknown> = {};
   if (typeof data.richText === "string" && data.richText) {
     const result = edit(String(data.text ?? ""), data.richText);
-    const patch: Record<string, unknown> = { richText: result.rich, text: result.plain };
-    for (const field of NODE_TEXT_FIELDS) {
-      if (typeof data[field] === "string" && data[field] === data.text) patch[field] = result.plain;
+    Object.assign(patch, { richText: result.rich, text: result.plain });
+    if (data.cardTemplateId && !data.freeCardLayout && result.rich !== data.richText) {
+      const template = normalizeCardTemplates([data.cardTemplateSnapshot])[0];
+      if (template) {
+        const sections = cardSectionsFromText(template, cardSections(data), result.rich!);
+        Object.assign(patch, cardTemplateNodeData(template, undefined, undefined, sections));
+      }
     }
-    return { patch, count };
+    for (const field of NODE_TEXT_FIELDS) {
+      // A regenerated template can also remove separators or refresh a
+      // mirrored field. Its final text is authoritative for every alias.
+      if (typeof data[field] === "string" && data[field] === data.text) patch[field] = patch.text;
+    }
+  } else {
+    const seen = new Map<string, string>();
+    for (const field of NODE_TEXT_FIELDS) {
+      if (typeof data[field] !== "string") continue;
+      const value = data[field] as string;
+      const key = value.normalize("NFC").replace(/\s+/gu, " ").trim();
+      if (seen.has(key)) { patch[field] = seen.get(key); continue; }
+      const result = edit(value);
+      patch[field] = result.plain;
+      seen.set(key, result.plain);
+    }
   }
-  const patch: Record<string, unknown> = {};
-  const seen = new Map<string, string>();
-  for (const field of NODE_TEXT_FIELDS) {
-    if (typeof data[field] !== "string") continue;
-    const value = data[field] as string;
-    const key = value.normalize("NFC").replace(/\s+/gu, " ").trim();
-    if (seen.has(key)) { patch[field] = seen.get(key); continue; }
-    const result = edit(value);
-    patch[field] = result.plain;
-    seen.set(key, result.plain);
+  if (data.templateExtraText || data.templateExtraRichText) {
+    const extra = edit(String(data.templateExtraText ?? ""), typeof data.templateExtraRichText === "string" ? data.templateExtraRichText : undefined);
+    patch.templateExtraText = extra.plain;
+    patch.templateExtraRichText = extra.rich;
+  }
+  if (data.fieldTemplates) {
+    const templates = structuredClone(readFieldTemplates(data));
+    Object.values(templates).forEach(editTemplate);
+    patch.fieldTemplates = templates;
   }
   return { patch, count };
 }

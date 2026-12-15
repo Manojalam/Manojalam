@@ -2,6 +2,7 @@ import type { Node } from "@xyflow/react";
 import type { ShapeType } from "../types";
 import { getNodeRect } from "../layout/geometry";
 import { normalizeTable, tablePlainText } from "../canvas/table";
+import { additionalTemplateText } from "../canvas/field-templates";
 
 export const POWERPOINT_SLIDE = {
   width: 13.333,
@@ -271,6 +272,12 @@ function textPart(value: unknown): string | null {
 
 /** Build editable, useful text for every board-node family. */
 export function editableNodeText(node: Node): string {
+  const extra = additionalTemplateText(node.data ?? {});
+  const primary = primaryNodeText(node);
+  return [extra && primary === "Untitled" ? "" : primary, extra].filter(Boolean).join("\n");
+}
+
+function primaryNodeText(node: Node): string {
   const data = (node.data ?? {}) as Record<string, unknown>;
   const compact = (values: unknown[]) => values.map(textPart).filter((value): value is string => Boolean(value));
   switch (node.type) {

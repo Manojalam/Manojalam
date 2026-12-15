@@ -29,7 +29,7 @@ import { shouldConstrainTextToNode } from "@/lib/canvas/node-sizing";
 import type { StickyNoteNodeData, InternalFillRegion, BorderLayer } from "@/lib/types";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
-import { RichTextEditor } from "../RichTextEditor";
+import { ObjectTextEditor, startInlineTemplate } from "../ObjectTextEditor";
 import { InternalFillLayer } from "../InternalFillLayer";
 import { BorderLayers } from "../BorderLayers";
 import { NodeQuickActions } from "./NodeQuickActions";
@@ -234,13 +234,16 @@ function StickyNoteNodeComponent({ id, data, selected, width, height }: NodeProp
         <div
           data-node-content-layer="true"
           data-node-owner={id}
+          onPointerDownCapture={event => {
+            if (!isDrawing && data.cardTemplateId) startInlineTemplate(event, id, editing, point => { setEditFocusPoint(point); setEditing(true); });
+          }}
           className={cn(
             "relative z-10 text-sm",
-            editing ? "nodrag nopan cursor-text" : "cursor-grab active:cursor-grabbing"
+            editing || data.cardTemplateId ? "nodrag nopan cursor-text" : "cursor-grab active:cursor-grabbing"
           )}
           style={{ color: "#374151" }}>
           <div className="w-full" style={{ ...textPresentation.style, ...textRotationStyle(textRotation) }}>
-            <RichTextEditor
+            <ObjectTextEditor data={data}
             nodeId={id}
             initialContent={initialContent}
             editable={editing}

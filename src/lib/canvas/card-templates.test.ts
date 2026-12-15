@@ -2,6 +2,10 @@ import { decorateTemplateValue, inlineValueHtml, refreshEditedTemplate, valuePar
 import { removeAppliedTemplateData } from "./remove-applied-template";
 import { hiddenTemplateRows } from "./template-row-collapse";
 import { placeTemplateField } from "./template-field-order";
+import { syncCardSectionLinks } from "./template-field-links";
+import { refreshTemplateContent, templateInstanceCount } from "./refresh-template-content";
+import { readFieldTemplates } from "./apply-content-template";
+import { TABLE_LABEL, createTable, readTable } from "./table";
 import type { CardSection } from "../types";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -13,6 +17,111 @@ import { TemplateRowCollapse } from "./template-row-collapse";
 import { ParagraphLayout } from "./paragraph-layout";
 import { FieldLabel, FieldTextStyle } from "./field-label";
 import { recoverCardSections, repeatCardSectionRow, clearTemplateValues, expandedCardRows, insertCardRowRepeat, cardSections, cardSectionsFromText, cardTemplateNodeData, detachCardTemplateData, newHomeworkTemplate, normalizeCardTemplates, renderCardSections, renderCardTemplate, savedHomeworkTemplate } from "./card-templates";
+
+test("field links use stable leaf IDs and reject cycles, duplicate destinations and missing or non-text fields", () => {
+  const template = newHomeworkTemplate("links");
+  template.rows[1].fields.push({ id: "group", label: "Parts", color: "", kind: "multipart", parts: [
+    { id: "part", kind: "text", label: "Part", color: "" },
+    { id: "divider", kind: "constant", label: "Divider", color: "", constantText: " + " },
+  ] });
+  template.rows.reverse();
+  const first = { from: "part", to: "answer", mode: "live" };
+  const second = { from: "answer", to: "question", mode: "live" };
+  const saved = normalizeCardTemplates([{ ...template, fieldLinks: [
+    second, first, { from: "question", to: "part", mode: "once" },
+    ...["answer", "sutram", "divider", "group", "unknown", "example"].map(from => ({ from, to: from === "answer" ? "question" : "example", mode: "live" })),
+    { from: "part", to: "example", mode: "invalid" }, null,
+  ] }])[0];
+  assert.deepEqual(saved.fieldLinks, [first, second]);
+  const values = { part: { text: "वद्", richText: "<strong>वद्</strong>" } };
+  const data = cardTemplateNodeData(saved, values);
+  assert.equal(data.cardFieldValues.question.text, "वद्");
+  assert.equal(data.cardFieldValues.question.richText, undefined);
+  assert.equal(data.cardFieldValues.part.richText, values.part.richText);
+  assert.match(data.richText, /data-field-label="question"[^>]*color: #1d4ed8[^>]*>वद्/);
+  assert.deepEqual(normalizeCardTemplates([{ ...saved, rows: saved.rows.filter(row => row.id !== "answer_row") }])[0].fieldLinks, undefined);
+});
+
+test("one-time copies survive idle saves, then stay independent through edits and explicit clears", () => {
+  const template = newHomeworkTemplate("copy");
+  template.fieldLinks = [{ from: "answer", to: "question", mode: "once" }];
+  const source = (text: string, section?: CardSection): CardSection => ({
+    id: "one", extraRows: [], values: { ...section?.values, answer: { text } },
+  });
+  const draft = syncCardSectionLinks(template, source("व"), false);
+  const saved = cardTemplateNodeData(template, {}, [], [draft]).cardSections[0];
+  assert.equal(saved.values.question.text, "व");
+  const complete = syncCardSectionLinks(template, source("वद्", saved));
+  assert.deepEqual(complete.values.question, { text: "वद्" });
+  assert.equal(syncCardSectionLinks(template, source("भू", complete)).values.question.text, "वद्");
+  complete.values.question = { text: "" };
+  assert.equal(syncCardSectionLinks(template, source("भू", complete)).values.question.text, "");
+  assert.equal(syncCardSectionLinks(template, source("", draft)).values.question, undefined);
+});
+
+test("repeats resolve in their own line while cross-row links refer to the original", () => {
+  const template = newHomeworkTemplate("repeats");
+  template.fieldLinks = [{ from: "answer", to: "question", mode: "live" }, { from: "answer", to: "example", mode: "live" }];
+  const section: CardSection = { id: "one", values: { answer: { text: "one" } }, extraRows: [],
+    rowRepeats: [{ id: "copy", rowId: "answer_row", values: { answer: { text: "two" } }, newLine: true }] };
+  const linked = syncCardSectionLinks(template, section);
+  assert.deepEqual(linked.values.example, { text: "one" });
+  assert.deepEqual(linked.values.question, { text: "one" });
+  assert.deepEqual(linked.rowRepeats![0].values.example, { text: "two" });
+  assert.equal(section.rowRepeats![0].values.example, undefined);
+  assert.equal(syncCardSectionLinks(template, linked), linked);
+  assert.equal(renderCardSections(template, [section]).text, "one\noneone\ntwotwo");
+  assert.equal(syncCardSectionLinks(template, { ...linked, deletedRowIds: ["answer_row"] }).values.question.text, "");
+  template.rows[1].fields[0].copyOnRepeat = false;
+  const next = repeatCardSectionRow(template, linked, "answer_row", "", "after", "new", true);
+  assert.equal(next.rowRepeats![0].values.example?.text || "", "");
+});
+
+test("direct source edits refresh a mirror and its conditional text without losing free text", () => withTemplateDom(parse => {
+  const template = newHomeworkTemplate("source");
+  template.rows[0].fields.push({ id: "mark", label: "Suffix", kind: "constant", color: "", constantText: "!", constantWhenFieldId: "question" });
+  template.fieldLinks = [{ from: "answer", to: "question", mode: "live" }];
+  const data = cardTemplateNodeData(template, { answer: { text: "भू" } });
+  const body = parse(data.richText).body;
+  body.querySelector('[data-field-label="answer"]')!.textContent = "वद्";
+  const captured = cardSectionsFromText(template, data.cardSections, body.innerHTML + "<p>extra</p>");
+  const rendered = renderCardSections(template, captured);
+  assert.equal(captured[0].values.question.text, "वद्");
+  assert.match(rendered.text, /वद्!/);
+  assert.doesNotMatch(rendered.text, /भू/);
+  assert.match(rendered.text, /extra/);
+  assert.equal(renderCardTemplate(template, { answer: { text: "" } }).text, "");
+}));
+
+test("shared design saves update cells, headers, object fields and ordinary objects, then unlink preserves each answer", () => {
+  const template = newHomeworkTemplate("shared");
+  const content = (text: string) => ({ template, independent: true as const, sections: [{ id: "one", extraRows: [], values: { answer: { text } } }] });
+  const table = createTable(1, 1);
+  const id = table.columns[0].id;
+  table.showRowLabels = true;
+  table.headerTemplates = { [id]: content("head") };
+  table.rows[0].templates = { [TABLE_LABEL]: content("label"), [id]: content("cell") };
+  const node = { id: "table", type: "table", data: { table }, position: { x: 0, y: 0 } };
+  const linked = structuredClone(template);
+  linked.fieldLinks = [{ from: "answer", to: "question", mode: "live" }];
+  linked.rows[0].fields[0].bold = true;
+  assert.equal(templateInstanceCount(node, linked.id), 3);
+  const changed = refreshTemplateContent(node, linked, {});
+  const updated = readTable(changed.data.table);
+  assert.equal(updated.headerTemplates![id].sections[0].values.question.text, "head");
+  assert.equal(updated.rows[0].templates![TABLE_LABEL].sections[0].values.question.text, "label");
+  assert.equal(updated.rows[0].templates![id].template.rows[0].fields[0].bold, true);
+  assert.match(String(changed.data.text), /cell\ncell/);
+  const unlinked = readTable(refreshTemplateContent(changed, template, {}).data.table);
+  assert.equal(unlinked.rows[0].templates![id].sections[0].values.question.text, "cell");
+  assert.equal(table.rows[0].templates[id].sections[0].values.question, undefined);
+  const card = { ...node, type: "grammar", data: { rule: "free", fieldTemplates: { rule: content("rule"), topic: content("topic") } } };
+  const newCard = refreshTemplateContent(card, linked, {});
+  assert.equal(newCard.data.rule, "free");
+  assert.equal(readFieldTemplates(newCard.data).topic.sections[0].values.question.text, "topic");
+  const shape = { ...node, type: "shape", data: cardTemplateNodeData(template, { answer: { text: "word" } }) };
+  assert.match(String(refreshTemplateContent(shape, linked, {}).data.richText), /<strong>word<\/strong>/);
+});
 
 test("template paragraph typography survives editor round trips independently of object defaults", () => {
   const template = newHomeworkTemplate("paragraph-basis");

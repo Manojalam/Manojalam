@@ -1,6 +1,9 @@
 "use client";
 
 import { renderedBorderColor } from "@/lib/canvas/node-border-color";
+import { chartRings, chartRingSegments, chartWithTemplateLabels, mergedChildIndices, segmentAllocationCount, segmentField } from "@/lib/canvas/radial-template";
+import { readFieldTemplates } from "@/lib/canvas/field-templates";
+import { FieldTemplateEditor } from "../EditableObjectText";
 import { SvgSurfacePaint } from "../SvgSurfacePaint";
 import { textEntryPoint } from "@/lib/canvas/text-entry";
 
@@ -37,7 +40,7 @@ import type {
 } from "@/lib/types";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
-import { RichTextEditor } from "../RichTextEditor";
+import { ObjectTextEditor, startInlineTemplate } from "../ObjectTextEditor";
 import { SampleCardContent } from "../SampleCardContent";
 import { InternalFillLayer } from "../InternalFillLayer";
 import { BorderLayers } from "../BorderLayers";
@@ -350,32 +353,6 @@ function fitCenterText(
   return { lines: fallbackLines, fontSize, lineAdvance: fontSize * (devanagari ? 1.36 : 1.12) };
 }
 
-function chartRingSegments(ring: RadialChartRing): RadialChartSegment[] {
-  const count = Math.max(0, Math.min(360, Math.round(ring.segmentCount ?? 1)));
-  const segments = ring.segments ?? [];
-  return Array.from({ length: count }, (_, index) => segments[index] ?? { id: `segment-${index + 1}` });
-}
-
-function segmentAllocationCount(segment: RadialChartSegment): number {
-  const count = segment.childCount === 0 ? segment.mergedChildCount ?? 1 : segment.childCount ?? 1;
-  return Math.max(1, Math.round(count));
-}
-
-function normalizeRelationshipRingCounts(rings: RadialChartRing[]): RadialChartRing[] {
-  const normalized = rings.map((ring) => ({ ...ring }));
-  for (let ringIndex = 0; ringIndex < normalized.length - 1; ringIndex += 1) {
-    const parents = chartRingSegments(normalized[ringIndex]);
-    if (!parents.some((segment) => segment.childCount != null)) continue;
-    const childCount = parents.reduce(
-      (sum, segment) => sum + segmentAllocationCount(segment),
-      0
-    );
-    const nextRing = normalized[ringIndex + 1];
-    normalized[ringIndex + 1] = { ...nextRing, segmentCount: childCount };
-  }
-  return normalized;
-}
-
 type SegmentAngle = { start: number; end: number };
 
 function radialRingAngles(rings: RadialChartRing[], chartRotation: number): SegmentAngle[][] {
@@ -432,21 +409,6 @@ function radialRingAngles(rings: RadialChartRing[], chartRotation: number): Segm
   });
 
   return result;
-}
-
-function mergedChildIndices(rings: RadialChartRing[]): Set<number>[] {
-  const hidden = rings.map(() => new Set<number>());
-  rings.slice(0, -1).forEach((ring, ringIndex) => {
-    let childIndex = 0;
-    chartRingSegments(ring).forEach((segment) => {
-      const logicalCount = segmentAllocationCount(segment);
-      if (segment.childCount === 0) {
-        for (let offset = 0; offset < logicalCount; offset += 1) hidden[ringIndex + 1].add(childIndex + offset);
-      }
-      childIndex += logicalCount;
-    });
-  });
-  return hidden;
 }
 
 type MergedChildSource = { ringIndex: number; segmentIndex: number; segment: RadialChartSegment };
@@ -531,9 +493,7 @@ function RadialChartLayer({
 
   if (!chart?.enabled) return null;
   const drawLabelBoxGuides = resolveLabelBoxGuideVisibility(showLabelBoxGuides);
-  const rings = normalizeRelationshipRingCounts(
-    chart.rings?.length ? chart.rings : [{ id: "ring-1", segmentCount: 6 }]
-  );
+  const rings = chartRings(chart);
   const centerRadius = Math.max(0, Math.min(42, chart.centerRadius ?? 14));
   const outerRadius = 49;
   const bands = radialRingBands(rings, centerRadius, outerRadius);
@@ -1135,6 +1095,20 @@ function ShapeNodeComponent({ id, data, selected, width, height }: NodeProps) {
   const [editing, setEditing] = useState(false);
   const [editFocusPoint, setEditFocusPoint] = useState<{ clientX: number; clientY: number } | null>(null);
   const [chartTextEdit, setChartTextEdit] = useState<ChartTextEdit | null>(null);
+  const [chartField, setChartField] = useState<string | null>(null);
+  const renderedChart = useMemo(() => radialChart?.enabled ? chartWithTemplateLabels(radialChart, dd) : radialChart, [radialChart, dd]);
+  const chartCard = chartField && selected && radialChart?.enabled ? readFieldTemplates(dd)[chartField] : undefined;
+  useEffect(() => {
+    if (!radialChart?.enabled) return;
+    const fill = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (detail?.nodeId !== id || !detail.field || d.locked) return;
+      setChartTextEdit(null);
+      setChartField(detail.field);
+    };
+    window.addEventListener("vidya:fill-template", fill);
+    return () => window.removeEventListener("vidya:fill-template", fill);
+  }, [id, radialChart?.enabled, d.locked]);
   const initialContent = (dd.richText as string) || (d.text as string) || "";
   const presentationKey = textMeasurementKey(dd);
   const intrinsicContentSize = (dd.matrixIntrinsicSize ?? dd.intrinsicContentSize) as
@@ -1270,6 +1244,28 @@ function ShapeNodeComponent({ id, data, selected, width, height }: NodeProps) {
   const shapeStyle: CSSProperties = SHAPE_POLYGON_CLIP_PATHS[renderedShapeType as ShapeType]
     ? { clipPath: SHAPE_POLYGON_CLIP_PATHS[renderedShapeType as ShapeType] }
     : { borderRadius: bRadius };
+  const openChartText = (edit: ChartTextEdit) => {
+    const state = useCanvasStore.getState();
+    if (!radialChart || d.locked || state.board?.accessRole === "viewer" || state.layers.some(layer => layer.id === d.layerId && layer.locked) || useUIStore.getState().presentationMode) return;
+    const ring = edit.kind === "segment" && chartRings(radialChart)[edit.ringIndex];
+    const field = ring && edit.kind === "segment" ? segmentField(ring, chartRingSegments(ring)[edit.segmentIndex]) : "chartCenter";
+    useUIStore.setState({ selectedObjectField: { nodeId: id, field } });
+    if (!selected) useCanvasStore.setState({
+      nodes: state.nodes.map(node => node.id === id || node.selected ? { ...node, selected: node.id === id } : node),
+      selectedNodeIds: [id], selectedEdgeIds: [],
+    });
+    setEditing(false);
+    if (readFieldTemplates(dd)[field]) {
+      setChartTextEdit(null);
+      setChartField(field);
+    } else {
+      setChartField(null);
+      editHistoryCaptured.current = false;
+      editDirty.current = false;
+      pushHistory();
+      setChartTextEdit(edit);
+    }
+  };
   const activeChartTextEdit = selected && radialChart?.enabled ? chartTextEdit : null;
   // Only the active chart editor needs screen-space sizing. Ordinary shapes
   // must not rerender their rich text whenever the canvas pans or zooms.
@@ -1433,26 +1429,19 @@ function ShapeNodeComponent({ id, data, selected, width, height }: NodeProps) {
           )}
 
           <RadialChartLayer
-            chart={radialChart}
+            chart={renderedChart}
             borderColor={borderColor}
             maximizeText={dd.maximizeText === true}
             showLabelBoxGuides={showLabelBoxGuides}
             editingText={activeChartTextEdit}
-            onSegmentEdit={(edit) => {
-              editHistoryCaptured.current = false;
-              editDirty.current = false;
-              pushHistory();
-              setEditing(false);
-              setChartTextEdit(edit);
-            }}
-            onCenterEdit={(edit) => {
-              editHistoryCaptured.current = false;
-              editDirty.current = false;
-              pushHistory();
-              setEditing(false);
-              setChartTextEdit(edit);
-            }}
+            onSegmentEdit={openChartText}
+            onCenterEdit={openChartText}
           />
+
+          {chartField && chartCard && !d.locked && <div data-export-ignore data-object-text-field={chartField}
+            className="nodrag nopan nowheel absolute inset-x-[5%] top-1/2 z-40 max-h-[90%] -translate-y-1/2 overflow-auto rounded-md border bg-background p-2 text-foreground shadow-md">
+            <FieldTemplateEditor key={chartField + chartCard.template.id} nodeId={id} field={chartField} card={chartCard} onBlur={() => setChartField(null)} />
+          </div>}
 
           {activeChartTextEdit && (
             <textarea
@@ -1530,16 +1519,8 @@ function ShapeNodeComponent({ id, data, selected, width, height }: NodeProps) {
           {!radialChart?.enabled && (
             <div
               onPointerDownCapture={event => {
-                if (!d.cardTemplateId || d.locked || event.button !== 0 || editing || (event.target as HTMLElement).closest("a[href], button, [data-template-toggle]")) return;
-                const access = useCanvasStore.getState();
-                if (access.board?.accessRole === "viewer" || access.layers.some(layer => layer.id === d.layerId && layer.locked)) return;
-                event.stopPropagation();
-                if (!selected) {
-                  const state = useCanvasStore.getState();
-                  useCanvasStore.setState({ nodes: state.nodes.map(node => ({ ...node, selected: node.id === id })), selectedNodeIds: [id], selectedEdgeIds: [] });
-                }
-                setEditFocusPoint({ clientX: event.clientX, clientY: event.clientY });
-                setEditing(true);
+                if (isDrawing) return;
+                if (d.cardTemplateId) startInlineTemplate(event, id, editing, point => { setEditFocusPoint(point); setEditing(true); });
               }}
               className={cn(
                 "absolute inset-0 z-10 box-border text-center text-sm font-medium text-foreground",
@@ -1575,7 +1556,7 @@ function ShapeNodeComponent({ id, data, selected, width, height }: NodeProps) {
                     matrixCell && editing && "overflow-y-auto overscroll-contain nowheel",
                     renderContourTextFlow && "h-full max-h-none"
                   )}>
-                    {d.sampleTemplateId && !d.freeCardLayout ? <SampleCardContent nodeId={id} /> : <RichTextEditor
+                    {d.sampleTemplateId && !d.freeCardLayout ? <SampleCardContent nodeId={id} /> : <ObjectTextEditor data={data}
                       nodeId={id}
                       initialContent={initialContent}
                       editable={editing}
