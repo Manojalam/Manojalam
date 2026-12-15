@@ -39,11 +39,13 @@ export function CrossBoardTemplateLibrary({ kind = "card" }: { kind?: "card" | "
       if (!state.createSampleCard(id)) state.openTemplateSample(id);
     } else state.createFromStyleTemplate(id);
   };
-  return <section aria-label="Templates from all boards" className="space-y-2 border-b p-3">
-    <h3 className="text-xs font-semibold">{kind === "card" ? "Templates from all boards" : kind === "sample" ? "Appearances from other boards" : "Shared styles from other boards"}</h3>
-    <p className="text-[10px] text-muted-foreground">Reuse saved items from your other boards. Each board keeps its own editable copy.</p>
+  return <section aria-label="Templates from all boards" className={kind === "card" ? "space-y-2" : "space-y-2 border-b p-3"}>
+    {kind !== "card" && <>
+      <h3 className="text-xs font-semibold">{kind === "sample" ? "Appearances from other boards" : "Shared styles from other boards"}</h3>
+      <p className="text-[10px] text-muted-foreground">Reuse saved items from your other boards. Each board keeps its own editable copy.</p>
+    </>}
     {loading ? <p className="text-xs">Loading your templates...</p> : error ? <p role="alert" className="text-xs">Could not load your templates. Try refreshing.</p> : selected ? <>
-      <select aria-label="Template from any board" className="h-8 w-full rounded border bg-background px-2 text-xs" value={selected.key} onChange={event => setChosen(event.target.value)}>
+      <select aria-label="Template from any board" className="h-9 w-full min-w-0 truncate rounded-md border border-foreground/15 bg-card px-2 text-xs" value={selected.key} onChange={event => setChosen(event.target.value)}>
         {entries.map(entry => <option key={entry.key} value={entry.key}>{entry.template.name} - {entry.kind === "style" ? "Linked style" : entry.kind === "card" ? "Text template" : "Sample"} ({entry.sourceTitle})</option>)}
       </select>
       {localCopy && <p className="text-[10px] text-muted-foreground">This board already has a copy. Using it keeps your local design edits.</p>}

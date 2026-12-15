@@ -20,11 +20,8 @@ import { CanvasLayersPanel } from "./CanvasLayersPanel";
 import { MatrixFoldPanel } from "./MatrixFoldPanel";
 import { MatrixCreationControls } from "./MatrixCreationControls";
 import { ChildOrderControls } from "./ChildOrderControls";
-import { getCellTemplate, readTable } from "@/lib/canvas/table";
 import { objectPropertiesLabel, supportsShapePadding } from "@/lib/canvas/property-tabs";
 import { objectCapabilities } from "@/lib/canvas/object-capabilities";
-import { RemoveAppliedTemplate } from "./RemoveAppliedTemplate";
-import { TemplateContentActions } from "./TemplateContentActions";
 import { MediaAttachmentMenu } from "./MediaAttachmentMenu";
 
 function ObjectToolsSlot({ nodeId, hidden }: { nodeId: string; hidden: boolean }) {
@@ -57,7 +54,6 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
     propertiesTab: state.propertiesTab,
     layoutPanelOpen: state.layoutPanelOpen,
     layersPanelOpen: state.layersPanelOpen,
-    fillingTableColumn: state.fillingTableColumn,
     setBoardPanel: state.setBoardPanel,
     setLayoutPanelOpen: state.setLayoutPanelOpen,
     setLayersPanelOpen: state.setLayersPanelOpen,
@@ -73,9 +69,6 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
   const candidate = selected.length === 1 ? selected[0] : undefined;
   const noteImageId = candidate?.type === "image" ? candidate.id : typeof candidate?.data.imageNotesFor === "string" || typeof candidate?.data.noteForAttachmentId === "string" ? String(candidate.data.noteForNodeId) : undefined;
   const noteAttachmentId = typeof candidate?.data.noteForAttachmentId === "string" ? candidate.data.noteForAttachmentId : undefined;
-  const target = ui.fillingTableColumn;
-  const cell = candidate?.type === "table" && target?.nodeId === candidate.id && target.rowId && getCellTemplate(readTable(candidate.data.table), target.columnId, target.rowId)
-    ? { columnId: target.columnId, rowId: target.rowId } : undefined;
   const auxiliary = ui.layoutPanelOpen || ui.layersPanelOpen;
   const editing = !auxiliary && ui.boardPanel !== "board";
   const labels = selected.map(node => objectPropertiesLabel(node, nodes, edges));
@@ -133,7 +126,7 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
     if (ui.propertiesTab !== activeTab) useUIStore.setState({ propertiesTab: activeTab });
   }, [activeTab, ui.propertiesTab]);
   return <>
-    <header className="max-h-[40vh] shrink-0 overflow-y-auto border-b bg-background" data-properties-header>
+    <header className="max-h-[40vh] shrink-0 overflow-y-auto border-b border-foreground/10 bg-background" data-properties-header>
       <div className="flex items-center justify-between px-3 py-2">
         <h2 className="text-sm font-semibold">{ui.boardPanel === "board" ? "Board settings" : "Properties"}</h2>
         <div className="flex gap-1">
@@ -150,24 +143,23 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
       </div>
       {candidate?.type === "image" && ui.boardPanel !== "board" && <button type="button" disabled={viewer || anyLocked} className="mx-3 mb-2 rounded border px-3 py-1.5 text-sm hover:bg-accent disabled:opacity-50" onClick={() => useCanvasStore.getState().createNodeNote(candidate.id)}>{nodes.some(node => node.data.noteForNodeId === candidate.id && typeof node.data.imageNotesFor === "string") ? "Edit linked note" : "Add linked note"}</button>}
       {noteImageId && ui.boardPanel !== "board" && <button type="button" disabled={viewer || anyLocked} className="mx-3 mb-2 rounded border px-3 py-1.5 text-sm hover:bg-accent disabled:opacity-50" onClick={() => useCanvasStore.getState().createNodeNote(noteImageId, undefined, noteAttachmentId, true)}>Add note column</button>}
-      {ui.boardPanel !== "board" && <div role="tablist" aria-label="Properties tabs" className="grid grid-cols-3 gap-1 px-2 pb-2">{tabs.map(tab => <button key={tab.id} type="button" role="tab" aria-selected={activeTab === tab.id} aria-controls={`properties-${tab.id}`} onMouseDown={event => event.preventDefault()} onClick={() => { ui.setBoardPanel("selection"); useUIStore.setState({ propertiesTab: tab.id }); }} className="rounded-md px-1 py-2 text-xs font-medium aria-selected:bg-primary aria-selected:text-primary-foreground">{tab.label}</button>)}</div>}
-      {candidate && editing && <ContentCollapseControls key={candidate.id} nodeId={candidate.id} />}
-      {editing && candidate && !["relationshipDiagram", "sunburst", "frame", "junction"].includes(candidate.type ?? "") && <MatrixCreationControls nodeId={candidate.id} />}
+      {ui.boardPanel !== "board" && <div role="tablist" aria-label="Properties tabs"
+        className={(tabs.length > 6 ? "flex flex-wrap" : "grid grid-cols-3") + " gap-1 px-2 pb-2"}>
+        {tabs.map((tab, index) => <button key={tab.id} type="button" role="tab" aria-selected={activeTab === tab.id}
+          aria-controls={`properties-${tab.id}`} onMouseDown={event => event.preventDefault()}
+          onClick={() => { ui.setBoardPanel("selection"); useUIStore.setState({ propertiesTab: tab.id }); }}
+          className={"grow rounded-md px-1 py-2 text-xs font-medium hover:bg-foreground/5 aria-selected:bg-primary aria-selected:text-primary-foreground " + (index < 3 ? "basis-[30%]" : "")}>
+          {tab.label}
+        </button>)}
+      </div>}
+      {candidate && editing && activeTab !== "template" && <ContentCollapseControls key={candidate.id} nodeId={candidate.id} />}
+      {editing && activeTab !== "template" && candidate && !["relationshipDiagram", "sunburst", "frame", "junction"].includes(candidate.type ?? "") && <MatrixCreationControls nodeId={candidate.id} />}
     </header>
     {auxiliary && <div className="min-h-0 flex-1 overflow-y-auto"><LayoutPanel /><CanvasLayersPanel /></div>}
     {ui.boardPanel === "board" && !auxiliary && <div className="min-h-0 flex-1 overflow-y-auto"><CanvasInspector boardOnly /></div>}
     {editing && activeTab === "sutra" && <div id="properties-sutra" role="tabpanel" aria-label="Sūtra lookup" className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><BoardSutraMeaningSize /><CellSutraLookup /></div>}
-    <div id="properties-template" role="tabpanel" aria-label="Template" className={editing && activeTab === "template" ? "min-h-0 flex-1 overflow-y-auto" : "hidden"}>
-      {editing && activeTab === "template" && candidate?.type === "table" && <RemoveTableTemplates key={candidate.id} nodeId={candidate.id} />}
-      <TemplateLauncher />
-      {editing && activeTab === "template" && candidate && (cell || !!candidate.data.cardTemplateId) && <div className="space-y-3 border-b p-3">
-        {!candidate.data.freeCardLayout && <p className="text-xs leading-relaxed text-muted-foreground">
-          Tab moves between fields and repeats the row at the end. Ctrl+Enter jumps to the next defined row.
-          Alt+Enter repeats a field. Alt+Shift+Enter repeats its multipart group.
-        </p>}
-        <TemplateContentActions nodeId={candidate.id} cell={cell} />
-        <RemoveAppliedTemplate nodeId={candidate.id} cell={cell} onRemoved={() => useUIStore.setState({ fillingTableColumn: null })} />
-      </div>}
+    <div id="properties-template" role="tabpanel" aria-label="Template" className={editing && activeTab === "template" ? "min-h-0 flex-1 overflow-y-auto overscroll-contain" : "hidden"}>
+      {ui.boardPanel && editing && activeTab === "template" && <TemplateLauncher />}
     </div>
     <div role="tabpanel" id={`properties-${activeTab === "template" || activeTab === "sutra" ? "style" : activeTab}`} aria-label={specific && activeTab === "specific" ? specific : activeTab} className={editing && activeTab !== "template" && activeTab !== "sutra" ? "min-h-0 flex-1 overflow-y-auto overscroll-contain" : "hidden"}>
       {editing && activeTab === "specific" && candidate?.type === "table" && <RemoveTableTemplates key={candidate.id} nodeId={candidate.id} />}

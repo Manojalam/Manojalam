@@ -12,8 +12,8 @@ try {
  await new Promise(resolve=>{const tx=db.transaction('boards','readwrite');tx.oncomplete=resolve;tx.objectStore('boards').put({id:'guest-clear-template',title:'Clear test',storageMode:'local',accessRole:'owner',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),content:{nodes:[{id:'object',type:'shape',position:{x:150,y:150},style:{width:400,height:300},data:{text:'Open documentation',href:'https://example.com/docs',cardTemplateId:template.id,cardTemplateSnapshot:template,cardSections:sections}}],edges:[],settings:{cardTemplates:[template]},viewport:{x:0,y:0,zoom:1}}});});db.close();
  });
  await page.goto(base+'/app/boards/guest-clear-template',{waitUntil:'networkidle0'});
- await page.click('[data-id="object"]');
- await page.waitForFunction(()=>document.activeElement?.matches('[data-id=object] [contenteditable=true]'));
+ await page.click('[data-id="object"] [data-field-instance]');
+ await page.waitForFunction(()=>document.activeElement?.matches('[data-id=object] [data-inline-template] textarea'));
 
 
  await page.waitForSelector('[data-id="object"] .react-flow__resize-control.handle.bottom.right');

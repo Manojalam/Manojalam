@@ -1,5 +1,6 @@
 import type { BoardCardTemplate, CardSection } from "../types";
 import { cardSections, clearTemplateValues, normalizeCardTemplates, renderCardSections, syncCardSectionLinks } from "./card-templates";
+import { richTextToPlainText } from "./rich-text-paste";
 export interface TableTemplateContent { template: BoardCardTemplate; sections: CardSection[]; independent?: true }
 export interface TableColumn { id: string; textAlign?: "left" | "center" | "right" | "justify"; name: string; richText?: string; width?: number; /** Legacy storage, migrated to cells on read. */ card?: TableTemplateContent }
 export interface TableRow { id: string; minHeight?: number; cellAlign?: Record<string, "left" | "center" | "right" | "justify">; cells: string[]; richCells?: Record<string, string>; labelRichText?: string; label?: string; header?: boolean; aboveHeader?: boolean; footer?: boolean; cellHeaders?: string[]; templates?: Record<string, TableTemplateContent> }
@@ -51,7 +52,10 @@ function independentSections(card: TableColumn["card"]): CardSection[] {
   const sections = cardSections({ cardSections: card?.sections });
   if (card?.independent) return sections;
   const hasValues = (values: CardSection["values"]) => Object.values(values).some(value => value.text?.trim() || value.href);
-  const filled = sections.filter(section => hasValues(section.values) || section.extraRows.some(row => row.trim()) || section.rowRepeats?.some(repeat => hasValues(repeat.values)));
+  const filled = sections.filter(section => hasValues(section.values) || section.extraRows.some(row => row.trim())
+    || section.rowRepeats?.some(repeat => hasValues(repeat.values))
+    // Older in-place edits can contain a whole note outside labelled inputs.
+    || richTextToPlainText(section.editedText?.html));
   return filled.length ? filled : [{ id: "first", values: {}, extraRows: [] }];
 }
 

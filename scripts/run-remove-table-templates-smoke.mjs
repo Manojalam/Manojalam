@@ -3,7 +3,7 @@ import puppeteer from "puppeteer-core";
 
 const base = process.env.BOARD_TEST_URL ?? "http://localhost:3095";
 const boardId = "guest-remove-table-templates";
-const removeButton = "#properties-template button::-p-text(Remove templates and contents from entire table)";
+const removeButton = "#properties-template button::-p-text(Remove all table templates)";
 const browser = await puppeteer.launch({
   executablePath: process.env.BOARD_TEST_BROWSER ?? "C:/Program Files/Google/Chrome/Application/chrome.exe",
   headless: true,

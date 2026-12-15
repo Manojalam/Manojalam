@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { TableProperties } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { templatedCellCount } from "@/lib/canvas/remove-applied-template";
@@ -9,7 +10,7 @@ import { readTable, type CanvasTable } from "@/lib/canvas/table";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
 
-export function RemoveTableTemplates({ nodeId }: { nodeId: string }) {
+export function RemoveTableTemplates({ nodeId, compact }: { nodeId: string; compact?: boolean }) {
   const node = useCanvasStore(state => state.nodes.find(item => item.id === nodeId));
   const locked = useCanvasStore(state => state.board?.accessRole === "viewer"
     || state.layers.some(layer => layer.id === node?.data.layerId && layer.locked));
@@ -33,11 +34,16 @@ export function RemoveTableTemplates({ nodeId }: { nodeId: string }) {
     toast.success(`Removed templates and contents from ${cells}. Undo restores them together.`);
   };
 
-  return <div className="space-y-1.5 border-b p-3">
+  return <div className={compact ? "" : "space-y-1.5 border-b p-3"}>
     <Dialog open={snapshot !== null} onOpenChange={open => setSnapshot(open ? table : null)}>
       <DialogTrigger asChild>
-        <Button type="button" disabled={disabled} variant="outline" size="sm" className="h-auto w-full whitespace-normal py-2">
-          Remove templates and contents from entire table…
+        <Button type="button" disabled={disabled} variant={compact ? "ghost" : "outline"} size="sm"
+          title={count ? "Remove templates and contents from entire table…" : "No cells in this table use templates."}
+          className={compact ? "h-auto w-full justify-start whitespace-normal px-2 py-2 text-left text-foreground/75 hover:text-destructive" : "h-auto w-full whitespace-normal py-2"}>
+          {compact ? <>
+            <TableProperties aria-hidden />Remove all table templates…
+            <span className="ml-auto shrink-0 rounded bg-foreground/5 px-1.5 py-0.5 text-[11px]">{cells}</span>
+          </> : "Remove templates and contents from entire table…"}
         </Button>
       </DialogTrigger>
       <DialogContent onKeyDown={event => event.stopPropagation()}>
@@ -55,8 +61,8 @@ export function RemoveTableTemplates({ nodeId }: { nodeId: string }) {
         </div>
       </DialogContent>
     </Dialog>
-    <p className="text-xs text-muted-foreground">
+    {!compact && <p className="text-xs text-muted-foreground">
       {count ? `Empties ${cells} and keeps the table layout and saved templates.` : "No cells in this table use templates."}
-    </p>
+    </p>}
   </div>;
 }
