@@ -1,5 +1,6 @@
 import { sanitizePastedHtml, richTextToPlainText } from "./rich-text-paste";
 import { TemplateRenderCache } from "./template-render-cache";
+import { fieldSpacePrefix, needsFieldSpace } from "./template-field-spacing";
 
 const sanitizedValues = new TemplateRenderCache(512, 500_000);
 
@@ -71,6 +72,7 @@ export function refreshEditedTemplate(html: string, baseline: string, generated:
     }
   }
   const keys = new Set([...beforeFields.all, ...afterFields.all, ...bodyFields().all.filter(span => constantFieldIds.has(span.dataset.fieldLabel || ""))].map(span => span.dataset.fieldInstance!));
+  const newSpaces: HTMLElement[] = [];
   for (const key of keys) {
     const old = beforeFields.byKey.get(key) ?? [];
     const next = afterFields.byKey.get(key) ?? [];
@@ -78,6 +80,10 @@ export function refreshEditedTemplate(html: string, baseline: string, generated:
     // A refresh applies changed values, not repairs to the user's authored text.
     // Reasserting unchanged constants removes typed spaces and duplicates separators.
     if (old.map(span => span.outerHTML).join("") === next.map(span => span.outerHTML).join("")) continue;
+    if (!old.length && next[0]?.dataset.fieldLabel?.startsWith(fieldSpacePrefix)) {
+      newSpaces.push(next[0]);
+      continue;
+    }
     if (targets.length) {
       for (const span of next) targets[0].before(span.cloneNode(true));
       for (const target of targets) {
@@ -112,6 +118,19 @@ export function refreshEditedTemplate(html: string, baseline: string, generated:
         currentFields = undefined;
       }
     }
+  }
+  // Wait until both neighbors have been refreshed. A legacy edit may already
+  // separate them with a space, a line break or free text. Never double it.
+  for (const space of newSpaces) {
+    const neighbor = (element: Element | null) => bodyFields().byKey.get(element?.getAttribute("data-field-instance") ?? "");
+    let left = neighbor(space.previousElementSibling)?.at(-1);
+    let right = neighbor(space.nextElementSibling)?.[0];
+    if (!left || !right || left.closest("p") !== right.closest("p")) continue;
+    if (!needsFieldSpace(left.textContent ?? "", right.textContent ?? "")) continue;
+    // Place the space outside any link or formatting wrapper on either side.
+    while (!left.nextSibling && left.parentElement && !left.parentElement.contains(right)) left = left.parentElement;
+    while (!right.previousSibling && right.parentElement && !right.parentElement.contains(left)) right = right.parentElement;
+    if (left.nextSibling === right) right.before(space.cloneNode(true));
   }
   return body.innerHTML;
 }

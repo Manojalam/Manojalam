@@ -70,7 +70,7 @@ test("repeats resolve in their own line while cross-row links refer to the origi
   assert.deepEqual(linked.rowRepeats![0].values.example, { text: "two" });
   assert.equal(section.rowRepeats![0].values.example, undefined);
   assert.equal(syncCardSectionLinks(template, linked), linked);
-  assert.equal(renderCardSections(template, [section]).text, "one\noneone\ntwotwo");
+  assert.equal(renderCardSections(template, [section]).text, "one\none one\ntwo two");
   assert.equal(syncCardSectionLinks(template, { ...linked, deletedRowIds: ["answer_row"] }).values.question.text, "");
   template.rows[1].fields[0].copyOnRepeat = false;
   const next = repeatCardSectionRow(template, linked, "answer_row", "", "after", "new", true);
@@ -283,13 +283,15 @@ test("sūtra lookup accepts both numeral systems, source URLs and words", () => 
   assert.deepEqual(sutraFieldValue(sutras[0]), { text: "मेर्निः ३.४.८९", href: "https://ashtadhyayi.com/sutraani/3/4/89" });
 });
 
-test("adjacent fields use only authored spaces and separators", () => {
+test("adjacent fields get a single space unless the author supplied whitespace", () => {
   const template = newHomeworkTemplate("spacing");
   template.rows = [template.rows[1]];
   const compact = renderCardTemplate(template, {
     answer: { text: "A" }, sutram: { text: "B" }, example: { text: "C" },
   });
-  assert.equal(compact.text, "ABC");
+  assert.equal(compact.text, "A B C");
+  assert.equal(renderCardTemplate(template, { answer: { text: "A" }, example: { text: "C" } }).text, "A C");
+  assert.equal(renderCardTemplate(template, { example: { text: "C" } }).text, "C");
   assert.doesNotMatch(compact.richText, /&emsp;|&nbsp;|<\/span>\s+<span/);
   const spaced = renderCardTemplate(template, {
     answer: { text: "A  " }, sutram: { text: " | B " }, example: { text: " C" },
@@ -410,7 +412,7 @@ test("row repeats keep independent answers and shared design through persistence
   const restored = cardSections(JSON.parse(JSON.stringify(data)));
   assert.deepEqual(restored, sections);
   assert.deepEqual(template, original);
-  assert.equal(data.text, "Repeated question\nOriginalRepeat AReferenceRepeat B<example>\nLast");
+  assert.equal(data.text, "Repeated question\nOriginalRepeat A ReferenceRepeat B <example>\nLast");
   assert.match(data.richText, /href="https:\/\/example.com\/a"/);
   assert.ok(data.richText.includes("&lt;example&gt;"));
   assert.equal((data.richText.match(/data-field-label="answer"/g) ?? []).length, 3);
@@ -568,7 +570,7 @@ test("multi-part fields scope constants to their own values and retain typed par
   assert.equal(renderCardTemplate(saved, {}).richText, "");
   assert.equal(renderCardTemplate(saved, filled, [], [{ id: "copy", rowId: "row", values: root }]).text, "भू + तिप् [सूत्रम्]भू");
   saved.rows[0].fields[1].parts!.reverse();
-  assert.equal(renderCardTemplate(saved, filled).text, "भूतिप् +  [सूत्रम्]");
+  assert.equal(renderCardTemplate(saved, filled).text, "भू तिप् +  [सूत्रम्]");
 });
 
 
@@ -918,6 +920,40 @@ test("refreshing one sidebar value does not rescan every field in a long edited 
   assert.equal(body.querySelector('[data-field-instance="source70"] a')!.getAttribute("href"), "https://example.com/70");
 }));
 
+test("automatic gaps stay outside link labels and answers, including after edits and clearing a field", () => withTemplateDom(parse => {
+  const template = newHomeworkTemplate("gaps");
+  const sections = [{ id: "one", extraRows: [], values: {
+    answer: { text: "भू" }, sutram: { text: "सूत्रम्", href: "https://example.com" }, example: { text: "तिप्" },
+  } }];
+  const rendered = renderCardSections(template, sections);
+  const body = parse(rendered.richText).body;
+  assert.equal(body.textContent, "भू सूत्रम् तिप्");
+  assert.equal(body.querySelector("a")!.textContent, "सूत्रम्");
+  const [captured] = cardSectionsFromText(template, sections, body.innerHTML);
+  assert.deepEqual(Object.keys(captured.values).sort(), ["answer", "example", "sutram"]);
+  assert.equal(captured.values.answer.text, "भू");
+  assert.equal(captured.values.sutram.text, "सूत्रम्");
+  assert.equal(captured.values.example.text, "तिप्");
+  captured.values.sutram = { text: "" };
+  assert.equal(parse(renderCardSections(template, [captured]).richText).body.textContent, "भू तिप्");
+}));
+
+test("spacing on older edited cards preserves handwritten gaps and only joins adjacent wrappers with a space", () => withTemplateDom(parse => {
+  const template = newHomeworkTemplate("legacy-gaps");
+  const values = { answer: { text: "A" }, example: { text: "B" } };
+  const generated = renderCardTemplate(template, values).richText;
+  template.rows[1].fields[0].spaceAfter = false;
+  const baseline = renderCardTemplate(template, values).richText;
+  const [a, b] = Array.from(parse(baseline).body.querySelectorAll("[data-field-instance]"));
+  for (const gap of ["", " ", "   ", " / "]) {
+    const authored = "<p><strong>" + a.outerHTML + "</strong>" + gap + "<em>" + b.outerHTML + "</em></p>";
+    const body = parse(refreshEditedTemplate(authored, baseline, generated)).body;
+    assert.equal(body.textContent, "A" + (gap || " ") + "B");
+    assert.equal(body.querySelector("strong")!.textContent, "A");
+    assert.equal(body.querySelector("em")!.textContent, "B");
+  }
+}));
+
 test("refresh indexes follow sequential field and whole paragraph insertions", () => withTemplateDom(parse => {
   const field = (key: string, text: string) => `<span data-field-instance="${key}">${text}</span>`;
   const baseline = `<p>${field("a", "A")}</p><p>${field("c", "C")}</p>`;
@@ -963,6 +999,18 @@ function derivationRecoveryFixture(parse: (html: string) => Document) {
   const field = (id: string, repeat = "") => Array.from(body.querySelectorAll<HTMLElement>("[data-field-instance]")).find(span => span.dataset.fieldInstance === JSON.stringify(["one", repeat, id]))!;
   return { template, sections, body, field, baseline };
 }
+
+test("generated spaces do not prevent recognition of a missing Pratyaya label", () => withTemplateDom(parse => {
+  const { template, sections } = derivationRecoveryFixture(parse);
+  for (const field of template.rows[0].fields) if (field.constantText) field.constantText = field.constantText.trim();
+  sections[0].values.pratyaya = { text: "ए" };
+  const body = parse(renderCardSections(template, sections).richText).body;
+  const answer = body.querySelector('[data-field-label="pratyaya"]')!;
+  answer.replaceWith(body.ownerDocument.createTextNode("ए"));
+  const [captured] = cardSectionsFromText(template, sections, body.innerHTML);
+  assert.equal(captured.values.pratyaya.text, "ए");
+  assert.equal(parse(captured.editedText!.html).body.textContent, body.textContent);
+}));
 
 test("typing into an initially empty separator-defined Pratyaya captures its own value", () => withTemplateDom(parse => {
   for (const inheritedConstant of [true, false]) {

@@ -18,6 +18,34 @@ const template = (...fields: CardTemplateField[]): BoardCardTemplate => ({
 const target = (field: CardTemplateField, occurrenceId = "", groupId = "") => ({ field, occurrenceId, groupId });
 const display = (values: CardFieldValues, ...fields: CardTemplateField[]) => renderCardTemplate(template(...fields), values).text;
 
+test("spacing wraps lists as a whole and leaves repeated separators, brackets and punctuation intact", () => {
+  const values = {
+    word: { text: "इ", occurrenceIds: ["more"] }, [valueKey("word", "", "more")]: { text: "महे" },
+    root: { text: "खाद्" }, gloss: { text: "अर्थः" },
+  };
+  const fixed = (text: string) => field(text, { kind: "constant", constantText: text });
+  const fields = [field("root"), field("empty"), fixed("+"), word, fixed(","), field("gloss"), fixed("!")];
+  assert.equal(display(values, ...fields), "खाद् + [ इ, महे ], अर्थः!");
+  assert.equal(display(values, field("root"), fixed("["), { ...word, prefix: "", suffix: "", separator: "" }, fixed("]")), "खाद् [इमहे]");
+  assert.equal(display({ ...values, root: { text: "खाद्\n" } }, field("root"), word), "खाद्\n[ इ, महे ]");
+  assert.equal(display({ ...values, gloss: { text: "\u00a0अर्थः" } }, word, field("gloss")), "[ इ, महे ]\u00a0अर्थः");
+});
+
+test("multipart gaps are independent of group separators and support joined parts after save", () => {
+  const pair = field("pair", { kind: "multipart", separator: "/", parts: [field("a"), field("b")] });
+  const values = {
+    pair: { text: "", occurrenceIds: ["two"] }, a: { text: "A" }, b: { text: "B" },
+    [valueKey("a", "two")]: { text: "C" }, [valueKey("b", "two")]: { text: "D" }, end: { text: "E" },
+  };
+  const design = template(pair, field("end"));
+  assert.equal(renderCardTemplate(design, values).text, "A B/C D E");
+  pair.parts![0].spaceAfter = false;
+  assert.equal(renderCardTemplate(design, values).text, "AB/CD E");
+  pair.spaceAfter = false;
+  const [saved] = normalizeCardTemplates(JSON.parse(JSON.stringify([design])));
+  assert.equal(renderCardTemplate(saved, values).text, "AB/CDE");
+});
+
 test("insert after a chosen occurrence, remove the first or middle and never orphan punctuation", () => {
   let answers: CardFieldValues = { word: { text: "इ" } };
   answers = insertOccurrence(answers, target(word), "last");

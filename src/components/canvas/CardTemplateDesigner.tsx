@@ -57,7 +57,7 @@ export function CardTemplateDesigner({ initial, onClose, onSaved }: { initial: B
     // The original answer, repeat rules and punctuation belong to the first part.
     // A new group starts with independent settings, so brackets appear only once.
     patchField(row, field.id, {
-      kind, id: generateId(), parts: [{ ...field, parts: undefined }],
+      kind, id: generateId(), parts: [{ ...field, parts: undefined, spaceAfter: undefined }],
       repeatable: undefined, maxOccurrences: undefined, copyOnFieldRepeat: undefined,
       rowRepeatMode: undefined, copyOnRepeat: undefined, prefix: undefined,
       suffix: undefined, separator: undefined, showWhenEmpty: undefined,

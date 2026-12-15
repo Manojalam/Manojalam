@@ -61,7 +61,7 @@ export function normalizeCardTemplates(value: unknown): BoardCardTemplate[] {
         fields.push({ id: field.id, label: field.label, color: templateColor(field.color, "#334155"), kind: ["link", "multiline", "sutra", "constant", ...(!nested ? ["multipart"] : [])].includes(field.kind) ? field.kind : "text",
           ...(typeof field.copyOnRepeat === "boolean" ? { copyOnRepeat: field.copyOnRepeat } : {}),
           ...Object.fromEntries((["prefix", "suffix", "separator"] as const).filter(key => typeof field[key] === "string").map(key => [key, field[key]])),
-          ...Object.fromEntries((["repeatable", "copyOnFieldRepeat", "showWhenEmpty"] as const).filter(key => typeof field[key] === "boolean").map(key => [key, field[key]])),
+          ...Object.fromEntries((["repeatable", "copyOnFieldRepeat", "showWhenEmpty", "spaceAfter"] as const).filter(key => typeof field[key] === "boolean").map(key => [key, field[key]])),
           ...(typeof field.maxOccurrences === "number" && Number.isSafeInteger(field.maxOccurrences) && field.maxOccurrences > 0 ? { maxOccurrences: field.maxOccurrences } : {}),
           ...(field.rowRepeatMode === "copy" || field.rowRepeatMode === "structure" || field.rowRepeatMode === "fresh" ? { rowRepeatMode: field.rowRepeatMode } : {}),
           ...(field.kind === "multipart" && !nested ? { parts: readFields(Array.isArray(field.parts) ? field.parts : [], true) } : {}),

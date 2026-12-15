@@ -35,7 +35,7 @@ async function seed(kind, repeat = false) {
     const template = {
       id: "inline-practice", name: "Hidden template title",
       rows: [
-        { id: "r1", indent: 0, fields: [field("root", "Dhatu"), field("op", "Operator", { kind: "constant", constantWhenFieldId: "suffix", constantText: " + " }), field("suffix", "Pratyaya", { copyOnRepeat: false })] },
+        { id: "r1", indent: 0, fields: [field("root", "Dhatu"), field("op", "Operator", { kind: "constant", constantWhenFieldId: "suffix", constantText: "+" }), field("suffix", "Pratyaya", { copyOnRepeat: false })] },
         { id: "r2", indent: 0, fields: [field("result", "Result")] },
         { id: "r3", indent: 0, fields: [field("title", "Title")] },
       ],
@@ -45,7 +45,7 @@ async function seed(kind, repeat = false) {
     if (repeat) {
       template.rows[0].fields = [field("group", "Step", { kind: "multipart", copyOnFieldRepeat: true,
         separator: " / ", parts: [
-          field("root", "Dhatu"), field("suffix", "Pratyaya", { prefix: " [ ", suffix: " ]", separator: ", ", maxOccurrences: 3 }),
+          field("root", "Dhatu"), field("suffix", "Pratyaya", { prefix: "[ ", suffix: " ]", separator: ", ", maxOccurrences: 3 }),
         ] })];
     }
     const sections = [{ id: "one", values: { root: { text: "धातु" } }, extraRows: [] }];
@@ -112,7 +112,7 @@ async function testOccurrences() {
   assert.deepEqual(await answers(), ["इ", "न", "महे", "इ", "न", "महे"]);
   await press("Escape");
   await page.waitForSelector(active, { hidden: true });
-  const read = () => page.$eval(row, node => node.innerText.replace(/\s+/g, " ").trim());
+  const read = () => page.$eval(row, node => node.innerText.trim());
   assert.match(await read(), /धातु \[ इ, न, महे \] \/ पठ् \[ इ, न, महे \]/);
   await page.click(row + " [data-field-instance]");
   await page.waitForSelector(first);
@@ -138,7 +138,7 @@ async function testOccurrences() {
   await wait(1800);
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForSelector(row + " [data-field-instance]");
-  assert.match(await read(), /पठ् \[ इ, महे \] पठ् \[ इ, महे \]/);
+  assert.match(await read(), /पठ् \[ इ, महे \]\n+पठ् \[ इ, महे \]/);
   console.log("Field and group insertion, order, limits, deletion, row copy, shared brackets and reload passed.");
 }
 

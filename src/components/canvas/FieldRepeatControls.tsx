@@ -31,8 +31,13 @@ type Props = {
 export function FieldRepeatControls({ field, name, linked, wrapped, onChange }: Props) {
   const [custom, setCustom] = useState(false);
   const defaultSeparator = useUIStore(state => field.kind === "sutra" ? state.appSettings.sutraDelimiter : " ");
-  if (field.kind === "constant") return null;
   const group = field.kind === "multipart";
+  const spacing = <label className="flex items-center gap-2 text-xs">
+    <input type="checkbox" aria-label={name + " space after field"} checked={field.spaceAfter !== false}
+      onChange={event => onChange({ spaceAfter: event.target.checked })} />
+    {group ? "Space after group" : "Space after field"}
+  </label>;
+  if (field.kind === "constant") return spacing;
   const repeat = !linked && field.repeatable !== false;
   const mode = rowRepeatMode(field);
   const separator = field.separator ?? defaultSeparator;
@@ -46,6 +51,7 @@ export function FieldRepeatControls({ field, name, linked, wrapped, onChange }: 
       <span aria-hidden className="ml-2 inline-block max-w-[45%] truncate whitespace-pre align-middle text-muted-foreground group-open/repetition:hidden">{linked ? "Linked" : example}</span>
     </summary>
     <div className="mt-3 space-y-2.5">
+      {spacing}
       {linked ? <p className="text-muted-foreground">Follows its source in Field links</p> : <>
         <label className="flex flex-wrap items-center gap-2">
           <input type="checkbox" aria-label={name + " allow repetition"} checked={repeat} onChange={event => onChange({ repeatable: event.target.checked })} />
