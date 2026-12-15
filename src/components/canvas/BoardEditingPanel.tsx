@@ -162,7 +162,8 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
       <TemplateLauncher />
       {editing && activeTab === "template" && candidate && (cell || !!candidate.data.cardTemplateId) && <div className="space-y-3 border-b p-3">
         {!candidate.data.freeCardLayout && <p className="text-xs leading-relaxed text-muted-foreground">
-          Click a row to edit it. Tab moves between fields and repeats the row at the end. Ctrl+Enter jumps to the next defined row.
+          Tab moves between fields and repeats the row at the end. Ctrl+Enter jumps to the next defined row.
+          Alt+Enter repeats a field. Alt+Shift+Enter repeats its multipart group.
         </p>}
         <TemplateContentActions nodeId={candidate.id} cell={cell} />
         <RemoveAppliedTemplate nodeId={candidate.id} cell={cell} onRemoved={() => useUIStore.setState({ fillingTableColumn: null })} />

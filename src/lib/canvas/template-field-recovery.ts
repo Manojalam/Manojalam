@@ -36,6 +36,10 @@ export function recoverTemplateFieldsInBody(
       return owner && owner !== "card:" + template.id;
     })) continue;
     const labels = labelled.map(identity).filter((key): key is Identity => !!key);
+    // This legacy inference compares a single field sequence. Ordered copies
+    // and generated literals have their own storage keys and can look just
+    // like a missing base field surrounded by separators. Capture them by ID.
+    if (labels.some(([, , id]) => id.startsWith("@occ:") || id.startsWith("@literal:"))) continue;
     const instances = new Set(labels.map(([section, repeat]) => JSON.stringify([section, repeat])));
     // Older inline repeats share a paragraph; their unlabelled gaps are ambiguous.
     if (instances.size !== 1) continue;

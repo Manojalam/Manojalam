@@ -1,11 +1,13 @@
 import type { BoardCardTemplate, CardFieldValues, CardSection, CardTemplateFieldLink, CardTemplateRow } from "../types";
+import { occurrenceIds, valueKey } from "./field-occurrences";
 
 /** Only ordinary text inputs can mirror one another. Links and sūtras own their URLs and rich content. */
 export function linkableTemplateFields(rows: CardTemplateRow[]) {
   return rows.flatMap((row, rowIndex) => row.fields
-    .flatMap(field => field.kind === "multipart" ? field.parts ?? [] : [field])
-    .filter(field => field.kind === "text" || field.kind === "multiline")
-    .map(field => ({ field, rowId: row.id, rowIndex })));
+    .flatMap(input => (input.kind === "multipart" ? input.parts ?? [] : [input])
+      .map(field => ({ field, parentId: input.kind === "multipart" ? input.id : undefined })))
+    .filter(({ field }) => field.kind === "text" || field.kind === "multiline")
+    .map(item => ({ ...item, rowId: row.id, rowIndex })));
 }
 
 /** Reject circular references and ambiguous destinations, even in imported templates. */
@@ -45,36 +47,44 @@ export function normalizeTemplateFieldLinks(rows: CardTemplateRow[], value: unkn
 export function syncCardSectionLinks(template: BoardCardTemplate, section: CardSection, commit: boolean | "preserve" = true): CardSection {
   if (!template.fieldLinks?.length) return section;
   const links = normalizeTemplateFieldLinks(template.rows, template.fieldLinks);
-  const fieldRows = new Map(linkableTemplateFields(template.rows).map(({ field, rowId }) => [field.id, rowId]));
+  const locations = new Map(linkableTemplateFields(template.rows).map(item => [item.field.id, item]));
   const deleted = new Set(section.deletedRowIds);
   const sync = (original: CardFieldValues, rowId?: string, base?: CardFieldValues) => {
     let values = original;
     for (const { from, to, mode } of links) {
-      const targetRow = fieldRows.get(to)!;
+      const { rowId: targetRow, parentId: targetParent } = locations.get(to)!;
       if (rowId === undefined ? deleted.has(targetRow) : targetRow !== rowId) continue;
-      const sourceRow = fieldRows.get(from)!;
+      const { rowId: sourceRow, parentId: sourceParent } = locations.get(from)!;
       const source = base && sourceRow !== rowId ? base : values;
-      const text = (sourceRow !== rowId && deleted.has(sourceRow)) ? "" : source[from]?.text ?? "";
-      const target = values[to];
-      // An explicitly cleared destination stays empty after a one-time copy.
-      if (mode === "once") {
-        const pending = target?.pendingCopyFrom === from;
-        if (!pending && (Object.prototype.hasOwnProperty.call(values, to) || !text.trim())) continue;
-        const keepPending = commit === false || (commit === "preserve" && pending);
-        if (pending && !text.trim()) {
+      // Match parts of the same group by occurrence ID. Across groups or rows,
+      // the primary field is the source. Extra answers keep their own values.
+      for (const groupId of targetParent ? occurrenceIds(values, targetParent) : [""]) {
+        const key = valueKey(to, groupId);
+        const sourceKey = valueKey(from, sourceParent === targetParent ? groupId : "");
+        const text = (sourceRow !== rowId && deleted.has(sourceRow)) ? "" : source[sourceKey]?.text ?? "";
+        const target = values[key];
+        const structure = target?.occurrenceIds ? { occurrenceIds: target.occurrenceIds } : {};
+        // An explicitly cleared destination stays empty after a one-time copy.
+        if (mode === "once") {
+          const pending = target?.pendingCopyFrom === from;
+          if (!pending && (Object.prototype.hasOwnProperty.call(values, key) || !text.trim())) continue;
+          const keepPending = commit === false || (commit === "preserve" && pending);
+          if (pending && !text.trim()) {
+            if (values === original) values = { ...original };
+            if (target.occurrenceIds?.length) values[key] = { text: "", ...structure };
+            else delete values[key];
+            continue;
+          }
+          if (pending && keepPending && target.text === text) continue;
           if (values === original) values = { ...original };
-          delete values[to];
+          values[key] = { text, ...structure, ...(keepPending ? { pendingCopyFrom: from } : {}) };
           continue;
         }
-        if (pending && keepPending && target.text === text) continue;
+        if ((target?.text ?? "") === text) continue;
         if (values === original) values = { ...original };
-        values[to] = { text, ...(keepPending ? { pendingCopyFrom: from } : {}) };
-        continue;
+        // Transfer only the text. Font and marks come from the destination's design.
+        values[key] = { text, ...structure, ...(target?.paragraphStyle ? { paragraphStyle: target.paragraphStyle } : {}) };
       }
-      if ((target?.text ?? "") === text) continue;
-      if (values === original) values = { ...original };
-      // Transfer only the text. Font and marks come from the destination's design.
-      values[to] = { text, ...(target?.paragraphStyle ? { paragraphStyle: target.paragraphStyle } : {}) };
     }
     return values;
   };

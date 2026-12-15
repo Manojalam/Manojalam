@@ -1,11 +1,12 @@
 "use client";
 
-import { useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { CopyPlus, X } from "lucide-react";
+import { startTransition, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { CopyPlus, Plus, X } from "lucide-react";
 import type { BoardCardTemplate, CardFieldValues, CardSection, CardTemplateField } from "@/lib/types";
-import { fieldEntries, syncCardSectionLinks } from "@/lib/canvas/card-templates";
+import { syncCardSectionLinks } from "@/lib/canvas/card-templates";
 import { inlineValueHtml } from "@/lib/canvas/template-value-html";
-import { changeField, copyInlineRow, entryFocus, inlineRows, moveField, removeInlineRow, rowFocus, type InlineRow, type RowFocus } from "@/lib/canvas/inline-template";
+import { changeField, copyInlineRow, editOccurrence, entryFocus, inlineRows, moveField, occurrenceFocus, occurrenceTarget, removeInlineRow, rowFocus, type InlineRow, type RowFocus } from "@/lib/canvas/inline-template";
+import { canRepeatField, targetCount, type OccurrenceTarget } from "@/lib/canvas/field-occurrences";
 import { pendingTemplateEdits, textEditingSessions } from "@/lib/canvas/text-editing-session";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
@@ -32,6 +33,30 @@ function fieldStyle(field: CardTemplateField): CSSProperties {
 
 const inputStyle = "mx-0.5 inline-block max-w-full min-w-[2.25em] resize-none rounded border border-foreground/25 bg-background px-1.5 align-middle text-foreground outline-none placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary [field-sizing:content]";
 
+function RepeatButtons({ row, target, onEdit }: {
+  row: InlineRow;
+  target?: OccurrenceTarget;
+  onEdit: (target: OccurrenceTarget, remove: boolean) => void;
+}) {
+  if (!target) return null;
+  const { field } = target;
+  const count = targetCount(row.values, target);
+  const canAdd = canRepeatField(field, count);
+  if (!canAdd && count < 2) return null;
+  const group = field.kind === "multipart";
+  const name = (group ? "group " : "field ") + field.label;
+  const shortcut = group ? "Alt+Shift+Enter" : "Alt+Enter";
+  return <span className="ml-0.5 hidden items-center gap-px rounded border border-border bg-background align-middle font-sans text-[0.72em] font-normal text-foreground group-focus-within/part:inline-flex">
+    {group && <span className="px-1 text-[0.85em]">Group</span>}
+    {canAdd && <button type="button" tabIndex={-1} title={"Repeat " + name + " (" + shortcut + ")"}
+      aria-label={"Repeat " + name} aria-keyshortcuts={shortcut} className="rounded p-1 hover:bg-primary/20"
+      onPointerDown={event => event.preventDefault()} onClick={() => onEdit(target, false)}><Plus size="1em" /></button>}
+    {count > 1 && <button type="button" tabIndex={-1} title={"Remove this " + name}
+      aria-label={"Remove " + name} className="rounded p-1 hover:bg-destructive/15 hover:text-destructive"
+      onPointerDown={event => event.preventDefault()} onClick={() => onEdit(target, true)}><X size="1em" /></button>}
+  </span>;
+}
+
 export function InlineTemplateEditor({ template, sections, onChange, onBlur, className = "", initialFocusPoint }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [owner] = useState(() => ({}));
@@ -41,11 +66,15 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
   const draft = useRef(sections);
   const live = useUIStore(state => state.appSettings.liveTemplateSync);
   const [preview, setPreview] = useState<CardSection[] | null>(null);
-  const deferred = useDeferredValue(preview);
-  const visibleSections = live && preview && deferred ? deferred : sections;
+  const visibleSections = live && preview ? preview : sections;
   const rows = useMemo(() => inlineRows(template, visibleSections), [template, visibleSections]);
   const [focus, setFocus] = useState(() => entryFocus(rows, initialFocusPoint?.fieldInstance));
   const active = rows.find(row => row.key === focus.key) ?? rows[0];
+  // After a removal a neighbour can take over the base ID. Remount native
+  // inputs with the new structure, never with the previous store snapshot.
+  const inputKeys = JSON.stringify(active?.inputs.map(input => input.id));
+  const focusAvailable = (!active || active.key === focus.key)
+    && (!focus.fieldId || active?.inputs.some(input => input.id === focus.fieldId));
 
   // A draft is local to this object. Delay serialization, history and board layout
   // until a pause or departure. Never write an unmounted editor into another board.
@@ -70,7 +99,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     if (immediate) return flush();
     // Only this editor needs a preview of linked answers and conditional literals.
     // Keep both modes on the same batched board save path.
-    if (live) setPreview(draft.current);
+    if (live) startTransition(() => setPreview(draft.current));
     pendingTemplateEdits.schedule(owner, () => { if (pending.current) save(false); }, () => composing.current);
     const state = useCanvasStore.getState();
     if (state.saveStatus !== "unsaved" || !state.hasUserChangedBoard) state.setSaveStatus("unsaved");
@@ -86,6 +115,9 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     return () => { pendingTemplateEdits.flush(owner); end?.(); };
   }, [owner]);
   useLayoutEffect(() => {
+    // Store notifications and React's local focus update can commit separately.
+    // Wait for the new control instead of selecting the first field in the row.
+    if (!focusAvailable) return;
     const controls = Array.from(root.current?.querySelectorAll<HTMLElement>("[data-template-control]") ?? []);
     const target = controls.find(item => item.dataset.templateControl === focus.fieldId) ?? controls[0];
     if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
@@ -94,9 +126,19 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     } else if (target) target.dispatchEvent(new CustomEvent("template-focus"));
     else root.current?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [focus, active?.key]);
+  }, [focus, focusAvailable, active?.key, inputKeys]);
 
   const navigate = (to: RowFocus) => { flush(); setFocus(to); };
+  const editPart = (target: OccurrenceTarget, remove: boolean) => {
+    if (!active) return;
+    const count = targetCount(active.values, target);
+    if (remove ? count < 2 : !canRepeatField(target.field, count)) return;
+    flush();
+    const id = remove ? undefined : crypto.randomUUID();
+    const to = occurrenceFocus(active, target, id);
+    edit(active.sectionId, section => editOccurrence(section, active, target, id), true);
+    setFocus(to);
+  };
   const repeat = (copy = true) => {
     if (!active) return;
     flush();
@@ -130,9 +172,15 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
       event.preventDefault(); move(fieldId, "nextDefined"); return;
     }
+    if (event.key === "Enter" && event.altKey && fieldId && active) {
+      event.preventDefault();
+      const target = occurrenceTarget(active, fieldId, event.shiftKey);
+      if (target && !event.repeat) editPart(target, false);
+      return;
+    }
     if (element.closest("[data-inline-template-popup]")) return;
     if (event.key === "Escape") { event.preventDefault(); flush(); onBlur?.(); return; }
-    if (!fieldId || (element.closest("button") && !element.closest("[data-inline-sutra-add]"))) return;
+    if (!fieldId || (element.closest("button") && !element.closest("[data-inline-sutra-add], [data-edit-sutra]"))) return;
     if (event.key === "Tab") {
       const nextInLink = event.shiftKey ? element.previousElementSibling : element.nextElementSibling;
       if (nextInLink instanceof HTMLInputElement || nextInLink instanceof HTMLTextAreaElement) {
@@ -154,11 +202,14 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     if (!isInput) return <span key={field.id} style={style} data-row-field={field.id}>
       {value?.richText ? <span dangerouslySetInnerHTML={{ __html: inlineValueHtml(value.richText) }} /> : value?.text}
     </span>;
-    if (field.kind === "sutra") return <span key={field.id} style={style}>
+    const group = occurrenceTarget(row, field.id, true);
+    const groupControls = <RepeatButtons row={row} target={group} onEdit={editPart} />;
+    if (field.kind === "sutra") return <span key={field.id} style={style} className="group/part">
       <InlineSutraField field={field} value={value} onChange={next => change(next, true)}
         onAdvance={() => { if (row.inputs.at(-1)?.id !== field.id) move(field.id, "next", false); }} onPrevious={() => move(field.id, "back")} />
+      {groupControls}
     </span>;
-    return <span key={field.id} style={style}>
+    return <span key={field.id} style={style} className="group/part">
       <textarea rows={1} data-template-control={field.id} aria-label={field.label} placeholder={field.label}
         defaultValue={value?.text ?? ""} className={inputStyle}
         onChange={event => change({ ...value, text: event.target.value, richText: undefined, pendingCopyFrom: undefined })} />
@@ -170,6 +221,8 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
             return changeField(section, row, field.id, { text: "", ...values?.[field.id], href });
           });
         }} />}
+      <RepeatButtons row={row} target={occurrenceTarget(row, field.id, false)} onEdit={editPart} />
+      {groupControls}
     </span>;
   };
 
@@ -183,18 +236,18 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
       composing.current = false;
       flush();
       const next = event.relatedTarget;
-      if (next instanceof Element && (root.current?.contains(next) || next.closest("[data-inline-template-popup]"))) return;
+      if (next instanceof Element && (root.current?.contains(next) || next.closest("[data-inline-template-popup], [data-universal-text-tools]"))) return;
       // Moving to a portal, changing rows or removing a button can briefly focus body.
       requestAnimationFrame(() => {
-        if (root.current && !root.current.contains(document.activeElement) && !document.activeElement?.closest("[data-inline-template-popup]")) onBlur?.();
+        if (root.current && !root.current.contains(document.activeElement) && !document.activeElement?.closest("[data-inline-template-popup], [data-universal-text-tools]")) onBlur?.();
       });
     }}>
     {sections.map(section => <div key={section.id} className="mb-[0.5em] last:mb-0">
       {rows.filter(row => row.sectionId === section.id).map(row => {
-        const entries = fieldEntries(row.row, row.values);
+        const entries = row.entries;
         const editing = row === active;
         const number = row.number;
-        return <div key={row.key} data-inline-row={number} data-active={editing || undefined}
+        return <div key={editing ? row.key + inputKeys : row.key} data-inline-row={number} data-active={editing || undefined}
           className={"relative min-h-[1.4em] rounded pl-[1.65em] " + (editing ? "bg-primary/10" : "hover:bg-primary/5")}
           style={{ textAlign: row.row.textAlign ?? "left", lineHeight: row.row.lineSpacing, paddingInlineStart: (1.65 + row.row.indent) + "em" }}
           onPointerDown={event => {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DOMParser as TestDOMParser } from "linkedom";
 import { appendSutra } from "./append-sutra";
-import { editSutraItem, readSutraItems } from "./append-sutra-field";
+import { editSutraItem, emptySutraStructure, insertAfterSutra, readSutraItems, sutraDisplayValue } from "./append-sutra-field";
 const first = {text:"१.३.१ भुवादयो धातवः",href:"https://ashtadhyayi.com/sutraani/1/3/1"};
 const second = {text:"३.२.१२३ वर्तमाने लट्",href:"https://ashtadhyayi.com/sutraani/3/2/123"};
 test("optional meaning stays outside the source link and escapes markup", () => {
@@ -125,4 +125,61 @@ test("removing a linked sūtra leaves free text after the reference intact", () 
   assert.equal(result.text, " My note");
   assert.equal(result.href, undefined);
   assert.ok(result.richText?.includes("<em>My note</em>"));
+  const annotated = appendSutra(first, { ...second, delimiter: " My note " });
+  assert.equal(editSutraItem(annotated, ", ", 1, null).text, first.text + " My note ");
+  assert.equal(editSutraItem(annotated, ", ", 0, null).text, " My note " + second.text);
 }));
+
+test("insert a reference between existing links and preserve the original meanings", () => withBrowserParser(() => {
+  const value = appendSutra(appendSutra(undefined, { ...first, meaning: "one, two", meaningPosition: "beside" }), { ...second, meaning: "other" });
+  const inserted = insertAfterSutra(value, ", ", 0, { entry: replacement, meaning: "new, meaning", color: "#112233" });
+  const items = readSutraItems(inserted, ", ");
+  assert.deepEqual(items.map(item => item.number), ["1.3.1", "7.4.60", "3.2.123"]);
+  assert.deepEqual(items.map(item => item.meaning), ["one, two", "new, meaning", "other"]);
+  assert.equal(items[1].color, "#112233");
+  assert.equal(editSutraItem(inserted, ", ", 1, null).text, value.text);
+  assert.equal(value.sutraSeparator, undefined);
+}));
+
+test("copy an individual labeled sūtra without cloning surrounding comments or adjacent sūtras", () => withBrowserParser(() => {
+  const value = appendSutra(appendSutra(undefined, first), { ...second, meaning: "last", meaningColor: "#4f2a81" });
+  const copy = insertAfterSutra({ ...value, richText: value.richText + " <em>note</em>" }, ", ", 1, "copy");
+  const items = readSutraItems(copy, ", ");
+  assert.deepEqual(items.map(item => item.number), ["1.3.1", "3.2.123", "3.2.123"]);
+  assert.equal(items[2].color, "#4f2a81");
+  assert.equal(items[2].meaning, "last");
+  assert.equal(copy.text.match(/note/g)?.length, 1);
+  assert.equal(editSutraItem(copy, ", ", 2, { entry: replacement, meaning: "" }).text.includes(second.text), true);
+}));
+
+test("structure-only rows keep the count but no links or content", () => withBrowserParser(() => {
+  const original = appendSutra(first, second);
+  const blank = emptySutraStructure(original);
+  assert.deepEqual(blank, { text: "", sutraSlots: 2 });
+  const partiallyFilled = editSutraItem(blank, ", ", null, { entry: replacement, meaning: "" });
+  assert.equal(partiallyFilled.text, "हलादिः शेषः ७.४.६०");
+  assert.deepEqual(emptySutraStructure(partiallyFilled), blank);
+  assert.equal(editSutraItem(partiallyFilled, ", ", 0, null).sutraSlots, 1);
+  assert.deepEqual(emptySutraStructure(), { text: "" });
+}));
+
+function checkDisplaySeparators() {
+  const value = appendSutra(appendSutra(undefined, { ...first, meaning: "one, two" }), { ...second, delimiter: " | " });
+  const result = sutraDisplayValue(value, ", ")!;
+  assert.equal(result.text, first.text + "\none, two, " + second.text);
+  assert.ok(result.richText?.includes(first.href));
+  assert.ok(result.richText?.includes(second.href));
+  assert.equal(sutraDisplayValue(value, undefined), value);
+  assert.equal(sutraDisplayValue(result, "")?.text, first.text + "\none, two" + second.text);
+  const mixed = appendSutra(first, { ...second, delimiter: " my comment " });
+  assert.equal(sutraDisplayValue(mixed, ", ")?.text, mixed.text);
+  const custom = sutraDisplayValue({ ...mixed, sutraSeparator: " my comment " }, " <or> ")!;
+  assert.equal(custom.text, first.text + " <or> " + second.text);
+  assert.ok(!custom.richText?.includes("<or>"));
+  assert.equal(sutraDisplayValue(custom, ", ")?.text, first.text + ", " + second.text);
+  const plain = { text: first.text + " | " + second.text };
+  assert.equal(sutraDisplayValue(plain, ", ")?.text, first.text + ", " + second.text);
+}
+
+test("template separators in outlines preserve source links, surrounding prose and commas in meanings", checkDisplaySeparators);
+test("template separators in the editor change only recognized boundaries", () => withBrowserParser(checkDisplaySeparators));

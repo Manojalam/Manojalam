@@ -4,7 +4,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Keyb
 import { createPortal } from "react-dom";
 import { ArrowLeft, Plus, Search, Trash2, X } from "lucide-react";
 import type { CardFieldValues, CardTemplateField } from "@/lib/types";
-import { editSutraItem, readSutraItems, type SutraItem } from "@/lib/canvas/append-sutra-field";
+import { editSutraItem, insertAfterSutra, readSutraItems, sutraDisplayValue, type SutraItem } from "@/lib/canvas/append-sutra-field";
 import { colorSwatchHex } from "@/lib/canvas/custom-colors";
 import { templateValueText } from "@/lib/canvas/template-value-html";
 import { searchSutras, type SutraEntry } from "@/lib/sanskrit/sutra-search";
@@ -31,40 +31,84 @@ function loadCatalog() {
   }).catch(error => { catalog = undefined; throw error; });
 }
 
+type PickerTarget = { mode: "edit" | "add"; position: number };
+
 export function InlineSutraField(props: Props) {
   const root = useRef<HTMLSpanElement>(null);
-  const add = useRef<HTMLButtonElement>(null);
-  const delimiter = useUIStore(state => state.appSettings.sutraDelimiter);
-  const items = useMemo(() => readSutraItems(props.value, delimiter), [props.value, delimiter]);
-  // undefined = closed, null = add, number = edit this occurrence.
-  const [index, setIndex] = useState<number | null | undefined>(props.autoFocus ? null : undefined);
+  const { field } = props;
+  const appDelimiter = useUIStore(state => state.appSettings.sutraDelimiter);
+  const delimiter = field.separator ?? appDelimiter;
+  const value = useMemo(() => sutraDisplayValue(props.value, field.separator), [props.value, field.separator]);
+  const items = useMemo(() => readSutraItems(value, delimiter), [value, delimiter]);
+  const limit = field.repeatable === false ? 1 : field.maxOccurrences ?? Infinity;
+  const canAdd = items.length < limit;
+  const [target, setTarget] = useState<PickerTarget | undefined>(() => props.autoFocus
+    ? canAdd ? { mode: "add", position: items.length } : { mode: "edit", position: 0 } : undefined);
   useLayoutEffect(() => {
     const element = root.current!;
-    const open = () => setIndex(null);
+    const open = () => setTarget(canAdd ? { mode: "add", position: items.length } : { mode: "edit", position: 0 });
     element.addEventListener("template-focus", open);
     return () => element.removeEventListener("template-focus", open);
-  }, []);
+  }, [canAdd, items.length]);
+  const insert = (position: number, current = value) => {
+    if (position >= limit || !canAdd) return;
+    if (field.copyOnFieldRepeat && position > 0) {
+      props.onChange(insertAfterSutra(current, delimiter, position - 1, "copy"));
+      setTarget({ mode: "edit", position });
+    } else setTarget({ mode: "add", position });
+  };
+  const restoreFocus = () => {
+    const move = () => {
+      const element = root.current;
+      const next = element?.querySelector<HTMLButtonElement>("[data-add-sutra]") ?? element?.querySelector<HTMLButtonElement>("[data-edit-sutra]");
+      next?.focus({ preventScroll: true });
+    };
+    move();
+    // The last Add button disappears on reaching the configured limit.
+    requestAnimationFrame(() => { if (document.activeElement === document.body) move(); });
+  };
+  const handleKey = (event: KeyboardEvent<HTMLButtonElement>, position: number) => {
+    if (event.key !== "Enter" || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.stopPropagation();
+    if (event.altKey) {
+      event.preventDefault();
+      if (!event.repeat) insert(position);
+    }
+  };
   const label = props.field.label || "Sūtra";
+  const requested = value?.sutraSlots ?? 1;
+  const slots = Math.min(limit, Math.max(items.length + 1, Number.isSafeInteger(requested) ? requested : 1));
+  const pendingSlots = Math.max(0, slots - items.length);
+  // Large structure-only rows get one compact add control with a count. Never
+  // allocate DOM elements proportional to an imported board's raw slot count.
+  const visibleSlots = pendingSlots > 5 ? 1 : pendingSlots;
   return <span ref={root} data-template-control={props.field.id} data-sutra-lookup="" className="nodrag nopan whitespace-pre-wrap">
-    {items.map((item, i) => <span key={i}>
+    {items.map((item, i) => <span key={i} className="group/sutra relative">
       {templateValueText(item.before)}
-      <button type="button" className="inline rounded text-left hover:bg-primary/10 hover:underline" style={{ color: props.field.color || undefined }}
-        aria-label={`Edit ${label} ${i + 1}: ${item.text}`} aria-haspopup="dialog" aria-expanded={index === i}
-        onClick={() => setIndex(i)}>
+      <button type="button" data-edit-sutra="" className="inline rounded text-left hover:bg-primary/10 hover:underline" style={{ color: field.color || undefined }}
+        aria-label={`Edit ${label} ${i + 1}: ${item.text}`} aria-haspopup="dialog" aria-expanded={target?.mode === "edit" && target.position === i}
+        onKeyDown={event => handleKey(event, i + 1)} onClick={() => setTarget({ mode: "edit", position: i })}>
         {item.text}
         {item.meaning && <span style={{ fontSize: "80%", color: item.color }}> — {item.meaning}</span>}
       </button>
+      {canAdd && i < items.length - 1 && <button type="button" tabIndex={-1} aria-label={`Insert after ${label} ${i + 1}`}
+        title="Insert after this sūtra (Alt+Enter)" onClick={() => insert(i + 1)}
+        className="invisible absolute right-0 -top-[0.65em] z-10 rounded-full border bg-background p-0.5 text-foreground group-hover/sutra:visible group-focus-within/sutra:visible">
+        <Plus className="size-[0.75em]" />
+      </button>}
       {templateValueText(item.after)}
     </span>)}
-    <button ref={add} type="button" data-inline-sutra-add="" aria-label={`Add sūtra for ${label}`} aria-expanded={index === null} aria-haspopup="dialog"
+    {Array.from({ length: visibleSlots }, (_, i) => <button key={i} type="button" data-add-sutra="" data-inline-sutra-add=""
+      aria-label={i ? `Add sūtra for ${label} ${items.length + i + 1}` : `Add sūtra for ${label}`} aria-expanded={target?.mode === "add" && target.position === items.length}
+      aria-haspopup="dialog" title="Add sūtra (Alt+Enter)"
       className="inline-flex items-center gap-1 rounded border border-dashed px-1 align-baseline text-[0.85em] hover:bg-primary/10"
-      onKeyDown={event => { if (event.key === "Enter" && !event.ctrlKey && !event.metaKey) event.stopPropagation(); }}
-      onClick={() => setIndex(null)}>
-      {items.length ? <Plus className="size-[1em]" /> : <><Search className="size-[1em]" />{label}</>}
-    </button>
-    {index !== undefined && typeof document !== "undefined" && createPortal(
-      <SutraPicker key={index ?? "add"} {...props} root={root} items={items} index={index} delimiter={delimiter}
-        onClose={() => setIndex(undefined)} onAdd={() => setIndex(null)} onReturn={() => add.current?.focus({ preventScroll: true })} />,
+      onKeyDown={event => handleKey(event, items.length)} onClick={() => insert(items.length)}>
+      {items.length && pendingSlots === 1 ? <Plus className="size-[1em]" /> : <><Search className="size-[1em]" />{label}</>}
+      {visibleSlots < pendingSlots && <span>× {pendingSlots}</span>}
+    </button>)}
+    {target && typeof document !== "undefined" && createPortal(
+      <SutraPicker key={target.mode + target.position} {...props} value={value} root={root} items={items} target={target} limit={limit} delimiter={delimiter}
+        onClose={() => setTarget(undefined)} onAdd={insert} onReturn={restoreFocus} />,
       document.body,
     )}
   </span>;
@@ -73,18 +117,20 @@ export function InlineSutraField(props: Props) {
 type PickerProps = Props & {
   root: RefObject<HTMLSpanElement | null>;
   items: SutraItem[];
-  index: number | null;
+  target: PickerTarget;
+  limit: number;
   delimiter: string;
   onClose: () => void;
-  onAdd: () => void;
+  onAdd: (position: number, current?: CardFieldValues[string]) => void;
   onReturn: () => void;
 };
 
-function SutraPicker({ root, field, value, index, items, delimiter, onChange, onPrevious, onAdvance, onAdd, onClose, onReturn }: PickerProps) {
+function SutraPicker({ root, field, value, target, items, limit, delimiter, onChange, onPrevious, onAdvance, onAdd, onClose, onReturn }: PickerProps) {
   const popup = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const swatch = useRef<HTMLInputElement>(null);
   const listId = useId();
+  const index = target.mode === "edit" ? target.position : null;
   const selected = index === null ? undefined : items[index];
   const preference = useUIStore(state => state.appSettings.sutraIncludeMeaning);
   const custom = useUIStore(state => state.appSettings.sutraCustomMeanings);
@@ -133,7 +179,9 @@ function SutraPicker({ root, field, value, index, items, delimiter, onChange, on
   }, [root]);
   useEffect(() => {
     const outside = (event: Event) => {
-      if (event.target instanceof Node && !popup.current?.contains(event.target) && !root.current?.contains(event.target)) onClose();
+      // The next occurrence can mount and focus before this picker's passive
+      // effect has been cleaned up. A detached picker must not close its successor.
+      if (popup.current && event.target instanceof Node && !popup.current.contains(event.target) && !root.current?.contains(event.target)) onClose();
     };
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("focusin", outside, true);
@@ -163,23 +211,33 @@ function SutraPicker({ root, field, value, index, items, delimiter, onChange, on
   const meaning = drafts[number] ?? ((original && selected?.meaning) || custom[number] || meanings?.[number] || "");
   const waiting = include && !!number && !meaning && !meanings && !meaningError;
   const invalid = !!query.trim() && !entry;
+  const moreAllowed = items.length + (selected ? 0 : 1) < limit;
   const finish = () => { onClose(); onReturn(); onAdvance(); };
   const save = (another: boolean) => {
-    if (invalid || waiting) return;
+    if (invalid || waiting || (another && !moreAllowed)) return;
+    let current = value;
     if (selected || entry) {
       const text = include ? meaning.trim() : "";
       if (entry || text !== selected?.meaning || (text && color !== selected?.color)) {
-        onChange(editSutraItem(value, delimiter, index, { entry, meaning: text, color: color ?? swatch.current?.value }));
+        const change = { entry, meaning: text, color: color ?? swatch.current?.value };
+        current = index === null && target.position < items.length
+          ? insertAfterSutra(value, delimiter, target.position - 1, change)
+          : editSutraItem(value, delimiter, index, change);
+        if (!another || !field.copyOnFieldRepeat) onChange(current);
       }
-    }
+    } else if (another) return;
     if (!another) return finish();
-    setQuery(""); setCursor(-1); setDrafts({}); onAdd();
-    input.current?.focus({ preventScroll: true });
+    onAdd(target.position + 1, current);
   };
   const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) { event.stopPropagation(); return; }
-    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") return;
+    if ((event.ctrlKey || event.metaKey || (event.altKey && event.shiftKey)) && event.key === "Enter") return;
     event.stopPropagation();
+    if (event.altKey && event.key === "Enter") {
+      event.preventDefault();
+      if (!event.repeat) save(true);
+      return;
+    }
     if (event.key === "Escape") { event.preventDefault(); finish(); return; }
     if (event.target === input.current && ["Tab", "ArrowDown", "ArrowUp"].includes(event.key)) {
       event.preventDefault();
@@ -192,12 +250,12 @@ function SutraPicker({ root, field, value, index, items, delimiter, onChange, on
   };
   const retry = () => { setCatalogError(false); setMeaningError(false); setAttempt(n => n + 1); };
   const label = field.label || "Sūtra";
-  return <div ref={popup} data-inline-template-popup="" data-sutra-lookup="" role="dialog" aria-label={`Sūtra lookup for ${label}`}
+  return <div ref={popup} data-inline-template-popup="" data-template-control={field.id} data-sutra-lookup="" role="dialog" aria-label={`Sūtra lookup for ${label}`}
     className="nodrag nopan nowheel fixed z-[120] space-y-2 overflow-y-auto overscroll-contain rounded-xl border bg-popover p-3 text-left text-sm text-popover-foreground shadow-xl"
     onKeyDown={keyDown} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
     <div className="flex items-center gap-2">
       <button type="button" aria-label="Previous field" className="rounded p-1 hover:bg-muted" onClick={() => { onClose(); onReturn(); onPrevious(); }}><ArrowLeft className="size-4" /></button>
-      <strong className="min-w-0 flex-1 truncate">{selected ? `Edit ${selected.text}` : `Add · ${label}`}</strong>
+      <strong className="min-w-0 flex-1 truncate">{selected ? `Edit ${selected.text}` : target.position < items.length ? `Insert after ${items[target.position - 1]?.text}` : `Add · ${label}`}</strong>
       <button type="button" aria-label="Close lookup" className="rounded p-1 hover:bg-muted" onClick={() => { onClose(); onReturn(); }}><X className="size-4" /></button>
     </div>
     <input ref={input} role="combobox" aria-autocomplete="list" aria-controls={listId} aria-expanded={!!results.length}
@@ -235,8 +293,11 @@ function SutraPicker({ root, field, value, index, items, delimiter, onChange, on
     <div className="flex flex-wrap items-center gap-2 text-xs">
       {selected && <button type="button" className="flex items-center gap-1 rounded p-1 text-destructive hover:bg-destructive/10"
         onClick={() => { onChange(editSutraItem(value, delimiter, index, null)); onClose(); onReturn(); }}><Trash2 className="size-3.5" />Remove</button>}
-      <button type="button" disabled={invalid || waiting || (!selected && !entry)} className="ml-auto rounded border px-2 py-1.5 disabled:opacity-50" onClick={() => save(true)}>Save + add</button>
-      <button type="button" disabled={invalid || waiting} className="rounded bg-primary px-2 py-1.5 text-primary-foreground disabled:opacity-50" onClick={() => save(false)}>{selected || entry ? "Save & next" : "Skip"}</button>
+      {moreAllowed && <button type="button" title="Save and insert after this sūtra (Alt+Enter)" disabled={invalid || waiting || (!selected && !entry)}
+        className="ml-auto rounded border px-2 py-1.5 disabled:opacity-50" onClick={() => save(true)}>
+        {field.copyOnFieldRepeat ? "Save + copy" : selected ? "Insert after" : "Save + add"}
+      </button>}
+      <button type="button" disabled={invalid || waiting} className={(!moreAllowed ? "ml-auto " : "") + "rounded bg-primary px-2 py-1.5 text-primary-foreground disabled:opacity-50"} onClick={() => save(false)}>{selected || entry ? "Save & next" : "Skip"}</button>
     </div>
     <p className="text-xs text-muted-foreground">Tab / Shift+Tab to browse · Enter to save · Esc to skip</p>
   </div>;

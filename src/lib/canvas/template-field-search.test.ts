@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Node } from "@xyflow/react";
+import type { BoardCardTemplate, CardFieldValues, CardSection } from "../types";
 import { DOMParser, parseHTML } from "linkedom";
 import { readFieldTemplates } from "./apply-content-template";
-import { cardSections, cardTemplateNodeData, newHomeworkTemplate } from "./card-templates";
+import { cardSections, cardTemplateNodeData, newHomeworkTemplate, renderCardSections, repeatCardSectionRow, syncCardSectionLinks } from "./card-templates";
+import { valueKey } from "./field-occurrences";
+import { replaceNodeSearch } from "./search-replace";
+import { copyTemplateContent, parseTemplateClipboard, pasteTemplateContent } from "./template-clipboard";
 import { createTable, readTable, TABLE_LABEL } from "./table";
 import { searchTemplateField, templateSearchOptions } from "./template-field-search";
 
@@ -19,6 +23,121 @@ const target = { templateId: template.id, fieldId: "answer" };
 const node: Node = { id: "selected", type: "shape", position: { x: 0, y: 0 }, data: {} };
 const values = { answer: { text: "महे" }, example: { text: "महे" } };
 const content = () => ({ template, independent: true as const, sections: [{ id: "one", values, extraRows: [] }] });
+
+const grouped: BoardCardTemplate = {
+  ...newHomeworkTemplate("parts"),
+  rows: [{ id: "row", indent: 0, fields: [
+    { id: "group", kind: "multipart", label: "Step", color: "", separator: " · ", parts: [
+      { id: "root", kind: "text", label: "Root", color: "", prefix: "[", suffix: "]", separator: ", " },
+      { id: "copy", kind: "text", label: "Copy", color: "" },
+    ] },
+    { id: "result", kind: "text", label: "Result", color: "" },
+  ] }],
+};
+
+test("field links follow the primary answer of each repeated group and preserve authored extras", () => {
+  const linked: BoardCardTemplate = { ...grouped, fieldLinks: [
+    { from: "root", to: "copy", mode: "live" },
+    { from: "copy", to: "result", mode: "live" },
+  ] };
+  const values: CardFieldValues = {
+    group: { text: "", occurrenceIds: ["second"] }, root: { text: "a" },
+    [valueKey("root", "second")]: { text: "b", occurrenceIds: ["more"] },
+    [valueKey("root", "second", "more")]: { text: "c" },
+    [valueKey("copy", "second")]: { text: "old", occurrenceIds: ["extra"] },
+    [valueKey("copy", "second", "extra")]: { text: "keep" },
+  };
+  const section: CardSection = { id: "one", values, extraRows: [], rowRepeats: [
+    { id: "r", rowId: "row", values: { ...values, [valueKey("root", "second")]: { text: "d" } } },
+  ] };
+  const next = syncCardSectionLinks(linked, section);
+  assert.equal(next.values.copy.text, "a");
+  assert.equal(next.values.result.text, "a");
+  assert.deepEqual(next.values[valueKey("copy", "second")], { text: "b", occurrenceIds: ["extra"] });
+  assert.equal(next.values[valueKey("copy", "second", "extra")].text, "keep");
+  assert.equal(next.rowRepeats![0].values[valueKey("copy", "second")].text, "d");
+  assert.equal(syncCardSectionLinks(linked, next), next);
+  assert.equal(values[valueKey("copy", "second")].text, "old");
+});
+
+test("repeating a row honors start fresh on one-time link destinations in every multipart group", () => {
+  const linked = structuredClone(grouped);
+  linked.fieldLinks = [{ from: "root", to: "copy", mode: "once" }];
+  linked.rows[0].fields[0].parts![1].rowRepeatMode = "fresh";
+  const section: CardSection = { id: "one", extraRows: [], values: {
+    group: { text: "", occurrenceIds: ["second"] },
+    root: { text: "first" }, [valueKey("root", "second")]: { text: "second" },
+  } };
+  const repeated = repeatCardSectionRow(linked, section, "row", "", "after", "repeat", true);
+  assert.equal(repeated.values.copy.text, "first");
+  assert.equal(repeated.values[valueKey("copy", "second")].text, "second");
+  const copy = repeated.rowRepeats![0].values;
+  assert.equal(copy.copy.text, "");
+  assert.equal(copy[valueKey("copy", "second")].text, "");
+  assert.equal(copy[valueKey("root", "second")].text, "second");
+});
+
+test("field replacement follows occurrence order inside groups, including pasted table cells", () => {
+  const values: CardFieldValues = {
+    group: { text: "", occurrenceIds: ["second", "third"] }, root: { text: "महे" },
+    [valueKey("root", "third")]: { text: "महे" },
+    [valueKey("root", "second")]: { text: "महे", occurrenceIds: ["middle", "end"] },
+    [valueKey("root", "second", "end")]: { text: "महे" },
+    [valueKey("root", "second", "middle")]: { text: "महे", richText: "<b>महे</b>" },
+    [valueKey("root", "removed")]: { text: "महे" },
+    copy: { text: "महे" },
+  };
+  const data = cardTemplateNodeData(grouped, values);
+  const clipboard = parseTemplateClipboard(JSON.stringify(copyTemplateContent({ ...node, data }, [grouped])))!;
+  assert.deepEqual(clipboard.sections[0].values, values);
+  const table = createTable(1, 1);
+  const cell = { columnId: table.columns[0].id, rowId: table.rows[0].id };
+  const pasted = pasteTemplateContent({ ...node, type: "table", data: { table } }, clipboard, cell);
+  const field = { templateId: grouped.id, fieldId: "root" };
+  assert.equal(searchTemplateField(pasted, [], field, "महे").count, 5);
+  const result = searchTemplateField(pasted, [], field, "महे", "महि", 2);
+  const content = readTable(result.patch.table).rows[0].templates![cell.columnId];
+  const edited = content.sections[0].values;
+  assert.equal(edited[valueKey("root", "second", "middle")].text, "महि");
+  assert.equal(edited[valueKey("root", "second", "end")].text, "महे");
+  assert.equal(edited.copy.text, "महे");
+  assert.match(renderCardSections(content.template, content.sections).text, /\[महे, महि, महे\]/);
+  assert.equal(values[valueKey("root", "second", "middle")].text, "महे");
+});
+
+test("whole-board replacement updates repeated keys without orphaning the row when only a copied part is filled", () => {
+  const key = valueKey("root", "second", "middle");
+  const values: CardFieldValues = {
+    group: { text: "", occurrenceIds: ["second"] },
+    [valueKey("root", "second")]: { text: "", occurrenceIds: ["middle"] },
+    [key]: { text: "महे" },
+  };
+  const data = cardTemplateNodeData(grouped, values);
+  const result = replaceNodeSearch(data, "महे", "महि");
+  assert.equal(result.count, 1);
+  const sections = cardSections(result.patch);
+  assert.equal(sections[0].values[key].text, "महि");
+  assert.deepEqual(sections[0].values.group.occurrenceIds, ["second"]);
+  assert.ok(!sections[0].deletedRowIds?.length);
+  assert.equal(renderCardSections(grouped, sections).text.trim(), "[महि]");
+});
+
+test("whole-board deletion leaves no orphaned separators, even in an edited section", () => {
+  const values: CardFieldValues = {
+    root: { text: "A", occurrenceIds: ["second", "third"] },
+    [valueKey("root", "", "second")]: { text: "B" },
+    [valueKey("root", "", "third")]: { text: "C" },
+  };
+  const data = cardTemplateNodeData(grouped, values);
+  const withoutFirst = replaceNodeSearch(data, "A", "").patch;
+  assert.equal(String(withoutFirst.text).trim(), "[B, C]");
+  const withoutMiddle = replaceNodeSearch(data, "B", "").patch;
+  assert.equal(String(withoutMiddle.text).trim(), "[A, C]");
+  const final = replaceNodeSearch(withoutMiddle, "C", "").patch;
+  assert.equal(String(final.text).trim(), "[A]");
+  const empty = replaceNodeSearch(final, "A", "").patch;
+  assert.equal(String(empty.text).trim(), "");
+});
 
 test("template field scope isolates the selected ID across reordered repeats and skips deleted rows and live mirrors", () => {
   const data = cardTemplateNodeData(template, {}, [], [{

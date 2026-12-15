@@ -431,6 +431,19 @@ export function UniversalTextTools() {
     }
     const buttonSize = 32;
     const gap = 6;
+    // The space beside an inline answer belongs to its repeat/remove buttons.
+    const row = candidate.closest("[data-inline-row]")?.getBoundingClientRect();
+    if (row) {
+      const before = row.left - gap - buttonSize;
+      const after = row.right + gap;
+      const fitsRight = after + buttonSize <= window.innerWidth - 8;
+      const above = before < 8 && !fitsRight;
+      setAnchor({
+        left: before >= 8 ? before : fitsRight ? after : Math.max(8, rect.left),
+        top: Math.max(8, Math.min(window.innerHeight - buttonSize - 8, above ? rect.top - gap - buttonSize : rect.top)),
+      });
+      return;
+    }
     const rightSide = rect.right + gap;
     const left = rightSide + buttonSize <= window.innerWidth - 8
       ? rightSide

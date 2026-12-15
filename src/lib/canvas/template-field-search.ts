@@ -6,6 +6,7 @@ import { searchTextOffsets, type SearchField } from "./search-highlight";
 import { replaceSearchText } from "./search-replace";
 import { getCellTemplate, readTable, TABLE_LABEL, tableMergeAt, tablePlainText, tableRowOrder, updateCellSections } from "./table";
 import { templateValueText } from "./template-value-html";
+import { valueKeys } from "./field-occurrences";
 
 /** Traverse the same cell order for Find, Replace and Replace all. Never mutate a shared table view. */
 function visitTemplates(node: Node, definitions: BoardCardTemplate[],
@@ -74,26 +75,31 @@ export function searchTemplateField(node: Node, definitions: BoardCardTemplate[]
     if (template.id !== field.templateId || template.fieldLinks?.some(link => link.mode === "live" && link.to === field.fieldId)) return;
     const target = template.rows.find(row => templateInputFields(row.fields).some(input => input.kind !== "constant" && input.id === field.fieldId));
     if (!target) return;
+    const parentId = target.fields.find(group => group.kind === "multipart" && group.parts?.some(part => part.id === field.fieldId))?.id;
     const before = count;
     const result = replacement === undefined ? sections : structuredClone(sections);
     for (const section of result) {
       const rows = expandedCardRows(template, section.values, section.rowRepeats, section.deletedRowIds);
       for (const row of rows) {
         if (row.row.id !== target.id) continue;
-        const value = row.values[field.fieldId];
-        if (!value?.text) continue;
-        if (replacement === undefined) {
-          count += searchTextOffsets(value.text, query).length;
-          continue;
+        // IDs remain stable after insertion or deletion. Follow the displayed
+        // group and part order rather than insertion order in the value map.
+        for (const key of valueKeys(row.values, field.fieldId, parentId)) {
+          if (occurrence !== undefined && occurrence < 0) break;
+          const value = row.values[key];
+          if (!value?.text) continue;
+          if (replacement === undefined) {
+            count += searchTextOffsets(value.text, query).length;
+            continue;
+          }
+          const edit = replaceSearchText(value.richText ?? value.text, query, replacement, occurrence, value.richText !== undefined);
+          if (occurrence !== undefined) occurrence -= edit.total;
+          if (!edit.count) continue;
+          count += edit.count;
+          const values = row.repeatId ? section.rowRepeats!.find(copy => copy.id === row.repeatId)!.values : section.values;
+          values[key] = { ...value, pendingCopyFrom: undefined, ...(value.richText !== undefined
+            ? { text: templateValueText(edit.value), richText: edit.value } : { text: edit.value }) };
         }
-        if (occurrence !== undefined && occurrence < 0) break;
-        const edit = replaceSearchText(value.richText ?? value.text, query, replacement, occurrence, value.richText !== undefined);
-        if (occurrence !== undefined) occurrence -= edit.total;
-        if (!edit.count) continue;
-        count += edit.count;
-        const values = row.repeatId ? section.rowRepeats!.find(copy => copy.id === row.repeatId)!.values : section.values;
-        values[field.fieldId] = { ...value, pendingCopyFrom: undefined, ...(value.richText !== undefined
-          ? { text: templateValueText(edit.value), richText: edit.value } : { text: edit.value }) };
       }
     }
     if (replacement !== undefined && count > before) return result.map(section => syncCardSectionLinks(template, section));

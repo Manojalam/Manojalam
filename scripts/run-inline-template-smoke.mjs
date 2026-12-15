@@ -28,9 +28,9 @@ const host = '[data-id="target"]';
 const active = host + ' [data-inline-template]';
 const first = active + ' [data-template-control="root"]';
 
-async function seed(kind) {
-  const id = "guest-inline-template-" + kind;
-  await page.evaluate(async ({ id, kind }) => {
+async function seed(kind, repeat = false) {
+  const id = "guest-inline-template-" + kind + (repeat ? "-repeat" : "");
+  await page.evaluate(async ({ id, kind, repeat }) => {
     const field = (id, label, props = {}) => ({ id, label, kind: "text", color: "#2563eb", ...props });
     const template = {
       id: "inline-practice", name: "Hidden template title",
@@ -42,6 +42,12 @@ async function seed(kind) {
       fieldLinks: [{ from: "result", to: "title", mode: "live" }],
       style: { fillColor: "", borderColor: "", textColor: "#111111", fontSize: 20, lineSpacing: 1.45, width: 600 },
     };
+    if (repeat) {
+      template.rows[0].fields = [field("group", "Step", { kind: "multipart", copyOnFieldRepeat: true,
+        separator: " / ", parts: [
+          field("root", "Dhatu"), field("suffix", "Pratyaya", { prefix: " [ ", suffix: " ]", separator: ", ", maxOccurrences: 3 }),
+        ] })];
+    }
     const sections = [{ id: "one", values: { root: { text: "धातु" } }, extraRows: [] }];
     const card = { template, sections, independent: true };
     const data = kind === "table" ? { text: "", table: {
@@ -69,14 +75,76 @@ async function seed(kind) {
         } });
     });
     db.close();
-  }, { id, kind });
+  }, { id, kind, repeat });
   await page.goto(base + "/app/boards/" + id, { waitUntil: "domcontentloaded" });
   await page.waitForSelector(host + " [data-field-instance]", { visible: true });
   await wait(500);
 }
 
+async function testOccurrences() {
+  await seed("table", true);
+  const row = host + ' [data-cell-row="row"]';
+  const suffix = active + ' textarea[aria-label="Pratyaya"]';
+  const answers = () => page.$$eval(suffix, fields => fields.map(field => field.value));
+  const repeat = async (group = false) => {
+    await page.keyboard.down("Alt");
+    if (group) await page.keyboard.down("Shift");
+    await press("Enter");
+    if (group) await page.keyboard.up("Shift");
+    await page.keyboard.up("Alt");
+  };
+  await page.click(row + " [data-field-instance]");
+  await page.waitForSelector(first);
+  await press("Tab");
+  await type("इ");
+  await repeat();
+  assert.equal(await focus(), "Pratyaya");
+  await type("महे");
+  await page.click(suffix);
+  await repeat();
+  await type("न");
+  assert.deepEqual(await answers(), ["इ", "न", "महे"]);
+  await repeat();
+  assert.deepEqual(await answers(), ["इ", "न", "महे"]);
+  await repeat(true);
+  assert.equal(await focus(), "Dhatu");
+  await type("पठ्");
+  assert.deepEqual(await answers(), ["इ", "न", "महे", "इ", "न", "महे"]);
+  await press("Escape");
+  await page.waitForSelector(active, { hidden: true });
+  const read = () => page.$eval(row, node => node.innerText.replace(/\s+/g, " ").trim());
+  assert.match(await read(), /धातु \[ इ, न, महे \] \/ पठ् \[ इ, न, महे \]/);
+  await page.click(row + " [data-field-instance]");
+  await page.waitForSelector(first);
+  await press("Tab");
+  const clickVisible = async name => {
+    const buttons = await page.$$(active + ' button[aria-label="' + name + '"]');
+    for (const button of buttons) if (await button.isVisible()) { await button.click(); await wait(150); return; }
+    assert.fail("No visible button for " + name);
+  };
+  await clickVisible("Remove field Pratyaya");
+  assert.deepEqual(await answers(), ["न", "महे", "इ", "न", "महे"]);
+  await clickVisible("Remove group Step");
+  assert.deepEqual(await answers(), ["इ", "न", "महे"]);
+  assert.equal(await page.$eval(first, el => el.value), "पठ्");
+  await press("Tab");
+  await press("Tab");
+  await clickVisible("Remove field Pratyaya");
+  assert.deepEqual(await answers(), ["इ", "महे"]);
+  await press("Tab");
+  assert.equal(await focus(), "Dhatu");
+  assert.deepEqual(await answers(), ["इ", "महे"]);
+  await press("Escape");
+  await wait(1800);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForSelector(row + " [data-field-instance]");
+  assert.match(await read(), /पठ् \[ इ, महे \] पठ् \[ इ, महे \]/);
+  console.log("Field and group insertion, order, limits, deletion, row copy, shared brackets and reload passed.");
+}
+
 try {
   await page.goto(base, { waitUntil: "domcontentloaded" });
+  await testOccurrences();
   for (const kind of ["table", "shape", "matrix", "text", "sticky", "mindmap"]) {
     console.log("Checking", kind);
     await seed(kind);

@@ -1,15 +1,17 @@
 import type { BoardCardTemplate, CardFieldValues, CardSection, CardTemplateField } from "../types";
-import { expandedCardRows, repeatCardSectionRow, syncCardSectionLinks, templateInputFields } from "./card-templates";
+import { expandedCardRows, fieldEntries, repeatCardSectionRow, syncCardSectionLinks } from "./card-templates";
+import { decodeValueKey, insertOccurrence, occurrenceIds, removeOccurrence, valueKey, type OccurrenceTarget } from "./field-occurrences";
 
 export function inlineRows(template: BoardCardTemplate, sections: CardSection[]) {
   const destinations = new Set(template.fieldLinks?.filter(link => link.mode === "live").map(link => link.to));
   let number = 0;
   return sections.flatMap(section => expandedCardRows(template, section.values, section.rowRepeats, section.deletedRowIds).map(entry => {
-    const fields = templateInputFields(entry.row.fields);
+    const entries = fieldEntries(entry.row, entry.values);
+    const fields = entries.map(entry => entry.field);
     return {
-      ...entry, fields, sectionId: section.id, number: ++number,
+      ...entry, fields, entries, sectionId: section.id, number: ++number,
       key: JSON.stringify([section.id, entry.row.id, entry.repeatId]),
-      inputs: fields.filter(field => field.kind !== "constant" && !destinations.has(field.id)),
+      inputs: fields.filter(field => field.kind !== "constant" && !destinations.has(decodeValueKey(field.id).fieldId)),
     };
   }));
 }
@@ -50,10 +52,43 @@ export function moveField(rows: InlineRow[], current: InlineRow, fieldId: string
   }
 }
 
-export function changeField(section: CardSection, row: InlineRow, id: string, value: CardFieldValues[string]) {
-  if (!row.repeatId) return { ...section, values: { ...section.values, [id]: value } };
+function changeValues(section: CardSection, row: InlineRow, change: (values: CardFieldValues) => CardFieldValues) {
+  if (!row.repeatId) return { ...section, values: change(section.values) };
   return { ...section, rowRepeats: section.rowRepeats?.map(copy => copy.id === row.repeatId
-    ? { ...copy, values: { ...copy.values, [id]: value } } : copy) };
+    ? { ...copy, values: change(copy.values) } : copy) };
+}
+
+export function changeField(section: CardSection, row: InlineRow, id: string, value: CardFieldValues[string]) {
+  return changeValues(section, row, values => {
+    const ids = values[id]?.occurrenceIds;
+    return { ...values, [id]: ids ? { ...value, occurrenceIds: ids } : value };
+  });
+}
+
+export function occurrenceTarget(row: InlineRow, key: string, group: boolean): OccurrenceTarget | undefined {
+  const { fieldId, groupId, occurrenceId } = decodeValueKey(key);
+  const parent = row.row.fields.find(field => field.kind === "multipart" && field.parts?.some(part => part.id === fieldId));
+  if (group) return parent && { field: parent, groupId: "", occurrenceId: groupId };
+  const field = (parent?.parts ?? row.row.fields).find(field => field.id === fieldId);
+  if (!field || field.kind === "constant" || field.kind === "sutra" || !row.inputs.some(input => input.id === key)) return;
+  return { field, groupId, occurrenceId };
+}
+
+export function editOccurrence(section: CardSection, row: InlineRow, target: OccurrenceTarget, newId?: string) {
+  return changeValues(section, row, values => newId
+    ? insertOccurrence(values, target, newId)
+    : removeOccurrence(values, target));
+}
+
+/** Select the newly inserted answer or the closest remaining neighbour. */
+export function occurrenceFocus(row: InlineRow, target: OccurrenceTarget, newId?: string) {
+  const { field, groupId, occurrenceId } = target;
+  const ids = occurrenceIds(row.values, field.id, groupId);
+  const index = ids.indexOf(occurrenceId);
+  const next = newId ?? (index === 0 ? "" : ids[index + 1] ?? ids[index - 1]);
+  if (field.kind !== "multipart") return { key: row.key, fieldId: valueKey(field.id, groupId, next) };
+  const first = field.parts?.find(part => row.inputs.some(input => decodeValueKey(input.id).fieldId === part.id));
+  return { key: row.key, fieldId: first && valueKey(first.id, next) };
 }
 
 export function copyInlineRow(template: BoardCardTemplate, section: CardSection, row: InlineRow, id: string, copyValues = true) {

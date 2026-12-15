@@ -35,7 +35,7 @@ export function TemplateUseActions({ kind, template, prepare }: { kind: "card" |
         if (bulk) {
           prepare?.();
           const count = useCanvasStore.getState().applyContentTemplateToCells(kind, template.id, bulkTargets);
-          toast.success(`Template applied to ${count} ${plural}`, { description: "Double-click to edit each one independently. Undo reverses this application together." });
+          toast.success(`Template applied to ${count} ${plural}`, { description: "Fill each one independently. Undo removes this change from the whole selection." });
           return;
         }
         if (!node || !applicable) return;
@@ -50,13 +50,13 @@ export function TemplateUseActions({ kind, template, prepare }: { kind: "card" |
         });
         if (columnMode) {
           useUIStore.setState({ fillingCardNodeId: null, fillingTableColumn: targetCell!, boardPanel: "templates" });
-          toast.success("Template ready", { description: "Double-click inside the cell to fill the template." });
+          toast.success("Template ready", { description: "Type in the cell. Tab moves through fields and repeats the row at the end." });
           return;
         }
         const updated = useCanvasStore.getState().nodes.find(item => item.id === node.id);
         useUIStore.getState().setFillingCardNodeId(null);
         if (!field && updated?.data.cardTemplateId && !updated.data.freeCardLayout) useUIStore.getState().setFillingCardNodeId(node.id);
-        toast.success("Template applied", { description: node.type === "table" ? "Edit the table cells directly. Existing values were kept." : updated?.data.freeCardLayout ? "Your content was kept. Edit it directly on the box." : "Double-click the template in the object to fill it." });
+        toast.success("Template applied", { description: node.type === "table" ? "Edit the table cells directly. Existing values were kept." : updated?.data.freeCardLayout ? "Your content was kept. Edit it directly on the box." : "Fill the fields in the object. Alt+Enter repeats a field." });
       }}>{bulk ? `Use in ${bulkTargets.length} selected ${plural}` : columnMode ? "Use in selected cell" : `Use in selected ${node?.type === "table" ? "table" : field ? "field" : "object"}`}</Button>
       <Button size="sm" variant="outline" disabled={viewer} onClick={() => {
         prepare?.();

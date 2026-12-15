@@ -84,7 +84,9 @@ export function replaceNodeSearch(data: Record<string, unknown>, query: string, 
       }
     }
     for (const field of NODE_TEXT_FIELDS) {
-      if (typeof data[field] === "string" && data[field] === data.text) patch[field] = result.plain;
+      // A regenerated template can also remove separators or refresh a
+      // mirrored field. Its final text is authoritative for every alias.
+      if (typeof data[field] === "string" && data[field] === data.text) patch[field] = patch.text;
     }
   } else {
     const seen = new Map<string, string>();

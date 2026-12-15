@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { BoardCardTemplate, CardFieldValues, CardTemplateField } from "../types";
+import { newHomeworkTemplate, normalizeCardTemplates, renderCardTemplate, repeatCardSectionRow } from "./card-templates";
+import { insertOccurrence, occurrenceIds, removeOccurrence, repeatRowValues, valueKey } from "./field-occurrences";
+import { fieldEntries } from "./template-field-entries";
+
+const field = (id: string, config: Partial<CardTemplateField> = {}): CardTemplateField =>
+  ({ id, kind: "text", color: "#111111", label: id, ...config });
+const word = field("word", { separator: ", ", prefix: "[ ", suffix: " ]", maxOccurrences: 3 });
+const part = field("gloss", { rowRepeatMode: "structure", separator: " + " });
+const group = field("pair", { kind: "multipart", separator: " / ", parts: [
+  word, field("join", { kind: "constant", constantText: " — ", constantWhenFieldId: part.id }), part,
+] });
+const template = (...fields: CardTemplateField[]): BoardCardTemplate => ({
+  ...newHomeworkTemplate("custom"), rows: [{ id: "step", indent: 0, fields }],
+});
+const target = (field: CardTemplateField, occurrenceId = "", groupId = "") => ({ field, occurrenceId, groupId });
+const display = (values: CardFieldValues, ...fields: CardTemplateField[]) => renderCardTemplate(template(...fields), values).text;
+
+test("insert after a chosen occurrence, remove the first or middle and never orphan punctuation", () => {
+  let answers: CardFieldValues = { word: { text: "इ" } };
+  answers = insertOccurrence(answers, target(word), "last");
+  assert.equal(display(answers, word), "[ इ ]");
+  answers[valueKey("word", "", "last")] = { text: "महे" };
+  answers = insertOccurrence(answers, target(word), "middle");
+  answers[valueKey("word", "", "middle")] = { text: "न" };
+  assert.equal(display(answers, word), "[ इ, न, महे ]");
+  assert.equal(insertOccurrence(answers, target(word), "extra"), answers);
+  const firstRemoved = removeOccurrence(answers, target(word));
+  assert.equal(display(firstRemoved, word), "[ न, महे ]");
+  assert.equal(display(removeOccurrence(answers, target(word, "middle")), word), "[ इ, महे ]");
+  const last = removeOccurrence(firstRemoved, target(word, "last"));
+  assert.equal(display(last, word), "[ न ]");
+  assert.equal(removeOccurrence(last, target(word)), last);
+  assert.equal(display({}, word), "");
+  assert.equal(display({}, { ...word, showWhenEmpty: true }), "[  ]");
+  assert.equal(insertOccurrence({}, target({ ...word, repeatable: false }), "x").word, undefined);
+});
+
+test("copy a multipart set independently with part repeats and scoped conditional constants", () => {
+  const values = {
+    word: { text: "A", occurrenceIds: ["b"] }, [valueKey("word", "", "b")]: { text: "B" },
+    gloss: { text: "one", occurrenceIds: ["two"] }, [valueKey("gloss", "", "two")]: { text: "two" },
+  };
+  const blank = insertOccurrence(values, target(group), "other");
+  assert.equal(display(blank, group), "[ A, B ] — one + two");
+  assert.equal(occurrenceIds(blank, "gloss", "other").length, 2);
+  blank[valueKey("word", "other")] = { text: "C" };
+  assert.equal(display(blank, group), "[ A, B ] — one + two / [ C ]");
+  const copied = insertOccurrence(values, target({ ...group, copyOnFieldRepeat: true }), "set");
+  copied[valueKey("word", "set", "b")].text = "D";
+  assert.equal(display(copied, group), "[ A, B ] — one + two / [ A, D ] — one + two");
+  const reordered = Object.fromEntries(Object.entries(copied).reverse());
+  assert.equal(display(reordered, group), display(copied, group));
+  const promoted = removeOccurrence(copied, target(group));
+  assert.equal(display(promoted, group), "[ A, D ] — one + two");
+  assert.equal(values[valueKey("word", "", "b")].text, "B");
+});
+
+test("a repeated row inherits the source structure, with part-level copy, structure and fresh choices", () => {
+  const data = { word: { text: "A" }, gloss: { text: "one", occurrenceIds: ["s"] }, [valueKey("gloss", "", "s")]: { text: "two" } };
+  const values = insertOccurrence(data, target({ ...group, copyOnFieldRepeat: true }), "second");
+  const t = template(group);
+  const repeated = repeatCardSectionRow(t, { id: "a", values, extraRows: [] }, "step", "", "after", "r", true);
+  const next = repeated.rowRepeats![0].values;
+  assert.equal(display(next, group), "[ A ] / [ A ]");
+  assert.deepEqual(occurrenceIds(next, "gloss", "second"), ["", "s"]);
+  assert.equal(display(repeatRowValues([{ ...group, rowRepeatMode: "structure" }], values), group), "");
+  assert.deepEqual(repeatRowValues([{ ...group, rowRepeatMode: "fresh" }], values), {});
+  assert.deepEqual(repeatRowValues([{ ...word, copyOnRepeat: false }], values), {});
+  const shortened = removeOccurrence(next, target(group, "second"));
+  repeated.rowRepeats![0].values = shortened;
+  const again = repeatCardSectionRow(t, repeated, "step", "r", "after", "r2", true);
+  assert.equal(occurrenceIds(again.rowRepeats![1].values, "pair").length, 1);
+  assert.equal(occurrenceIds(values, "pair").length, 2);
+});
+
+test("settings survive normalization and generated punctuation stays outside links and HTML", () => {
+  const design = template({ ...group, repeatable: true, copyOnFieldRepeat: true, maxOccurrences: 5, prefix: "(", suffix: ")" });
+  const normalized = normalizeCardTemplates([JSON.parse(JSON.stringify(design))])[0].rows[0].fields[0];
+  assert.equal(normalized.copyOnFieldRepeat, true);
+  assert.equal(normalized.parts?.[0].maxOccurrences, 3);
+  assert.equal(normalized.parts?.[2].rowRepeatMode, "structure");
+  const fields = [field("site", { kind: "link", prefix: "<b>", suffix: "</b>", separator: " & " })];
+  const values = { site: { text: "X", href: "https://example.org/", occurrenceIds: ["y"] }, [valueKey("site", "", "y")]: { text: "Y" } };
+  const output = renderCardTemplate(template(...fields), values);
+  assert.equal(output.text, "<b>X & Y</b>");
+  assert.ok(output.richText.includes("&lt;b&gt;"));
+  assert.ok(!output.richText.includes("<b>"));
+  assert.equal(fieldEntries(design.rows[0], { word: { text: "x" } }).map(entry => entry.value?.text ?? "").join(""), "([ x ])");
+});
+
+test("shared brackets wrap multiple linked sutras and disappear when the last is cleared", () => {
+  const t = template(field("rules", { kind: "sutra", prefix: "[ ", suffix: " ]", separator: ", " }));
+  const values = { rules: { text: "A | B", richText: '<a href="https://example.org/a">A</a> | <a href="https://example.org/b">B</a>' } };
+  const output = renderCardTemplate(t, values);
+  assert.equal(output.text, "[ A, B ]");
+  assert.equal(output.richText.match(/<a /g)?.length, 2);
+  assert.equal(renderCardTemplate(t, {}).text, "");
+});
