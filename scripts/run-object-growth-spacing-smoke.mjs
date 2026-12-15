@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import puppeteer from 'puppeteer-core';
+import { tableAction } from './table-properties.mjs';
 
 const base = process.env.BOARD_TEST_URL ?? 'http://localhost:3106';
 const browser = await puppeteer.launch({ executablePath: process.env.BOARD_TEST_BROWSER ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
@@ -64,8 +65,7 @@ async function run(axis, kind) {
       editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }));
     });
   } else {
-    await page.waitForSelector('[role="toolbar"][aria-label="Table tools"]');
-    await page.$$eval('[role="toolbar"][aria-label="Table tools"] button', buttons => buttons.find(button => button.textContent.trim() === 'Add column').click());
+    await tableAction(page, 'column', 'Add column');
   }
   await pause(2500);
   const after = await bounds(), storedAfter = await readBoard(id), failures = [];

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer-core';
+import { confirmTableAction, openTableGroup } from './table-properties.mjs';
 const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
 const page = await browser.newPage();
 const base = process.env.BOARD_TEST_URL ?? 'http://localhost:3096';
@@ -23,13 +24,14 @@ try {
   await page.goto(base + '/app/boards/guest-table-delete-column', { waitUntil: 'networkidle0' });
 
   const cell='[data-id="table"] [data-cell-row="r1"][data-cell-column="b"]';
-  await page.click(cell);await page.locator('[role="tab"]::-p-text(Table)').click();
-  await page.locator('button::-p-text(Delete column)').click();
+  await page.click(cell);
+  await confirmTableAction(page, 'Delete column');
   await page.waitForFunction(()=>document.querySelectorAll('[data-id="table"] colgroup col').length===1);
   assert.ok((await page.$eval('[data-id="table"]',e=>e.textContent)).includes('First'));
   assert.ok(!(await page.$eval('[data-id="table"]',e=>e.textContent)).includes('First B'));
   assert.equal(await page.$eval('[data-id="table"] [data-cell-row="r1"][data-cell-column="a"]',e=>e.dataset.cellSelected),'true');
-  assert.equal(await page.locator('button::-p-text(Delete column)').map(e=>e.disabled).wait(),true);
+  await openTableGroup(page, 'danger');
+  assert.equal(await page.locator('::-p-aria([name="Delete column"][role="button"])').map(e=>e.disabled).wait(),true);
   await page.click('button[title="Undo (⌘Z)"]');
   await page.waitForSelector(cell);
   assert.equal(await page.$eval('[data-id="table"] [data-cell-row="$table-header"]',e=>e.colSpan),2);

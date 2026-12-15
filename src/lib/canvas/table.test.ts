@@ -1,5 +1,5 @@
 import { convertTableLayout } from "./table-transform";
-import { removeCellTemplate, clearTableCells, tableRowOrder, moveTableColumn, moveTableRow, addTableFooter, readTable, canMoveTableAxis } from "./table";
+import { removeCellTemplate, clearTableCells, tableRowOrder, moveTableColumn, moveTableRow, addTableFooter, readTable, canMoveTableAxis, insertTableColumn, setTableRowLabels, hasTableCell } from "./table";
 import { newHomeworkTemplate } from "./card-templates";
 import { removeAppliedTemplateData, templatedCellCount } from "./remove-applied-template";
 import assert from "node:assert/strict";
@@ -68,6 +68,129 @@ test("row/column changes retain cell alignment and identities without mutating p
   assert.equal(removeTableColumn(smallest, smallest.columns[0].id), smallest);
 });
 
+test("insert left or right keeps each column's content, template and alignment with its ID", () => {
+  const source = createTable(2, 2);
+  const [a, b] = source.columns.map(column => column.id);
+  const row = source.rows[0];
+  source.showRowLabels = true;
+  source.labelWidth = 148;
+  source.columns[1] = { id: b, name: "द्विवचनम्", width: 175, richText: "<b>द्विवचनम्</b>", textAlign: "center" };
+  source.cellVerticalAlign = { [row.id]: { [b]: "middle" } };
+  row.label = "मध्यमपुरुषः";
+  row.cells = ["पठसि", "पठथः"];
+  row.richCells = { [b]: "<strong>पठथः</strong>" };
+  row.cellAlign = { [b]: "right" };
+  row.cellHeaders = [a];
+  const template = newHomeworkTemplate("forms");
+  const original = applyCellTemplate(applyCellTemplate(source, template, b, row.id), template, b, TABLE_HEADER);
+  const snapshot = structuredClone(original);
+  for (const next of [insertTableColumn(original, a, "right"), insertTableColumn(original, b, "left")]) {
+    assert.deepEqual(next.rows.map(item => item.cells), [["पठसि", "", "पठथः"], ["", "", ""]]);
+    assert.equal(next.columns[0].id, a);
+    assert.deepEqual(next.columns[2], source.columns[1]);
+    assert.equal(next.rows[0].templates?.[b], original.rows[0].templates?.[b]);
+    assert.deepEqual(removeTableColumn(next, next.columns[1].id), normalizeTable(original));
+  }
+  assert.deepEqual(original, snapshot);
+  assert.equal(insertTableColumn(original, "missing", "right"), original);
+  assert.equal(insertTableColumn(original, TABLE_LABEL, "left"), original);
+  const next = insertTableColumn(original, TABLE_LABEL, "right");
+  assert.deepEqual(next.rows[0].cells, ["", "पठसि", "पठथः"]);
+  assert.equal(next.rows[0].label, row.label);
+  assert.equal(next.columns[1].id, a);
+});
+
+test("column insertion extends only crossed spans and full-width headings and footers", () => {
+  const original = createTable(2, 3);
+  const [a, b, c] = original.columns.map(column => column.id);
+  const [top, bottom] = original.rows.map(row => row.id);
+  original.rows[0].cells = ["one", "two", "three"];
+  let table = mergeTableCells(original, { rowId: top, columnId: a }, { rowId: bottom, columnId: b });
+  table = mergeTableCells(table, { rowId: TABLE_HEADER, columnId: a }, { rowId: TABLE_HEADER, columnId: b });
+  table = addTableFooter(addTableHeading(table));
+  const address = { rowId: top, columnId: a };
+  const inserted = insertTableColumn(table, a, "right");
+  const added = inserted.columns[1].id;
+  assert.deepEqual(tableMergeAt(inserted, address), { rowIds: [top, bottom], columnIds: [a, added, b] });
+  assert.equal(tableDisplayRows(inserted)[1][0].text, "Column 1\nColumn 2");
+  assert.equal(tableDisplayRows(inserted)[2][0].text, "one\ntwo");
+  assert.deepEqual(splitTableCells(inserted, address).rows[1].cells, ["one", "", "two", "three"]);
+  for (const next of [insertTableColumn(table, a, "left"), insertTableColumn(table, c, "left"), addTableColumn(table)]) {
+    assert.deepEqual(tableMergeAt(next, address), { rowIds: [top, bottom], columnIds: [a, b] });
+    const display = tableDisplayRows(normalizeTable(next));
+    assert.equal(display[0][0].colspan, 4);
+    assert.equal(display.at(-1)![0].colspan, 4);
+  }
+  const single = addTableHeading(addTableFooter(createTable(1, 1)));
+  assert.equal(insertTableColumn(single, TABLE_LABEL, "right"), single);
+  assert.deepEqual(tableDisplayRows(addTableColumn(single)).map(row => row.length), [1, 2, 2, 1]);
+});
+
+test("header visibility survives save and reload without losing merged headers or formatting", () => {
+  const source = addTableFooter(addTableHeading(createTable(1, 2)));
+  const [a, b] = source.columns.map(column => column.id);
+  source.headerMinHeight = 86;
+  source.cellVerticalAlign = { [TABLE_HEADER]: { [b]: "bottom" } };
+  source.rows[0].cells[0] = "Title";
+  source.rows[1].cells[0] = "Body";
+  source.rows[2].cells[0] = "Footer";
+  const merged = mergeTableCells(source, { rowId: TABLE_HEADER, columnId: a }, { rowId: TABLE_HEADER, columnId: b });
+  const table = applyCellTemplate(merged, newHomeworkTemplate("labels"), b, TABLE_HEADER);
+  const hidden = readTable(JSON.parse(JSON.stringify({ ...table, showHeaderRow: false })));
+  assert.equal(hidden.showHeaderRow, false);
+  assert.deepEqual(tableRowOrder(hidden), source.rows.map(row => row.id));
+  assert.equal(hasTableCell(hidden, a, TABLE_HEADER), false);
+  assert.equal(tableMergeAt(hidden, { rowId: TABLE_HEADER, columnId: a }), undefined);
+  assert.deepEqual(tableDisplayRows(hidden).map(row => row[0].text), ["Title", "Body", "Footer"]);
+  assert.doesNotMatch(tablePlainText(hidden), /Column 1/);
+  assert.deepEqual(normalizeTable({ ...hidden, showHeaderRow: true }), normalizeTable(table));
+});
+
+test("label toggles keep full-width headings and footer content in view and restore hidden spans", () => {
+  const source = addTableHeading(addTableFooter(createTable(1, 2)));
+  const [a, b] = source.columns.map(column => column.id);
+  const [title, body, footer] = source.rows;
+  title.cells[0] = "Heading";
+  body.label = "Hidden row label";
+  footer.label = "Footer";
+  footer.labelRichText = "<b>Footer</b>";
+  const visible = setTableRowLabels(source, true);
+  const merged = mergeTableCells(visible, { rowId: body.id, columnId: TABLE_LABEL }, { rowId: body.id, columnId: b });
+  assert.deepEqual(tableDisplayRows(merged).map(row => row[0].colspan), [3, 1, 3, 3]);
+  const hidden = normalizeTable(setTableRowLabels(merged, false));
+  const display = tableDisplayRows(hidden);
+  assert.deepEqual(display.map(row => row[0].colspan), [2, 1, 2, 2]);
+  assert.equal(display[0][0].text, "Heading");
+  assert.equal(display[3][0].text, "Footer");
+  assert.equal(hidden.rows[2].richCells?.[a], "<b>Footer</b>");
+  assert.doesNotMatch(tablePlainText(hidden), /Hidden row label/);
+  const address = { rowId: body.id, columnId: a };
+  assert.equal(tableMergeAt(hidden, address), tableMergeAt(hidden, { rowId: body.id, columnId: b }));
+  assert.deepEqual(tableRange(hidden, address, address), { rowIds: [body.id], columnIds: [a, b] });
+  assert.equal(tableMergeAt(splitTableCells(hidden, address), address), undefined);
+  assert.deepEqual(tableDisplayRows(setTableRowLabels(hidden, true)), tableDisplayRows(merged));
+  assert.equal(footer.label, "Footer");
+  assert.equal(footer.cells[0], "");
+});
+
+test("restoring row labels keeps separate vertical merges beside custom heading rows", () => {
+  const table = normalizeTable({
+    showRowLabels: true,
+    columns: [{ id: "a", name: "A" }, { id: "b", name: "B" }],
+    rows: [
+      { id: "first", aboveHeader: true, label: "Topic", cells: ["Title", ""] },
+      { id: "second", aboveHeader: true, label: "", cells: ["Subtitle", ""] },
+    ],
+    merges: [
+      { rowIds: ["first"], columnIds: ["a", "b"] },
+      { rowIds: ["second"], columnIds: ["a", "b"] },
+      { rowIds: ["first", "second"], columnIds: [TABLE_LABEL] },
+    ],
+  });
+  const hidden = normalizeTable(setTableRowLabels(table, false));
+  assert.deepEqual(normalizeTable(setTableRowLabels(hidden, true)), table);
+});
+
 test("spreadsheet paste expands from the active cell and preserves surrounding content", () => {
   const original = pasteTableCells(createTable(2, 2), 0, 0, [["keep", "other"], ["left", "replace"]]);
   const next = pasteTableCells(original, 1, 1, parseTablePaste('एक\t"two\nlines"\r\nthree\t"say ""yes"""\r\n'));
@@ -94,6 +217,7 @@ test("table growth stops at supported bounds", () => {
   const full = createTable(MAX_TABLE_ROWS, MAX_TABLE_COLUMNS);
   assert.equal(addTableRow(full), full);
   assert.equal(addTableColumn(full), full);
+  assert.equal(insertTableColumn(full, full.columns[0].id, "left"), full);
   const pasted = pasteTableCells(full, MAX_TABLE_ROWS - 1, MAX_TABLE_COLUMNS - 1, [["last", "overflow"], ["overflow"]]);
   assert.equal(pasted.rows.length, MAX_TABLE_ROWS);
   assert.equal(pasted.columns.length, MAX_TABLE_COLUMNS);

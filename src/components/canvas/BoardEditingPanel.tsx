@@ -11,7 +11,7 @@ import {
   Blend, Move, type LucideIcon,
 } from "lucide-react";
 import { PropertyGroup } from "./PropertyGroup";
-import type { CanvasTable } from "@/lib/canvas/table";
+import { tableColumnLetter, type CanvasTable } from "@/lib/canvas/table";
 import { cn } from "@/lib/utils";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
@@ -20,7 +20,6 @@ import { CrossBoardTemplateLibrary } from "./CrossBoardTemplateLibrary";
 import { SampleTemplatesPanel } from "./SampleTemplatesPanel";
 import { BoardStyleTemplatesPanel } from "./BoardStyleTemplatesPanel";
 import { TemplateLauncher } from "./TemplateLauncher";
-import { RemoveTableTemplates } from "./RemoveTableTemplates";
 import { SaveBoxTemplateButton } from "./SaveBoxTemplateButton";
 import { LayoutPanel } from "./LayoutPanel";
 import { CanvasLayersPanel } from "./CanvasLayersPanel";
@@ -66,9 +65,9 @@ function TableScope({ nodeId, table }: { nodeId: string; table?: CanvasTable }) 
   const count = useUIStore(state => state.selectedTableCells[0]?.nodeId === nodeId ? state.selectedTableCells.length : 0);
   if (count > 1) return <>{count} cells</>;
   if (!table || cell?.nodeId !== nodeId) return <>Table</>;
-  const row = table.rows?.findIndex(item => item.id === cell.rowId);
+  const row = table.rows?.filter(item => !item.aboveHeader && !item.footer).findIndex(item => item.id === cell.rowId);
   const column = table.columns?.findIndex(item => item.id === cell.columnId);
-  return row >= 0 && column >= 0 ? <>Row {row + 1} · Col {column + 1}</> : <>Table</>;
+  return row >= 0 && column >= 0 ? <>Cell {tableColumnLetter(column)}{row + 1}</> : <>Table</>;
 }
 
 /** One fixed navigation header. Each tool uses the available panel height. */
@@ -116,7 +115,9 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
         const keepMatrixTab = state.propertiesTab === "specific" && !next.selectedEdgeIds.length
           && selectedNodes.length > 0
           && selectedNodes.every(item => objectPropertiesLabel(item, next.nodes, next.edges) === "Matrix");
-        if (!keepMatrixTab && state.propertiesTab !== "sutra" && state.propertiesTab !== "template") useUIStore.setState({ propertiesTab: "style" });
+        const keepTableTab = state.propertiesTab === "specific" && !next.selectedEdgeIds.length
+          && selectedNodes.length === 1 && selectedNodes[0].type === "table";
+        if (!keepMatrixTab && !keepTableTab && state.propertiesTab !== "sutra" && state.propertiesTab !== "template") useUIStore.setState({ propertiesTab: "style" });
       }
       if (state.fillingCardNodeId && !next.selectedNodeIds.includes(state.fillingCardNodeId)) useUIStore.setState({ fillingCardNodeId: null });
       if (state.tableTextCell && !next.selectedNodeIds.includes(state.tableTextCell.nodeId)) useUIStore.setState({ tableTextCell: null });
@@ -132,7 +133,7 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
         window.dispatchEvent(new CustomEvent("vidya:edit-node", { detail: { nodeId } }));
       });
     });
-    return () => { selection(); filling(); useUIStore.setState({ fillingTableColumn: null, selectedTableCell: null, tableTextCell: null, fillingCardNodeId: null, pinnedCardNodeId: null, objectToolsHost: null }); };
+    return () => { selection(); filling(); useUIStore.setState({ fillingTableColumn: null, selectedTableCell: null, tableTextCell: null, copiedTableCell: null, fillingCardNodeId: null, pinnedCardNodeId: null, objectToolsHost: null }); };
   }, []);
   const close = () => { ui.setBoardPanel(null); ui.setLayoutPanelOpen(false); ui.setLayersPanelOpen(false); ui.setFillingCardNodeId(null); useUIStore.setState({ fillingTableColumn: null }); };
   const tabs: { id: typeof ui.propertiesTab; label: string; icon: LucideIcon; hint: string }[] = [];
@@ -225,10 +226,11 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
       </>}
       {candidate?.type === "table" && <ObjectToolsSlot nodeId={candidate.id} hidden={activeTab !== "specific"} />}
       {inspector && <>
-        {selected.length || edgeIds.length ? <CanvasInspector embedded tab={activeTab} onTabChange={changeInspectorTab} showTemplates={false} />
+        {activeTab === "specific" && candidate?.type === "table"
+          ? <p className="p-3 text-xs text-muted-foreground" data-table-locked>Unlock the table and its layer to edit the table.</p>
+          : selected.length || edgeIds.length ? <CanvasInspector embedded tab={activeTab} onTabChange={changeInspectorTab} showTemplates={false} />
           : <p className="p-4 text-sm text-muted-foreground">Select an object to edit it.</p>}
         {activeTab === "specific" && specific === "Matrix" && <MatrixFoldPanel />}
-        {activeTab === "specific" && candidate?.type === "table" && <RemoveTableTemplates key={candidate.id} nodeId={candidate.id} compact />}
         {activeTab === "style" && <>
           <PropertyGroup label="Saved appearances" icon={FolderHeart} description="Save or reuse an object design" bodyClassName="px-0">
             {candidate && <SaveBoxTemplateButton node={candidate} />}
