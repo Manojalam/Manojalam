@@ -300,6 +300,8 @@ export interface CardTemplateField {
   prefix?: string;
   separator?: string;
   suffix?: string;
+  /** Add a space before the next visible sibling unless explicitly joined. */
+  spaceAfter?: boolean;
   showWhenEmpty?: boolean;
   /** Defaults to true for existing templates. Constants follow their display rules. */
   copyOnRepeat?: boolean;

@@ -1,4 +1,5 @@
 import type { BoardCardTemplate, CardSection, CardTemplateField, CardTemplateRow } from "../types";
+import { fieldSpacePrefix } from "./template-field-spacing";
 
 export interface TemplateFieldAmbiguity {
   sectionId: string;
@@ -35,7 +36,7 @@ export function recoverTemplateFieldsInBody(
       const owner = span.closest("[data-field-owner]")?.getAttribute("data-field-owner");
       return owner && owner !== "card:" + template.id;
     })) continue;
-    const labels = labelled.map(identity).filter((key): key is Identity => !!key);
+    const labels = labelled.map(identity).filter((key): key is Identity => !!key && !key[2].startsWith(fieldSpacePrefix));
     // This legacy inference compares a single field sequence. Ordered copies
     // and generated literals have their own storage keys and can look just
     // like a missing base field surrounded by separators. Capture them by ID.
@@ -69,9 +70,13 @@ export function recoverTemplateFieldsInBody(
     const walk = (node: Node) => {
       if (node.nodeType === 3) {
         const label = node.parentElement?.closest("[data-field-instance]") ?? null;
+        const key = identity(label);
+        // Match authored separators against the original text, excluding only
+        // intact, generated gaps. Leave the corresponding DOM nodes in place.
+        if (key?.[2].startsWith(fieldSpacePrefix) && label?.textContent === " ") return;
         const from = text.length;
         text += node.textContent || "";
-        runs.push({ node: node as Text, from, to: text.length, label, key: identity(label) });
+        runs.push({ node: node as Text, from, to: text.length, label, key });
       } else if (node.nodeType === 1 && (node as Element).tagName === "BR") text += "\n";
       else for (const child of Array.from(node.childNodes)) walk(child);
     };

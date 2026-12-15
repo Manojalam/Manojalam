@@ -65,6 +65,8 @@ try {
   await open("Template row 1");
   await open("Sūtra repetition and separators");
   assert.equal(await read("Sūtra when repeating row"), "fresh");
+  assert.equal(await check("Sūtra space after field"), true);
+  await click("Sūtra space after field");
   await click("Sūtra bracketed list");
   if (process.env.DESIGNER_SCREENSHOT) {
     await page.$eval(label("Sūtra repetition and separators"), el => el.scrollIntoView({ block: "center" }));
@@ -109,6 +111,8 @@ try {
   await open("Template row 1");
   await page.waitForSelector(label("Sūtra maximum occurrences"));
   assert.equal(await read("Sūtra maximum occurrences"), "4");
+  assert.equal(await check("Sūtra space after field"), false);
+  assert.equal(await check("Part 1 space after field"), true);
   assert.equal(await read("Sūtra separator"), "Plus sign");
   assert.equal(await check("Sūtra copy on field repeat"), true);
   assert.equal(await read("Part 1 separator"), "Comma and space");

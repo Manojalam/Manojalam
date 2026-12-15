@@ -1,6 +1,7 @@
 import type { CardFieldValues, CardTemplateField, CardTemplateRow } from "../types";
 import { occurrenceIds, valueKey } from "./field-occurrences";
 import { sutraDisplayValue } from "./append-sutra-field";
+import { fieldSpacePrefix, needsFieldSpace } from "./template-field-spacing";
 
 /** Parts inherit typography only. Their copy rules and punctuation are independent. */
 export function templateInputFields(fields: CardTemplateField[]): CardTemplateField[] {
@@ -45,7 +46,7 @@ function entriesFor(field: CardTemplateField, scope: CardTemplateField[], values
     const key = valueKey(field.id, groupId, id);
     const answer = values[key];
     const items = parts
-      ? parts.flatMap(part => entriesFor(part, parts, values, id))
+      ? siblingEntries(parts, values, id)
       : [{ field: key === field.id ? field : { ...field, id: key },
           value: field.kind === "sutra" ? sutraDisplayValue(answer, field.separator) : answer }];
     // Keep unfilled inputs addressable while editing, without printing orphan commas.
@@ -63,6 +64,30 @@ function entriesFor(field: CardTemplateField, scope: CardTemplateField[], values
   return entries;
 }
 
+/** Space whole fields, never the individual tokens of a prefix, list or suffix.
+ * Keep empty controls in tab order without creating gaps around them. */
+function siblingEntries(fields: CardTemplateField[], values: CardFieldValues, groupId: string): FieldEntry[] {
+  const entries: FieldEntry[] = [];
+  let previous = "";
+  for (const field of fields) {
+    const items = entriesFor(field, fields, values, groupId);
+    let last = "";
+    for (const item of items) {
+      const text = item.value?.text;
+      if (text && !last && needsFieldSpace(previous, text)) {
+        entries.push({
+          field: { kind: "constant", id: fieldSpacePrefix + valueKey(field.id, groupId), label: "Space", color: "" },
+          value: { text: " " },
+        });
+      }
+      if (text) last = text;
+      entries.push(item);
+    }
+    if (last) previous = field.spaceAfter === false ? "" : last;
+  }
+  return entries;
+}
+
 export function fieldEntries(row: CardTemplateRow, values: CardFieldValues) {
-  return row.fields.flatMap(field => entriesFor(field, row.fields, values, ""));
+  return siblingEntries(row.fields, values, "");
 }
