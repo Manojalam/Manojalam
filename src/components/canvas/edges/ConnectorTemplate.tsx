@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { findConnectorLabelOwnerEdge } from "@/lib/canvas/connector-junction";
 import { readFieldTemplates } from "@/lib/canvas/field-templates";
 import { renderCardSections } from "@/lib/canvas/card-templates";
@@ -35,16 +36,26 @@ function changeLabels(ids: string[], template?: BoardCardTemplate, sections?: Ca
     window.dispatchEvent(new CustomEvent("vidya:fill-label", { detail: [...targets][0] })));
 }
 
-export function ConnectorTemplateActions({ template, onEdit }: { template: BoardCardTemplate; onEdit?: () => void }) {
-  const ids = useCanvasStore(state => state.selectedEdgeIds);
-  const enabled = useCanvasStore(state => state.board?.accessRole !== "viewer" && ids.some(id => {
-    const edge = findConnectorLabelOwnerEdge(state.edges, id);
-    return edge && !edge.data?.locked && !state.layers.some(layer => layer.id === edge.data?.layerId && layer.locked);
+export function ConnectorTemplateActions({ template }: { template: BoardCardTemplate }) {
+  const { ids, applied, current, canApply, canRemove } = useCanvasStore(useShallow(state => {
+    const ids = state.selectedEdgeIds;
+    let applied = false, current = true, canApply = false, canRemove = false;
+    for (const id of ids) {
+      const edge = findConnectorLabelOwnerEdge(state.edges, id);
+      if (!edge) continue;
+      const label = readFieldTemplates(edge.data ?? {}).label;
+      const matches = label?.template.id === template.id;
+      applied ||= !!label;
+      current &&= matches;
+      if (state.board?.accessRole === "viewer" || edge.data?.locked || state.layers.some(layer => layer.id === edge.data?.layerId && layer.locked)) continue;
+      canApply ||= !matches;
+      canRemove ||= !!label;
+    }
+    return { ids, applied, current, canApply, canRemove };
   }));
-  const applied = useCanvasStore(state => ids.some(id => readFieldTemplates(findConnectorLabelOwnerEdge(state.edges, id)?.data ?? {}).label));
   return <>
-    <Button size="sm" disabled={!enabled} onClick={onEdit ?? (() => changeLabels(ids, template))}>{onEdit ? "Edit fields" : "Use on selected connectors"}</Button>
-    {applied && <Button className="order-last basis-full text-foreground/70 hover:text-destructive" variant="ghost" size="sm" disabled={!enabled} onClick={() => changeLabels(ids)}>Remove template and contents</Button>}
+    {!current && <Button size="sm" disabled={!canApply} onClick={() => changeLabels(ids, template)}>Use on selected connectors</Button>}
+    {applied && <Button className="order-last basis-full text-foreground/70 hover:text-destructive" variant="ghost" size="sm" disabled={!canRemove} onClick={() => changeLabels(ids)}>Remove template and contents</Button>}
   </>;
 }
 

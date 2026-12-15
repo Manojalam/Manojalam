@@ -184,6 +184,15 @@ export function expandedCardRows(template: BoardCardTemplate, values: CardFieldV
   });
 }
 
+/** Extra lines use the same section identity as template fields. Their array
+ * index stays stable even when preceding blank lines are omitted in read mode. */
+export function extraRowFieldId(index: number) { return "@extra:" + index; }
+export function extraRowIndex(fieldId: string): number | undefined {
+  if (!/^@extra:(0|[1-9]\d*)$/.test(fieldId)) return;
+  const index = Number(fieldId.slice(7));
+  return Number.isSafeInteger(index) ? index : undefined;
+}
+
 /** Escape values and label metadata, and validate link destinations. */
 export function renderCardTemplate(template: BoardCardTemplate, values: CardFieldValues = {}, extraRows: string[] = [], repeats: CardRowRepeat[] = [], sectionId = "first", deletedRowIds: string[] = []) {
   const rows = expandedCardRows(template, values, repeats, deletedRowIds)
@@ -195,7 +204,7 @@ export function renderCardTemplate(template: BoardCardTemplate, values: CardFiel
     if (!previous || previous[0].row.id !== entry.row.id || entry.newLine || previous.at(-1)!.newLine) paragraphs.push([entry]);
     else previous.push(entry);
   }
-  const filledExtraRows = extraRows.filter(row => row.trim());
+  const filledExtraRows = extraRows.flatMap((text, index) => text.trim() ? [{ text, index }] : []);
   // New repeats are paragraphs; legacy inline repeats keep their authored layout.
   const textStyle = `color: ${template.style.textColor || "inherit"}; font-size: ${template.style.fontSize}px; font-family: ${escapeHtml((template.style.fontFamily || "inherit").replace(/[;{}<>]/g, ""))};`;
   const richText = paragraphs.map(entries => {
@@ -228,8 +237,11 @@ export function renderCardTemplate(template: BoardCardTemplate, values: CardFiel
     const parent = row.collapseParentId && template.rows.slice(0, template.rows.indexOf(row)).find(candidate => candidate.id === row.collapseParentId && candidate.collapsible);
     const collapse = ` data-template-row="${rowKey}"${row.collapsible ? ` data-template-collapsible="true" data-template-collapsed="${row.collapsedByDefault === true}"` : ""}${parent ? ` data-template-parent="${escapeHtml(JSON.stringify([sectionId, parent.id]))}"` : ""}`;
     return `<p${collapse} style="${textStyle} text-align: ${row.textAlign || "left"}; white-space: pre-wrap; padding-left: ${row.indent}em; text-indent: 0em; line-height: ${row.lineSpacing ?? template.style.lineSpacing}; ${localParagraph}">${fields}</p>`;
-  }).join("") + filledExtraRows.map(row => `<p style="${textStyle} text-align: left; white-space: pre-wrap; line-height: ${template.style.lineSpacing}"><span style="${textStyle}">${escapeHtml(row).replace(/\r?\n/g, "<br>")}</span></p>`).join("");
-  const text = paragraphs.map(entries => entries.map(({ fields }) => fields.map(({ value }) => value?.text ?? "").join("")).join("")).concat(filledExtraRows).join("\n");
+  }).join("") + filledExtraRows.map(({ text, index }) => {
+    const instance = escapeHtml(JSON.stringify([sectionId, "", extraRowFieldId(index)]));
+    return `<p style="${textStyle} text-align: left; white-space: pre-wrap; line-height: ${template.style.lineSpacing}"><span data-field-instance="${instance}" style="${textStyle}">${escapeHtml(text).replace(/\r?\n/g, "<br>")}</span></p>`;
+  }).join("");
+  const text = paragraphs.map(entries => entries.map(({ fields }) => fields.map(({ value }) => value?.text ?? "").join("")).join("")).concat(filledExtraRows.map(row => row.text)).join("\n");
   return { richText, text };
 }
 
@@ -278,7 +290,11 @@ export function renderCardSections(template: BoardCardTemplate, sections: CardSe
     const content = sections.map(section => {
       const generated = renderCardTemplate(template, section.values, section.extraRows, section.rowRepeats, section.id, section.deletedRowIds);
       if (!section.editedText) return generated;
-      const richText = templateRowAlignment(refreshEditedTemplate(section.editedText.html, section.editedText.baseline, generated.richText, new Set(template.rows.flatMap(row => templateInputFields(row.fields)).filter(field => field.kind === "constant").map(field => field.id))), template);
+      const { html, baseline } = section.editedText;
+      const legacyExtras = section.extraRows.length && !baseline.includes("@extra:")
+        ? section.extraRows.map((_, i) => JSON.stringify([section.id, "", extraRowFieldId(i)])) : undefined;
+      const constants = new Set(template.rows.flatMap(row => templateInputFields(row.fields)).filter(field => field.kind === "constant").map(field => field.id));
+      const richText = templateRowAlignment(refreshEditedTemplate(html, baseline, generated.richText, constants, legacyExtras), template);
       return { richText, text: templateValueText(richText) };
     }).filter(section => section.text.trim());
     return {
@@ -344,6 +360,13 @@ export function cardSectionsFromText(template: BoardCardTemplate, sections: Card
     return { all, first, outer };
   };
   const editedFields = indexFields(body), defaultFields = indexFields(defaults);
+  // Find/replace also passes through this capture path. Keep the editable
+  // answers in sync with their displayed paragraphs in each section.
+  for (const section of next) section.extraRows.forEach((_, index) => {
+    const key = JSON.stringify([section.id, "", extraRowFieldId(index)]);
+    const fragments = editedFields.outer.get(key);
+    if (fragments) section.extraRows[index] = fragments.map(span => templateValueText(span.innerHTML)).join("");
+  });
   let definitionDefaults: Map<string, HTMLElement> | undefined;
   const defaultFieldStyle = (fieldId: string): HTMLElement | undefined => {
     // Empty fields are absent from rendered defaults. Retyping one still

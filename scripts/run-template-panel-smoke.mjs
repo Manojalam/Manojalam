@@ -29,7 +29,7 @@ async function seedBoard(id, hasLibrary = true) {
   const objectDesign = template("root", "Dhātu");
   const cellDesign = template("derivation", "Prakriya");
   const nodes = [
-    { id: "old", type: "shape", position: { x: 150, y: 130 }, style: { width: 530, height: 140 }, data: {
+    { id: "old", type: "shape", position: { x: 150, y: 130 }, style: { width: 530, height: 190 }, data: {
       shapeType: "rectangle", autoSizeMode: "fixed", text: "भू", cardTemplateId: objectDesign.id,
       // Older single cards store answers directly, without cardSections.
       cardTemplateSnapshot: objectDesign, cardFieldValues: { answer: { text: "भू" } }, cardExtraRows: ["Original note"],
@@ -70,6 +70,8 @@ const library = panel + ' [aria-label="Templates from all boards"]';
 const object = '[data-id="old"]';
 const cell = '[data-id="grid"] [data-cell-row="row"]';
 const input = ' [data-inline-template] textarea[data-template-control="answer"]';
+const answers = ' [data-field-label="answer"]';
+const sections = panel + ' select[aria-label="Manage section"]';
 const click = text => page.locator(panel + " ::-p-text(" + text + ")").click();
 const checkWidth = async () => assert.ok(await page.$eval(panel, el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1));
 const screenshot = async name => {
@@ -91,19 +93,80 @@ async function selectSaved(target, design) {
   await page.waitForSelector(target + input, { hidden: true });
   await page.locator('[role="tab"][aria-controls="properties-template"]').click();
   await page.waitForFunction((selector, expected) => document.querySelector(selector)?.value === expected, {}, select, design);
-  await page.waitForSelector(panel + " button::-p-text(Edit fields)", { visible: true });
+  await page.waitForSelector(panel + " button::-p-text(Update template)", { visible: true });
+  assert.doesNotMatch(await page.$eval(panel, el => el.innerText), /Edit fields|Edit in place/);
   assert.equal(await page.$(panel + ' [contenteditable="true"], ' + panel + " textarea"), null);
   await checkWidth();
 }
 
-async function editSaved(target, before, after) {
-  await click("Edit fields");
+async function expectFocus(target, before) {
   await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, target + input);
   assert.equal(await page.$eval(target + input, el => el.value), before);
-  await page.keyboard.sendCharacter(after);
+}
+
+async function finishAnswer(target, after) {
+  if (after !== undefined) await page.keyboard.sendCharacter(after);
   await page.keyboard.press("Escape");
   await page.waitForSelector(target + input, { hidden: true });
-  await page.waitForFunction((selector, answer) => document.querySelector(selector)?.innerText.includes(answer), {}, target, after);
+  if (after === undefined) return;
+  await page.waitForFunction((selector, answer) => Array.from(document.querySelectorAll(selector))
+    .some(el => el.textContent.trim() === answer && el.getClientRects().length), {}, target + answers, after);
+}
+
+async function editSaved(target, before, after) {
+  const answer = await page.waitForFunction((selector, value) => Array.from(document.querySelectorAll(selector))
+    .find(el => el.textContent.trim() === value && el.getClientRects().length), {}, target + answers, before);
+  await answer.asElement().click();
+  await expectFocus(target, before);
+  await finishAnswer(target, after);
+}
+
+async function addSection(target, original, draft, final) {
+  await page.locator('[role="tab"][aria-controls="properties-template"]').click();
+  await click("Sections and values");
+  await click("Add another section");
+  await expectFocus(target, "");
+  // Fill the shape immediately. Leave the new cell section blank and reopen it later.
+  await finishAnswer(target, target === object ? draft : undefined);
+
+  await page.waitForSelector(sections, { visible: true });
+  const ids = await page.$$eval(sections + " option:not([disabled])", options => options.map(option => option.value));
+  assert.equal(ids.length, 2);
+  assert.notEqual(ids[0], ids[1]);
+  if (target === cell) {
+    await page.select(sections, ids[1]);
+    await expectFocus(target, "");
+    await finishAnswer(target);
+  }
+  await page.select(sections, ids[0]);
+  await expectFocus(target, original);
+  await finishAnswer(target);
+  await page.select(sections, ids[1]);
+  await expectFocus(target, target === object ? draft : "");
+  await finishAnswer(target, target === cell ? draft : undefined);
+  await page.select(sections, ids[0]);
+  await expectFocus(target, original);
+  await finishAnswer(target);
+  await editSaved(target, draft, final);
+  assert.deepEqual(await page.$$eval(target + answers, spans => spans.map(span => span.textContent.trim())), [original, final]);
+  // The sidebar must follow a click in the second section, even though we
+  // last chose the first section from the dropdown.
+  assert.equal(await page.$eval(sections, el => el.selectedOptions[0].textContent), "Section 2 of 2");
+  await click("Add my own row");
+  const note = target + ' [data-inline-section="' + ids[1] + '"] textarea[data-extra-row="0"]';
+  await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, note);
+  await page.keyboard.sendCharacter("अभ्यासः");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(note, { hidden: true });
+  await page.locator(target + ' [data-field-instance*="@extra:"]::-p-text(अभ्यासः)').click();
+  await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, note);
+  await page.keyboard.sendCharacter("उदाहरणम्");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(note, { hidden: true });
+  await click("Move up");
+  await page.waitForFunction((selector, value) => document.querySelector(selector)?.textContent === value, {}, target + answers, final);
+  await click("Move down");
+  await page.waitForFunction((selector, value) => document.querySelector(selector)?.textContent === value, {}, target + answers, original);
 }
 
 try {
@@ -141,6 +204,7 @@ try {
   await page.waitForSelector('[role="dialog"]', { hidden: true });
   assert.equal(await page.$eval(select, el => el.value), "root");
   await editSaved(object, "भू", "पठ्");
+  await addSection(object, "पठ्", "गम्", "खाद्");
   await page.select(select, "other");
   assert.equal(await page.$eval(select, el => el.value), "other");
   await selectSaved(cell, "derivation");
@@ -150,6 +214,7 @@ try {
   await screenshot("narrow");
   await page.setViewport({ width: 1440, height: 900 });
   await editSaved(cell, "भवति", "पठति");
+  await addSection(cell, "पठति", "गच्छति", "खादति");
 
   // Confirm both edits reached the stored guest board before reloading.
   await page.waitForFunction(async id => {
@@ -163,13 +228,18 @@ try {
     });
     db.close();
     const get = key => board.content.nodes.find(node => node.id === key).data;
-    return get("old").cardFieldValues.answer.text === "पठ्" && get("grid").table.rows[0].templates.col.sections[0].values.answer.text === "पठति";
+    const shape = get("old").cardSections;
+    const cell = get("grid").table.rows[0].templates.col.sections;
+    return shape?.[0]?.values.answer?.text === "पठ्" && shape[0].extraRows[0] === "Original note"
+      && shape[1]?.values.answer?.text === "खाद्" && cell[0].values.answer.text === "पठति"
+      && cell[1]?.values.answer?.text === "खादति"
+      && shape[1]?.extraRows[0] === "उदाहरणम्" && cell[1]?.extraRows[0] === "उदाहरणम्";
   }, { polling: 200 }, id);
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForSelector(cell + " [data-field-instance]", { visible: true });
-  assert.match(await page.$eval(cell, el => el.innerText), /पठति/);
+  assert.deepEqual(await page.$$eval(cell + answers, spans => spans.map(span => span.textContent.trim())), ["पठति", "खादति"]);
   await page.waitForSelector(object + " [data-field-instance]", { visible: true });
-  assert.match(await page.$eval(object, el => el.innerText), /पठ्[\s\S]*Original note/);
+  assert.match(await page.$eval(object, el => el.innerText), /पठ्[\s\S]*Original note[\s\S]*खाद्/);
 
   // Apply one template to a range and ensure it never touches the filled cell above.
   const next = '[data-id="grid"] [data-cell-row="next"]';
@@ -186,6 +256,9 @@ try {
   for (const row of [next, last]) {
     await page.waitForSelector(row + ' [aria-label^="Template text,"]');
   }
+  await page.locator(next + ' [aria-label^="Template text,"]').click();
+  await expectFocus(next, "");
+  await finishAnswer(next, "नमः");
   assert.match(await page.$eval(cell, el => el.innerText), /पठति/);
 
   // Saved snapshots still open if the board no longer has a template library.
@@ -204,9 +277,15 @@ try {
   await click("Create template");
   await page.waitForSelector('[role="dialog"] button::-p-text(Save template)', { visible: true });
   assert.deepEqual(errors, []);
-  console.log("PASS legacy inline edits, library, shortcuts, reload, cell ranges, snapshots and empty state");
+  console.log("PASS legacy inline edits, adding and reopening independent object and cell sections, library, shortcuts, reload, cell ranges, snapshots and empty state");
 } catch (error) {
-  console.error(errors, await page.evaluate(() => document.querySelector("#board-properties")?.innerText));
+  console.error(errors, await page.evaluate(() => ({
+    focus: document.activeElement?.outerHTML.slice(0, 230),
+    opened: [...document.querySelectorAll("[data-inline-section]")].map(el => [
+      el.dataset.inlineSection, el.querySelector("[data-active]")?.textContent, el.querySelector("textarea")?.value,
+    ]),
+    panel: document.querySelector("#board-properties")?.innerText,
+  })));
   if (process.env.PANEL_SCREENSHOT) await page.screenshot({ path: process.env.PANEL_SCREENSHOT + "-failure.png" });
   throw error;
 } finally {

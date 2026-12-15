@@ -1,3 +1,8 @@
+/** Opening a section from the inspector has a field identity but no pointer. */
+export type TextEntryTarget =
+  | { clientX: number; clientY: number; selection?: "all" | "word"; textOffset?: number; fieldInstance?: string }
+  | { fieldInstance: string };
+
 /** Distinguish a double-click on letters from the surrounding object surface. */
 export function textEntryPoint(event: { clientX: number; clientY: number }) {
   const range = document.caretRangeFromPoint?.(event.clientX, event.clientY);

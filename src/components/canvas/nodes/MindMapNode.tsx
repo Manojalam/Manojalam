@@ -19,7 +19,7 @@ import type { MindMapNodeData, InternalFillRegion, BorderLayer } from "@/lib/typ
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
 import { ObjectTextEditor, startInlineTemplate } from "../ObjectTextEditor";
-import { textEntryPoint } from "@/lib/canvas/text-entry";
+import { textEntryPoint, type TextEntryTarget } from "@/lib/canvas/text-entry";
 import { InternalFillLayer } from "../InternalFillLayer";
 import { BorderLayers } from "../BorderLayers";
 import { NodeQuickActions } from "./NodeQuickActions";
@@ -64,7 +64,7 @@ function MindMapNodeComponent({ id, data, selected, width, height }: NodeProps) 
   const fillRegions  = (dd.internalFillRegions as InternalFillRegion[]) ?? [];
 
   const [editing, setEditing] = useState(false);
-  const [editFocusPoint, setEditFocusPoint] = useState<{ clientX: number; clientY: number } | null>(null);
+  const [editFocusPoint, setEditFocusPoint] = useState<TextEntryTarget | null>(null);
   const initialContent = (dd.richText as string) || d.text || "";
   const textPadding = resolveShapeTextPadding(dd.textPadding, nodeSize);
   const availableTextSize = shapeTextContentSize("rectangle", nodeSize, "mindmap", { textPadding });
@@ -85,8 +85,8 @@ function MindMapNodeComponent({ id, data, selected, width, height }: NodeProps) 
     editDirty.current = true;
   }, [pushHistory]);
 
-  const beginRequestedEdit = useCallback(() => {
-    setEditFocusPoint(null);
+  const beginRequestedEdit = useCallback((target: TextEntryTarget | null) => {
+    setEditFocusPoint(target);
     setEditing(true);
   }, []);
   useNodeTextEditRequest(id, beginRequestedEdit);

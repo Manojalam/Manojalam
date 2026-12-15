@@ -1,5 +1,5 @@
 import type { BoardCardTemplate, CardFieldValues, CardSection, CardTemplateField } from "../types";
-import { expandedCardRows, fieldEntries, repeatCardSectionRow, syncCardSectionLinks } from "./card-templates";
+import { expandedCardRows, extraRowIndex, fieldEntries, repeatCardSectionRow, syncCardSectionLinks } from "./card-templates";
 import { decodeValueKey, insertOccurrence, occurrenceIds, removeOccurrence, valueKey, type OccurrenceTarget } from "./field-occurrences";
 
 export function inlineRows(template: BoardCardTemplate, sections: CardSection[]) {
@@ -17,7 +17,7 @@ export function inlineRows(template: BoardCardTemplate, sections: CardSection[])
 }
 
 export type InlineRow = ReturnType<typeof inlineRows>[number];
-export type RowFocus = { key: string; fieldId?: string };
+export type RowFocus = { key: string; fieldId?: string; sectionId?: string; extraIndex?: number };
 
 type HistoryPosition = { history: readonly unknown[]; historyIndex: number };
 
@@ -71,8 +71,18 @@ export function entryFocus(rows: InlineRow[], instance?: string): RowFocus {
   if (instance) {
     try {
       const [section, repeat, field] = JSON.parse(instance);
-      const row = rows.find(item => item.sectionId === section && item.repeatId === repeat && item.fields.some(f => f.id === field));
-      if (row) return rowFocus(row, row.inputs.find(f => f.id === field));
+      if (typeof section === "string" && typeof field === "string") {
+        const extraIndex = extraRowIndex(field);
+        if (extraIndex !== undefined) return { key: "", sectionId: section, extraIndex };
+        const local = rows.filter(row => row.sectionId === section);
+        const row = local.find(item => item.repeatId === repeat && item.fields.some(f => f.id === field));
+        if (row?.inputs.length) return rowFocus(row, row.inputs.find(f => f.id === field));
+        // A section command or a click on a linked heading should skip
+        // display-only rows without jumping into a different section.
+        const first = local.find(item => item.inputs.length) ?? local[0];
+        if (first) return rowFocus(first);
+        if (!field) return { key: "", sectionId: section };
+      }
     } catch { /* A legacy text run has no field identity. */ }
   }
   const first = rows.find(row => row.inputs.length) ?? rows[0];

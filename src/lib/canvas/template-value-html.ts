@@ -33,11 +33,39 @@ export function templateValueText(html: string): string {
   return richTextToPlainText("x" + html + "x").slice(1, -1);
 }
 
+/** Older generated extra lines were the only paragraphs without a row key
+ * or field identity. Reuse them instead of appending the same answer again.
+ * Never attach an identity to an ambiguous or hand-rewritten paragraph. */
+function identifyLegacyExtraRows(body: HTMLElement, before: HTMLElement, after: HTMLElement, keys: string[]) {
+  const unmarked = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>(
+    'p:not([data-template-row]) > span:only-child:not([data-field-instance])'
+  )).filter(span => span.parentElement?.childNodes.length === 1);
+  const previous = unmarked(before);
+  if (!previous.length) return;
+  const authored = unmarked(body);
+  const generated = new Map(Array.from(after.querySelectorAll<HTMLElement>('p > span[data-field-instance*="@extra:"]'),
+    span => [span.dataset.fieldInstance!, span]));
+  // Older blank lines were omitted. When every slot was present, preserve
+  // all indices, including a slot that has just been cleared.
+  const ids = previous.length === keys.length ? keys : keys.filter(key => generated.has(key));
+  for (const [i, span] of previous.entries()) {
+    const key = ids[i];
+    if (!key) break;
+    const text = templateValueText(span.innerHTML);
+    const matches = authored.filter(item => templateValueText(item.innerHTML) === text);
+    if (matches.length === 1) matches[0].dataset.fieldInstance = key;
+    const next = generated.get(key);
+    if (next && templateValueText(next.innerHTML) === text) span.replaceWith(next.cloneNode(true));
+    else span.dataset.fieldInstance = key;
+  }
+}
+
 /** Refresh changed template values without replacing surrounding hand-edited text. */
-export function refreshEditedTemplate(html: string, baseline: string, generated: string, constantFieldIds: ReadonlySet<string> = new Set()): string {
+export function refreshEditedTemplate(html: string, baseline: string, generated: string, constantFieldIds: ReadonlySet<string> = new Set(), legacyExtras?: string[]): string {
   if (baseline === generated || typeof DOMParser === "undefined") return html;
   const parse = (value: string) => new DOMParser().parseFromString(value, "text/html").body;
   const body = parse(html), before = parse(baseline), after = parse(generated);
+  if (legacyExtras) identifyLegacyExtraRows(body, before, after, legacyExtras);
   const spans = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>("[data-field-instance]")).filter(span => !span.parentElement?.closest("[data-field-instance]"));
   const index = (root: HTMLElement) => {
     const all = spans(root);
@@ -112,9 +140,18 @@ export function refreshEditedTemplate(html: string, baseline: string, generated:
         }
         currentFields = undefined;
       } else if (paragraph) {
-        const preceding = afterFields.all.slice(0, afterFields.all.indexOf(next[0])).reverse().find(span => bodyFields().byKey.has(span.dataset.fieldInstance!));
-        const anchor = preceding && bodyFields().byKey.get(preceding.dataset.fieldInstance!)?.[0]?.closest("p");
-        if (anchor) anchor.after(paragraph.cloneNode(true)); else body.append(paragraph.cloneNode(true));
+        const index = afterFields.all.indexOf(next[0]);
+        const preceding = afterFields.all.slice(0, index).reverse().find(existing);
+        const anchor = preceding && existing(preceding)?.closest("p");
+        if (anchor) anchor.after(paragraph.cloneNode(true));
+        else {
+          // A section may have started with only an extra line. The first
+          // template answer belongs before it, even after a captured edit.
+          const following = afterFields.all.slice(index + 1).find(existing);
+          const nextParagraph = following && existing(following)?.closest("p");
+          if (nextParagraph) nextParagraph.before(paragraph.cloneNode(true));
+          else body.append(paragraph.cloneNode(true));
+        }
         currentFields = undefined;
       }
     }

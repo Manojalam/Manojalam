@@ -5,7 +5,7 @@ import { chartRings, chartRingSegments, chartWithTemplateLabels, mergedChildIndi
 import { readFieldTemplates } from "@/lib/canvas/field-templates";
 import { FieldTemplateEditor } from "../EditableObjectText";
 import { SvgSurfacePaint } from "../SvgSurfacePaint";
-import { textEntryPoint } from "@/lib/canvas/text-entry";
+import { textEntryPoint, type TextEntryTarget } from "@/lib/canvas/text-entry";
 
 import { memo, useState, useEffect, useRef, useCallback, useMemo, useId, type CSSProperties, type ReactNode } from "react";
 import { NodeResizer, useStore, type NodeProps } from "@xyflow/react";
@@ -1093,7 +1093,7 @@ function ShapeNodeComponent({ id, data, selected, width, height }: NodeProps) {
   );
 
   const [editing, setEditing] = useState(false);
-  const [editFocusPoint, setEditFocusPoint] = useState<{ clientX: number; clientY: number } | null>(null);
+  const [editFocusPoint, setEditFocusPoint] = useState<TextEntryTarget | null>(null);
   const [chartTextEdit, setChartTextEdit] = useState<ChartTextEdit | null>(null);
   const [chartField, setChartField] = useState<string | null>(null);
   const renderedChart = useMemo(() => radialChart?.enabled ? chartWithTemplateLabels(radialChart, dd) : radialChart, [radialChart, dd]);
@@ -1216,10 +1216,10 @@ function ShapeNodeComponent({ id, data, selected, width, height }: NodeProps) {
     editDirty.current = true;
   }, [pushHistory]);
 
-  const beginRequestedEdit = useCallback(() => {
+  const beginRequestedEdit = useCallback((target: TextEntryTarget | null) => {
     if (d.locked || (d.sampleTemplateId && !d.freeCardLayout)) return;
     if (!isDrawing) {
-      setEditFocusPoint(null);
+      setEditFocusPoint(target);
       setEditing(true);
     }
   }, [isDrawing, setEditing, d.locked, d.sampleTemplateId, d.freeCardLayout]);
