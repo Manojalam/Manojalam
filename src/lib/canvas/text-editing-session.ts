@@ -35,6 +35,7 @@ export class PendingTemplateEdits {
   private pending?: { owner: object; commit: () => void; composing: () => boolean };
   private idle?: ReturnType<typeof setTimeout>;
   private deadline?: ReturnType<typeof setTimeout>;
+  private readonly waitingSaves = new Set<() => void>();
 
   get hasPending(): boolean {
     return !!this.pending;
@@ -42,6 +43,23 @@ export class PendingTemplateEdits {
 
   get composing(): boolean {
     return this.pending?.composing() ?? false;
+  }
+
+  /** A save coming due mid-word can reuse the editor's next commit. Continuous
+   * typing still reaches the deadline, and an IME can finish composing first. */
+  scheduleAutosave(delay: number, save: () => void) {
+    const due = () => {
+      if (this.pending) this.waitingSaves.add(resume);
+      else save();
+    };
+    // A manual save or page hide can flush the draft and cancel the automatic
+    // save in the same event. Recheck for a new draft after the event ends.
+    const resume = () => { timer = setTimeout(due, 0); };
+    let timer = setTimeout(due, delay);
+    return () => {
+      clearTimeout(timer);
+      this.waitingSaves.delete(resume);
+    };
   }
 
   schedule(owner: object, commit: () => void, composing: () => boolean): void {
@@ -71,6 +89,8 @@ export class PendingTemplateEdits {
     clearTimeout(this.deadline);
     this.idle = this.deadline = undefined;
     commit();
+    for (const resume of this.waitingSaves) resume();
+    this.waitingSaves.clear();
   }
 }
 

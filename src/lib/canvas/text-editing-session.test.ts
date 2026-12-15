@@ -24,16 +24,77 @@ test("rapid edits commit only the latest document after a pause or editor change
   assert.deepEqual(commits, ["भू", "भूवादयो", "धातवः"]);
 });
 
+test("automatic saves use the latest paused draft, never the middle of the word", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const edits = new PendingTemplateEdits();
+  const owner = {};
+  const saved: string[] = [];
+  let value = "";
+  const type = (text: string) => edits.schedule(owner, () => { value = text; }, () => false);
+  edits.scheduleAutosave(1200, () => saved.push(value));
+  t.mock.timers.tick(1050);
+  type("प");
+  t.mock.timers.tick(200);
+  assert.equal(saved.length, 0);
+  type("पपाठ");
+  edits.flush({});
+  t.mock.timers.tick(349);
+  assert.equal(value, "");
+  t.mock.timers.tick(2);
+  t.mock.timers.tick(1000);
+  assert.deepEqual(saved, ["पपाठ"]);
+  edits.scheduleAutosave(1200, () => saved.push("ordinary"));
+  t.mock.timers.tick(1200);
+  assert.deepEqual(saved, ["पपाठ", "ordinary"]);
+});
+
+test("manual save and page hide cancel automatic saves before or after flushing", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const edits = new PendingTemplateEdits();
+  const events: string[] = [];
+  for (const phase of ["timer", "waiting", "flushed"]) {
+    edits.schedule({}, () => events.push(phase), () => false);
+    const cancel = edits.scheduleAutosave(100, () => events.push("duplicate"));
+    if (phase !== "timer") t.mock.timers.tick(150);
+    if (phase === "flushed") edits.flush();
+    cancel();
+    edits.flush();
+    t.mock.timers.tick(2100);
+  }
+  assert.deepEqual(events, ["timer", "waiting", "flushed"]);
+});
+
+test("autosave does not interrupt a new composition started during an editor switch", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const edits = new PendingTemplateEdits();
+  const steps: string[] = [];
+  edits.schedule({}, () => steps.push("first"), () => false);
+  edits.scheduleAutosave(100, () => steps.push("save"));
+  t.mock.timers.tick(150);
+  let composing = true;
+  edits.schedule({}, () => steps.push("second"), () => composing);
+  t.mock.timers.tick(2100);
+  assert.deepEqual(steps, ["first"]);
+  composing = false;
+  t.mock.timers.tick(101);
+  t.mock.timers.tick(1);
+  assert.deepEqual(steps, ["first", "second", "save"]);
+});
+
 test("continuous input reaches autosave, and a composition waits for the keyboard", t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const edits = new PendingTemplateEdits();
   const owner = {};
   const commits: number[] = [];
+  const saved: number[] = [];
+  edits.scheduleAutosave(1200, () => saved.push(commits.at(-1)!));
   for (let i = 0; i < 10; i++) {
     edits.schedule(owner, () => commits.push(i), () => false);
     t.mock.timers.tick(200);
   }
   assert.deepEqual(commits, [9]);
+  t.mock.timers.tick(1);
+  assert.deepEqual(saved, [9]);
   let composing = true;
   edits.schedule(owner, () => commits.push(10), () => composing);
   t.mock.timers.tick(350);

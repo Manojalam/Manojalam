@@ -581,7 +581,7 @@ function VidyaCanvasInner({
       }
     });
   }, [boardId]);
-  const saveTimerRef = useRef<number | null>(null);
+  const cancelAutosave = useRef<(() => void) | null>(null);
   const enqueueSave = useCallback(() => {
     if (!canEdit || useCanvasStore.getState().board?.id !== boardId) return;
     pendingTemplateEdits.flush();
@@ -592,7 +592,8 @@ function VidyaCanvasInner({
     const captured = state;
     const session = saveSessionRef.current;
     saveQueueRef.current = saveQueueRef.current.catch(() => undefined).then(async () => {
-      if (useCanvasStore.getState().board?.id === boardId && !pendingTemplateEdits.composing) pendingTemplateEdits.flush();
+      // A queued upload may start after the user has begun a new word. Save
+      // the latest committed board without interrupting that newer draft.
       const current = useCanvasStore.getState();
       const snapshot = current.board?.id === boardId ? current : captured;
       if (snapshot.saveStatus === "saved" || snapshot.saveConflict) return;
@@ -626,7 +627,7 @@ function VidyaCanvasInner({
           useCanvasStore.setState({ saveBaseUpdatedAt: saved.updatedAt });
         }
         if (latest.board?.id === boardId && latest.saveStatus === "saving") {
-          latest.setSaveStatus("saved");
+          latest.setSaveStatus(pendingTemplateEdits.hasPending ? "unsaved" : "saved");
           if (backup) useCanvasStore.setState({ saveError: null });
         }
       } catch (error) {
@@ -644,10 +645,8 @@ function VidyaCanvasInner({
   }, [boardId, canEdit, preserveBackup]);
 
   const flushSave = useCallback(() => {
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
+    cancelAutosave.current?.();
+    cancelAutosave.current = null;
     enqueueSave();
   }, [enqueueSave]);
 
@@ -681,22 +680,11 @@ function VidyaCanvasInner({
     if (!hasUserChangedBoard) {
       useCanvasStore.setState({ hasUserChangedBoard: true });
     }
-    const autosave = () => {
-      // A Devanagari input method may still be composing a word. Wait for
-      // the final characters instead of rebuilding fields mid-composition.
-      if (pendingTemplateEdits.composing) {
-        saveTimerRef.current = window.setTimeout(autosave, 100);
-        return;
-      }
-      saveTimerRef.current = null;
-      enqueueSave();
-    };
-    saveTimerRef.current = window.setTimeout(autosave, AUTOSAVE_DELAY_MS);
+    const cancel = pendingTemplateEdits.scheduleAutosave(AUTOSAVE_DELAY_MS, enqueueSave);
+    cancelAutosave.current = cancel;
     return () => {
-      if (saveTimerRef.current !== null) {
-        window.clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
+      cancel();
+      cancelAutosave.current = null;
     };
   }, [canEdit, saveStatus, hasHydratedBoard, hasUserChangedBoard, enqueueSave]);
 
