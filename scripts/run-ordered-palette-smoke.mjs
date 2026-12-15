@@ -21,7 +21,7 @@ try {
   await page.click('.react-flow__node[data-id="one"]');
   const properties = await page.$('[aria-label="Object properties"]'); if (properties) await properties.click();
   await page.click('[role="tab"]::-p-text(Style)');
-  await page.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Fill')?.click());
+  await page.locator('#properties-style [aria-label="Choose fill color"]').click();
   const grid = '[aria-label="Color wheel families, light to dark"]';
   await page.waitForSelector(grid, { visible: true });
   assert.equal(await page.$eval(grid, el => el.querySelectorAll('section').length), 14);

@@ -1,16 +1,13 @@
 "use client";
 
 import { useCanvasStore } from "@/store/canvas-store";
-import { buildHierarchy } from "@/lib/layout/hierarchy";
+import { Switch } from "@/components/ui/switch";
 import { setMatrixHierarchyBorders } from "@/lib/layout/matrix-frames";
 import { ExactNumberField } from "./ExactNumberField";
 
 export function MatrixGroupControls({ rootId, parentId }: { rootId: string; parentId: string }) {
-  const nodes = useCanvasStore(state => state.nodes);
-  const edges = useCanvasStore(state => state.edges);
-  const parent = nodes.find(node => node.id === parentId);
-  const root = nodes.find(node => node.id === rootId);
-  const children = buildHierarchy(nodes, edges).get(parentId)?.childIds ?? [];
+  const parent = useCanvasStore(state => state.nodes.find(node => node.id === parentId));
+  const root = useCanvasStore(state => state.nodes.find(node => node.id === rootId));
   if (!parent) return null;
   const sharedBorder = root?.data.matrixBorderFillGaps === true;
   const enabled = parent.data.matrixChildrenGroupBorder === true || (root?.data.matrixHierarchyBorders === true && parent.data.matrixChildrenGroupBorder !== false);
@@ -20,19 +17,29 @@ export function MatrixGroupControls({ rootId, parentId }: { rootId: string; pare
     const updated = state.nodes.map(node => node.id === parentId ? { ...node, data: { ...node.data, ...patch } } : node);
     useCanvasStore.setState({ nodes: setMatrixHierarchyBorders(updated, rootId, root?.data.matrixHierarchyBorders === true), saveStatus: "unsaved" });
   };
-  return <section aria-label="Parent group" className="mb-3 space-y-2 rounded-md border border-border p-2">
-    <p className="text-xs font-medium">Selected parent and children</p>
-    {children.length ? <>
-      <label className="block space-y-1 text-[10px]">Gap between children (px)
-        <ExactNumberField label="Children group gap" value={typeof parent.data.matrixSiblingGap === "number" ? parent.data.matrixSiblingGap : undefined} min={0} max={240}
-          onCommit={value => { const state = useCanvasStore.getState(); state.pushHistory(); state.updateNodeData(parentId, { matrixSiblingGap: value }); state.scheduleMatrixReflow(rootId); }} />
+  return <section aria-label="Parent group" className="space-y-3 text-xs">
+    <label className="grid grid-cols-[1fr_5rem] items-center gap-2">
+      Gap between children (px)
+      <ExactNumberField label="Children group gap" value={typeof parent.data.matrixSiblingGap === "number" ? parent.data.matrixSiblingGap : undefined} min={0} max={240}
+        onCommit={value => {
+          const state = useCanvasStore.getState();
+          state.pushHistory();
+          state.updateNodeData(parentId, { matrixSiblingGap: value });
+          state.scheduleMatrixReflow(rootId);
+        }} />
+    </label>
+    <div className="space-y-1">
+      <label className="flex items-center justify-between gap-2">
+        Border around this group
+        <Switch checked={enabled} disabled={sharedBorder} onCheckedChange={checked => border({ matrixChildrenGroupBorder: checked })} />
       </label>
-      <p className="text-[9px] text-muted-foreground">Horizontal for a row; vertical for a column. Type a value and press Enter. Clear it to use automatic spacing.</p>
-      <label className="flex items-center gap-2 text-[10px]"><input type="checkbox" checked={enabled} disabled={sharedBorder} onChange={event => border({ matrixChildrenGroupBorder: event.target.checked })} />Border around this group</label>
-      <p className="text-[9px] text-muted-foreground">{sharedBorder ? "Hidden while Fill gaps with border is on." : "Includes the selected parent and all its descendants. Included in exports."}</p>
-      {enabled && !sharedBorder && <label className="block space-y-1 text-[10px]">Group border width (px)
-        <ExactNumberField label="Group border width" value={typeof parent.data.matrixChildrenBorderWidth === "number" ? parent.data.matrixChildrenBorderWidth : 2} min={.5} max={12} onCommit={value => border({ matrixChildrenBorderWidth: value })} />
-      </label>}
-    </> : <p className="text-[10px] text-muted-foreground">Select a parent with children to adjust their gap or apply a group border.</p>}
+      <p className="text-muted-foreground">{sharedBorder
+        ? "Turn off Fill gaps with border in Matrix borders to show group borders."
+        : "Includes this parent and all its descendants."}</p>
+    </div>
+    {enabled && !sharedBorder && <label className="grid grid-cols-[1fr_5rem] items-center gap-2">
+      Group border width (px)
+      <ExactNumberField label="Group border width" value={typeof parent.data.matrixChildrenBorderWidth === "number" ? parent.data.matrixChildrenBorderWidth : 2} min={.5} max={12} onCommit={value => border({ matrixChildrenBorderWidth: value })} />
+    </label>}
   </section>;
 }

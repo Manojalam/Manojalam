@@ -13,13 +13,13 @@ export function TextVerticalAlignment({ nodeId }: { nodeId: string }) {
   const table = node.type === "table";
   const target = cell?.nodeId === nodeId ? cell : null;
   const value = table && target ? (node.data.table as CanvasTable)?.cellVerticalAlign?.[target.rowId]?.[target.columnId] ?? node.data.textVerticalAlign ?? "top" : node.data.textVerticalAlign ?? "middle";
-  return <div className="flex items-center justify-between gap-2 px-2 py-2" aria-label="Vertical text alignment">
-    <span className="text-xs text-muted-foreground">Vertical</span>
+  return <div className="flex items-center justify-between gap-2" aria-label="Vertical text alignment">
+    <span className="text-xs font-medium text-foreground/75">Vertical align</span>
     <div className="flex gap-1">{([
       ["top", "Top", AlignStartHorizontal], ["middle", "Middle", AlignCenterHorizontal], ["bottom", "Bottom", AlignEndHorizontal],
     ] as const).map(([align, label, Icon]) => <button key={align} type="button" title={label} aria-label={`Align text ${align}`} aria-pressed={value === align}
       disabled={readonly || !!node.data.locked} onMouseDown={event => event.preventDefault()}
-      className="rounded-md border p-2 aria-pressed:bg-primary aria-pressed:text-primary-foreground disabled:opacity-40"
+      className="flex size-7 items-center justify-center rounded-md border border-border bg-background hover:bg-muted aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground disabled:opacity-40"
       onClick={() => {
         if (table) window.dispatchEvent(new CustomEvent("vidya:vertical-align-table-cells", { detail: { nodeIds: [nodeId], value: align } }));
         else { const state = useCanvasStore.getState(); state.pushHistory(); state.updateNodeData(nodeId, { textVerticalAlign: align }); }

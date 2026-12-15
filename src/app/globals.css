@@ -754,3 +754,69 @@ mark { border-radius: 2px; padding: 0 2px; }
    inspectors must not inherit their old floating-panel height limits. */
 #board-properties .canvas-inspector-panel { max-height: none; }
 #board-properties .canvas-inspector-panel > .overflow-y-auto { overflow: visible; flex: none; }
+
+/* The same panel is a narrow rail on desktop and a bottom sheet on phones. */
+#board-properties {
+  --muted-foreground: color-mix(in srgb, var(--foreground) 68%, var(--background));
+  --property-rule: color-mix(in srgb, var(--foreground) 15%, transparent);
+  border-color: var(--property-rule);
+}
+#board-properties .property-body { scrollbar-width: thin; }
+#board-properties .property-body :where(.border, .border-b, .border-t, .border-y) {
+  border-color: var(--property-rule);
+}
+#board-properties .property-body :where([aria-pressed="true"], [aria-selected="true"], .border-primary) {
+  border-color: var(--primary);
+}
+#board-properties .property-body .color-swatch:first-child:not(:only-child) > span[aria-hidden],
+#board-properties .property-body :first-child > .color-swatch:only-child > span[aria-hidden] { left: 0; translate: none; }
+#board-properties .property-body .color-swatch:last-child:not(:only-child) > span[aria-hidden],
+#board-properties .property-body :last-child > .color-swatch:only-child > span[aria-hidden] { right: 0; left: auto; translate: none; }
+#board-properties #properties-table-tools .property-group-body button:not([aria-pressed="true"]) {
+  border-color: var(--property-rule);
+}
+#board-properties .property-body :where(button, label, p, span, div, input, select):is(.text-\[9px\], .text-\[10px\]) {
+  font-size: 0.71rem;
+}
+#board-properties .property-body :where(.uppercase.tracking-wider) {
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 500;
+}
+#board-properties .property-body :where(input, select, textarea) { max-width: 100%; min-width: 0; }
+#board-properties .property-body :where(input, select, textarea):focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+#board-properties .property-tabs [aria-selected="true"] {
+  color: color-mix(in srgb, var(--primary) 74%, var(--foreground));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 28%, transparent);
+}
+#board-properties .board-quick-actions > button:has(> .board-action-label) {
+  max-width: 100%;
+  width: auto;
+  height: auto;
+  min-height: 2rem;
+  gap: 0.45rem;
+  padding: .375rem .5rem;
+}
+#board-properties .board-quick-actions > button > svg { flex-shrink: 0; }
+#board-properties .board-quick-actions > button > .board-action-label {
+  display: inline;
+  text-align: left;
+  white-space: normal;
+  font-size: .75rem;
+}
+#board-properties .property-actions:not(:has(button)),
+#board-properties .board-quick-actions > .h-5.w-px { display: none; }
+#board-properties .property-actions[aria-label="Export"] button {
+  flex: 1;
+  border: 1px solid var(--property-rule);
+}
+#board-properties .property-actions[aria-label="Edit"] button:has(svg.text-destructive) {
+  flex: 1 0 45%;
+  margin-top: .25rem;
+  color: var(--destructive);
+  background: color-mix(in srgb, var(--destructive) 6%, transparent);
+}
+@media (max-height: 780px), (max-width: 767px) {
+  #board-properties .property-tabs button { padding-block: .45rem; }
+  #board-properties .property-tabs button > svg { display: none; }
+}

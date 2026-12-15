@@ -14,7 +14,7 @@ import { TemplateLauncher } from "./TemplateLauncher";
 
 import { PARAGRAPH_FIELDS, PARAGRAPH_KEYS, isParagraphField, paragraphFormatPatch, paragraphValue, storedParagraphValue } from "@/lib/canvas/paragraph-layout";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Trash2, ChevronDown, ChevronRight, Eraser, Lock, Unlock,
   AlignLeft, AlignCenter, AlignRight, AlignJustify,
@@ -24,7 +24,9 @@ import {
   AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal,
   AlignVerticalDistributeCenter, AlignHorizontalDistributeCenter,
   ArrowLeftRight, FileImage, FileText, FileType2, Link2, Maximize2, Palette, RotateCcw, Unlink2,
-  RefreshCw, Sparkles, Ungroup,
+  RefreshCw, Sparkles, Ungroup, PaintBucket, SquareDashed, Tags, NotebookPen,
+  Scaling, Move, Blocks, Network, ListTree, Languages, Scan, Columns3, Layers, Square,
+  LayoutGrid, Type, Highlighter, Pilcrow, ChartPie, CircleDot, type LucideIcon,
 } from "lucide-react";
 import { MarkerType } from "@xyflow/react";
 import { useTheme } from "next-themes";
@@ -55,6 +57,7 @@ import {
 } from "@/lib/layout";
 import { buildHierarchy, getSubtree } from "@/lib/layout/hierarchy";
 import { MatrixLevelLayoutControls } from "./MatrixLevelLayoutControls";
+import { PropertyGroup } from "./PropertyGroup";
 import { MatrixLevelColorControls } from "./MatrixLevelColorControls";
 import { MatrixGroupControls } from "./MatrixGroupControls";
 import { MatrixBorderControls } from "./MatrixBorderControls";
@@ -91,7 +94,8 @@ import type {
 } from "@/lib/types";
 import type { Edge, Node } from "@xyflow/react";
 import { cn } from "@/lib/utils";
-import { ColorSwatchPicker } from "./ColorSwatchPicker";
+import { ColorSwatchPicker, InspectorColors } from "./ColorSwatchPicker";
+import { FLOWCHART_SHAPES } from "./flowchart-shapes";
 import { ClearableColorInput } from "./ClearableColorInput";
 import { FONT_OPTIONS, groupFontsByCategory } from "@/lib/fonts";
 import { generateId } from "@/lib/utils";
@@ -428,7 +432,31 @@ const CONVERT_TYPES = [
 
 // ── Section wrapper ────────────────────────────────────────────────────────
 
-const rememberedInspectorSections = new Map<string, boolean>();
+const groupIcons: Record<string, LucideIcon> = {
+  Fill: PaintBucket, "Frame fill": PaintBucket, "Label fill": PaintBucket, Background: PaintBucket,
+  Border: SquareDashed, "Frame border": SquareDashed, "Matrix borders": LayoutGrid,
+  "Extra borders": Layers, "Fill regions": Columns3, "Shape padding": Scan, "Shape type": Square,
+  "Colors by level": Layers, "Automatic colors": Palette, "Color scheme": Palette, Appearance: Palette,
+  Presets: LayoutGrid, Effects: Sparkles, Transform: RotateCcw, Arrange: Move,
+  Dimensions: Scaling, Size: Scaling, "Selected box dimensions": Scaling, "Content fit": Maximize2,
+  "Text frame": Type, Typography: Type, Text: Type, List, Children: ListTree, Hierarchy: Network,
+  Tags, Notes: NotebookPen, Script: Languages, Sanskrit: Languages, "Convert to": Blocks,
+  "Connection appearance": Palette, "Connection label": Type, Connections: Link2, Flowchart: Network,
+  "Split chart": ChartPie, Concentric: CircleDot, "Object rotation": RotateCcw,
+};
+const groupDescriptions: Record<string, string> = {
+  Fill: "Color and opacity", Border: "Color, width, line style and corners",
+  Effects: "Shadows and glow", Presets: "Apply a ready-made look",
+  "Colors by level": "Set colors for each matrix level",
+  "Automatic colors": "Color a branch or the whole layout",
+  "Shape padding": "Space between the text and its edges",
+  Dimensions: "Width and height", "Content fit": "Resize the box to fit its text",
+  Tags: "Add keywords to this object", Notes: "Write a private note",
+  Hierarchy: "Parents, children and numbering",
+  "Split chart": "Divide the shape into segments", Concentric: "Add nested shapes",
+  "Matrix borders": "Shared outlines and gaps between cells",
+  "Extra borders": "Layer additional outlines", "Fill regions": "Color parts of the shape separately",
+};
 let matrixDimensionsClipboard: MatrixDimensions | null = null;
 
 function Section({ label, children, visible = true, preserveTextSelection = false, defaultOpen = false, flat = false }: {
@@ -439,33 +467,25 @@ function Section({ label, children, visible = true, preserveTextSelection = fals
   defaultOpen?: boolean;
   flat?: boolean;
 }) {
-  const [open, setOpen] = useState(() => rememberedInspectorSections.get(label) ?? defaultOpen);
   if (!visible) return null;
-  return (
-    <div>
-      {!flat && <button onClick={() => setOpen((o) => { rememberedInspectorSections.set(label, !o); return !o; })}
-        className="flex w-full items-center justify-between px-3 py-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground">
-        {label}
-        {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-      </button>}
-      {(flat || open) && (
-        <div
-          data-universal-text-tools={preserveTextSelection ? "inspector" : undefined}
-          onMouseDown={event => { if (preserveTextSelection && (event.target as HTMLElement).closest("button")) event.preventDefault(); }}
-          className={cn("space-y-2.5 px-3 pb-3", flat && "pt-3")}
-        >
-          {children}
-        </div>
-      )}
+  const content = preserveTextSelection ? (
+    <div data-universal-text-tools="inspector" className="space-y-2.5"
+      onMouseDown={event => { if ((event.target as HTMLElement).closest("button")) event.preventDefault(); }}>
+      {children}
     </div>
-  );
+  ) : children;
+  if (flat) return <div className="space-y-2.5 p-3">{content}</div>;
+  return <PropertyGroup key={label} label={label} icon={groupIcons[label]} description={groupDescriptions[label]}
+    defaultOpen={defaultOpen} rememberKey={label} bodyClassName="space-y-2.5">
+    {content}
+  </PropertyGroup>;
 }
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-2">
-      <span className="shrink-0 text-xs text-muted-foreground">{label}</span>
-      <div className="flex items-center gap-1">{children}</div>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="text-xs font-medium text-foreground/75">{label}</span>
+      <div className="flex min-w-0 flex-wrap items-center gap-1">{children}</div>
     </div>
   );
 }
@@ -474,7 +494,7 @@ function IconBtn({ active, onClick, title, children }: {
   active?: boolean; onClick: () => void; title: string; children: React.ReactNode;
 }) {
   return (
-    <button title={title} onClick={onClick}
+    <button type="button" title={title} aria-label={title} aria-pressed={active} onClick={onClick}
       className={cn("flex h-7 w-7 items-center justify-center rounded-md border text-xs transition-colors",
         active ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background hover:bg-muted text-foreground")}>
       {children}
@@ -1808,7 +1828,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
     return null;
   })();
   const specificLabel = objectPropertiesLabel(selectedNode ?? undefined, nodes, edges);
-  const hierarchyTab = embedded ? (specificLabel === "Shape" ? "shape" : specificLabel && specificLabel !== "Table" ? "specific" : "data") : "layout";
+  const hierarchyTab = embedded ? (specificLabel && !["Table", "Shape"].includes(specificLabel) ? "specific" : "data") : "layout";
   const dimensionsTab = embedded ? (["Table", "Matrix", "Radial", "Diagram"].includes(specificLabel ?? "") ? "specific" : "layout") : "shape";
   const structuredLayoutRootData = (structuredLayoutRootNode?.data ?? {}) as Record<string, unknown>;
   const structuredLayoutMode = structuredLayoutRootData.layoutMode as LayoutMode | undefined;
@@ -3426,8 +3446,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
               </Select>
             </div>
             <div>
-              <p className="mb-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Text color</p>
-              <ColorSwatchPicker
+              <InspectorColors label="Text color"
                 value={(commonSelectionTextValue("textColor") as string) ?? ""}
                 extra={settings.customTextColors}
                 onCustomColor={(color) => setSettings({
@@ -3445,7 +3464,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                 Band-1 colors coordinate the gradient shades of their descendants.
               </p>
             )}
-            <ColorSwatchPicker
+            <InspectorColors label="Fill color"
               value={(commonFillColorValue as string) ?? ""}
               mixed={fillColorMixed}
               onChange={(v) => setSelectedField("fillColor", v || undefined)}
@@ -3486,7 +3505,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
           </Section>
 
           {surfaceEffectNodes.length > 0 && !isRadialMultiSelection && (
-            <Section label="Effects" visible={!embedded || singleNodeTab === "style"} defaultOpen>
+            <Section label="Effects" visible={!embedded || singleNodeTab === "style"}>
               <SurfaceEffectsControl data={surfaceEffectNodes.map(node => node.data)} onChange={makePatch => {
                 pushHistory();
                 for (const node of surfaceEffectNodes) {
@@ -3499,8 +3518,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
 
           <Section label="Border" visible={!embedded || singleNodeTab === "style"} defaultOpen>
             <div>
-              <p className="mb-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Color</p>
-              <ColorSwatchPicker
+              <InspectorColors label="Border color"
                 {...borderColorState}
                 onChange={(v) => setSelectedField("borderColor", v || undefined)}
                 onClear={() => setSelectedField("borderColor", "transparent")}
@@ -5656,38 +5674,180 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
           </Section>
         )}
 
-        {showTemplates && isContentNode && !isRadialLayoutSector && singleNodeTab === "style" && <BoardStyleTemplatesPanel />}
-        {isContentNode && !isRadialLayoutSector && (
-          <Section label="Presets" visible={singleNodeTab === "style"}>
-            <div className="grid grid-cols-2 gap-1.5">
-              {([
-                ["Clean card", { fillColor: "#ffffff", fillOpacity: 1, borderColor: "#d1d5db", borderWidth: 1, cornerRadiusPercent: 25, textColor: "#111827", fontSize: 15 }],
-                ["Outline", { fillColor: "#ffffff", fillOpacity: 0, borderColor: "#4262ff", borderWidth: 2, cornerRadiusPercent: 15, textColor: "#1f2937" }],
-                ["Diagram", { fillColor: "#eef2ff", fillOpacity: 1, borderColor: "#4262ff", borderWidth: 2, cornerRadiusPercent: 20, textColor: "#1e1b4b", fontSize: 14 }],
-                ["Sanskrit table", { fillColor: "#fff7ed", fillOpacity: 1, borderColor: "#9a3412", borderWidth: 1, cornerRadiusPercent: 5, textColor: "#431407", fontFamily: "var(--font-noto-devanagari), 'Noto Sans Devanagari', sans-serif", fontSize: 16 }],
-              ] as Array<[string, Record<string, unknown>]>).map(([label, patch]) => (
-                <button
-                  key={label}
-                  type="button"
-                  onClick={() => {
-                    pushHistory();
-                    const protectedRichText = protectEnclosedStickerTextStyles(d);
-                    updateNodeData(selectedNode.id, {
-                      ...patch,
-                      ...(protectedRichText === undefined ? {} : { richText: protectedRichText }),
-                    });
-                  }}
-                  className="rounded-md border border-border px-2 py-2 text-left text-[10px] font-medium hover:border-primary/50 hover:bg-muted"
+        {/* ── Fill ── */}
+        {capabilities.surface && !isEditableFrame && !isRadialLayoutSector && (
+          <Section label="Fill" defaultOpen visible={singleNodeTab === "style"}>
+            {matrixRootNode && selectedNode.id !== matrixRootNode.id && (
+              <div>
+                <Label htmlFor="matrix-fill-scope" className="text-[10px]">Apply color to</Label>
+                <select
+                  id="matrix-fill-scope"
+                  className="mt-1 h-8 w-full rounded-md border border-border bg-background px-2 text-[10px]"
+                  value={d.layoutFillScope === "cell" ? "cell" : "branch"}
+                  onChange={(event) => setField("layoutFillScope", event.target.value)}
                 >
-                  {label}
-                </button>
-              ))}
+                  <option value="cell">This cell only</option>
+                  <option value="branch">This cell and children</option>
+                </select>
+              </div>
+            )}
+            {matrixRootNode && selectedNode.id === matrixRootNode.id && (
+              <p className="text-[9px] text-muted-foreground">Only the header cell will change.</p>
+            )}
+            <InspectorColors label="Fill color"
+              value={resolveFillSourceColor(d) ?? ""}
+              onChange={(v) => setField("fillColor", v || undefined)}
+              onClear={() => setField("fillColor", undefined)}
+            />
+            <div className={cn(
+              "grid gap-1.5",
+              matrixRootNode && parentNode ? "grid-cols-2" : "grid-cols-1"
+            )}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1.5 text-[10px]"
+                disabled={!borderMatchedFillColor(resolveBorderColor(d))}
+                title="Set the fill to a lighter shade of the border"
+                onClick={() => syncSelectedFillToBorder([selectedNode])}
+              >
+                <RefreshCw className="h-3 w-3" />
+                Match border
+              </Button>
+              {matrixRootNode && parentNode && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 gap-1.5 text-[10px]"
+                  disabled={d.layoutAutoFill !== false}
+                  title="Remove this fill override and restore the automatic branch color and depth shade"
+                  onClick={() => setField("layoutAutoFill", undefined)}
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Use auto shade
+                </Button>
+              )}
+            </div>
+            {matrixRootNode && selectedMatrixDescendantNodes.length > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 w-full gap-1.5 text-[10px]"
+                disabled={matrixDescendantFillOverrideCount === 0}
+                title="Clear manual fills below this parent and restore automatic branch colors and depth shades"
+                onClick={() => {
+                  const resetCount = resetMatrixDescendantFillOverrides(selectedNode.id);
+                  if (resetCount > 0) {
+                    toast.success(`Restored automatic Matrix colors for ${resetCount} descendant${resetCount === 1 ? "" : "s"}.`);
+                  }
+                }}
+              >
+                <RotateCcw className="h-3 w-3" />
+                Reset auto colors
+                {matrixDescendantFillOverrideCount > 0 ? ` (${matrixDescendantFillOverrideCount})` : ""}
+              </Button>
+            )}
+            <div>
+              <div className="mb-1 flex items-center justify-between">
+                <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Opacity</p>
+              </div>
+              <SliderControl
+                value={Math.round(resolveEffectiveFillOpacity(d) * 100)}
+                onChange={(value) => setField("fillOpacity", value / 100)}
+                suffix="%"
+              />
             </div>
           </Section>
         )}
 
+        {/* ── Border ── */}
         {matrixRootNode && (
-          <Section label="Colors by level" visible={singleNodeTab === "style"} defaultOpen>
+          <Section label="Matrix borders" visible={singleNodeTab === "style"}>
+            <MatrixBorderControls rootId={matrixRootNode.id} />
+          </Section>
+        )}
+        {capabilities.surface && !isEditableFrame && !isRadialLayoutSector && (
+          <Section label="Border" visible={singleNodeTab === "style"}>
+            {matrixRootNode && (
+              <p className="rounded-md border border-border bg-muted/20 p-2 text-[9px] leading-snug text-muted-foreground">
+                {matrixRootData.matrixBorderFillGaps === true
+                  ? "Cell outlines are hidden while Fill gaps with border is on. Choose the shared color under Matrix borders above."
+                  : "These controls outline this cell. Use Matrix borders above to color the space between cells."}
+              </p>
+            )}
+            {(!matrixRootNode || matrixRootData.matrixBorderFillGaps !== true) && <>
+            <div>
+                {hasAutomaticBorder && (
+                  <span className="text-[9px] text-muted-foreground">
+                    {usesAutomaticBorder ? "Automatic" : "Manual"}
+                  </span>
+                )}
+              <InspectorColors label="Border color"
+                value={renderedBorderColor(selectedNode.type, d) ?? ""}
+                onChange={(v) => setField("borderColor", v || undefined)}
+                onClear={() => setField("borderColor", "transparent")}
+              />
+            </div>
+
+            <div>
+              <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Thickness</p>
+              <ThicknessControl value={effectiveBorderWidth} onChange={(v) => setField("borderWidth", v)} />
+            </div>
+
+            <div>
+              <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Style</p>
+              <BorderStylePicker value={effectiveBorderStyle} onChange={(v) => setField("borderStyle", v)} />
+            </div>
+
+            {hasAutomaticBorder && !usesAutomaticBorder && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 w-full text-[10px]"
+                onClick={() => {
+                  pushHistory();
+                  updateNodeData(selectedNode.id, { layoutAutoBorder: undefined });
+                }}
+              >
+                <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                Restore automatic border
+              </Button>
+            )}
+            </>}
+
+            {supportsRadius && (
+              <div>
+                <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Corner radius</p>
+                <SliderControl
+                  value={borderRadius}
+                  onChange={(value) => updateNodeData(selectedNode.id, { cornerRadiusPercent: value, borderRadius: undefined })}
+                  onChangeStart={pushHistory}
+                  suffix="%"
+                />
+                <div className="flex justify-between text-[9px] text-muted-foreground mt-0.5">
+                  <span>Sharp</span><span>Pill</span>
+                </div>
+              </div>
+            )}
+          </Section>
+        )}
+
+        {supportsSurfaceEffects(selectedNode) && !isRadialLayoutSector && (
+          <Section label="Effects" visible={singleNodeTab === "style"}>
+            <SurfaceEffectsControl data={[d]} onChange={makePatch => {
+              pushHistory();
+              const current = useCanvasStore.getState().nodes.find(node => node.id === selectedNode.id);
+              if (current) updateNodeData(selectedNode.id, makePatch(current.data));
+            }} />
+          </Section>
+        )}
+
+        {matrixRootNode && (
+          <Section label="Colors by level" visible={singleNodeTab === "style"}>
             <MatrixLevelColorControls rootId={matrixRootNode.id} />
           </Section>
         )}
@@ -5844,502 +6004,192 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
             visible={singleNodeTab === "text"}
             preserveTextSelection
           >
-            {!isRadialLayoutSector && !isEditableFrame && <TextVerticalAlignment nodeId={selectedNode.id} />}
-            <div className="rounded-md border border-border bg-muted/30 px-2 py-1.5" aria-label="Text formatting scope">
-              <p className="text-xs font-medium">Formatting: {nodeType === "table" && wholeTableNodeId === selectedNode.id ? "Whole table" : selectedTextRange ? "Selected text" : selectedTextEditor ? nodeType === "table" ? "Active cell text" : "Text at cursor" : isRadialLayoutSector ? "Whole sector" : isEditableFrame ? "Swim lane label" : "Whole object"}</p>
-              <p className="mt-1 text-[10px] text-muted-foreground">{selectedTextEditor ? "These controls format your selection or the text you type next." : "These controls set the object’s text style. Edit inside it to format individual words."}</p>
+            <div className="flex items-center justify-between gap-2 rounded-md bg-primary/10 px-2 py-1.5" aria-label="Text formatting scope">
+              <span className="text-xs text-foreground/75">Formatting</span>
+              <span className="text-xs font-semibold">{nodeType === "table" && wholeTableNodeId === selectedNode.id ? "Whole table" : selectedTextRange ? "Selected text" : selectedTextEditor ? nodeType === "table" ? "Active cell text" : "Text at cursor" : isRadialLayoutSector ? "Whole sector" : isEditableFrame ? "Swim lane label" : "Whole object"}</span>
             </div>
-            {selectedTextEditor ? <InlineTextControls nodeId={selectedNode.id} /> : <>
-            {/* Font family */}
-            <div>
-              <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Font family</p>
-              <Select
-                value={activeFontFamily || "__default_font__"}
-                onValueChange={(value) => setField("fontFamily", value === "__default_font__" ? undefined : value)}
-              >
-                <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Default" /></SelectTrigger>
-                <SelectContent className="max-h-72">
-                  <SelectItem value="__default_font__">Default</SelectItem>
-                  {[...fontGroups.entries()].map(([cat, fonts]) => (
-                    <div key={cat}>
-                      <div className="px-2 py-1 text-[9px] font-semibold uppercase tracking-wider text-muted-foreground bg-muted">{cat}</div>
-                      {fonts.map((f) => (
-                        <SelectItem key={f.value} value={f.value}>
-                          <span style={{ fontFamily: f.value }}>{f.label}</span>
-                        </SelectItem>
-                      ))}
-                    </div>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Font size */}
-            <div>
-              <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Size</p>
-              <ThicknessControl
-                value={activeFontSize}
-                onChange={(v) => setField("fontSize", v)}
-                max={96}
-              />
-            </div>
-
-
-            {capabilities.paragraphs && !isRadialLayoutSector && !radialChart?.enabled && (
-              <div className="grid grid-cols-2 gap-2">
-                {PARAGRAPH_KEYS.map(key => {
-                  const spec = PARAGRAPH_FIELDS[key];
-                  return <label key={key} className="space-y-1 text-[10px] text-muted-foreground">
-                    <span>{spec.label}</span>
-                    <Input type="number" aria-label={spec.label} min={spec.min} max={spec.max} step={spec.step}
-                      className="h-7 text-xs"
-                      key={String((selectedTextRange ? paragraphValue(key, selectedTextRange[key]) : storedParagraphValue(d, key)))}
-                      defaultValue={(selectedTextRange ? paragraphValue(key, selectedTextRange[key]) : storedParagraphValue(d, key))}
-                      onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
-                      onBlur={event => {
-                        const next = paragraphValue(key, event.currentTarget.value);
-                        event.currentTarget.value = String(next);
-                        if (next !== (selectedTextRange ? paragraphValue(key, selectedTextRange[key]) : storedParagraphValue(d, key))) setField(key, next);
-                      }} />
-                  </label>;
-                })}
-                <p className="col-span-2 text-[9px] text-muted-foreground">Tab inserts a tab; Shift+Tab removes it or reduces indent. In lists, Tab nests items.</p>
-              </div>
-            )}
-            <Row label="Lists">
-              {([ ["bullet", "Bulleted list", <List key="bullet" className="h-4 w-4" />], ["ordered", "Numbered list", <ListOrdered key="ordered" className="h-4 w-4" />] ] as const).map(([kind, title, icon]) => (
-                <button key={kind} type="button" title={title} aria-label={title} disabled={nodeType === "table"}
-                  className="flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
-                  onClick={() => window.dispatchEvent(new CustomEvent("vidya:apply-whole-text-list", { detail: { nodeId: selectedNode.id, kind } }))}>
-                  {icon}{kind === "bullet" ? "Bullets" : "Numbering"}
-                </button>
-              ))}
-            </Row>
-            {nodeType === "table" && <p className="text-[10px] text-muted-foreground">Click inside a cell to format its list.</p>}
-            {/* Alignment */}
-            <Row label="Align">
-              {([
-                ["left",    <AlignLeft    key="l" className="h-3.5 w-3.5" />, "Left"],
-                ["center",  <AlignCenter  key="c" className="h-3.5 w-3.5" />, "Center"],
-                ["right",   <AlignRight   key="r" className="h-3.5 w-3.5" />, "Right"],
-                ["justify", <AlignJustify key="j" className="h-3.5 w-3.5" />, "Justify"],
-              ] as [string, React.ReactNode, string][]).map(([val, icon, title]) => (
-                <IconBtn key={val} active={activeTextAlign === val} onClick={() => setField("textAlign", val)} title={title}>{icon}</IconBtn>
-              ))}
-            </Row>
-
-
-            {/* Bold / Italic */}
-            <Row label="Style">
-              <IconBtn active={d.fontWeight === "bold"}
-                onClick={() => setField("fontWeight", (d.fontWeight === "bold") ? "normal" : "bold")} title="Bold">
-                <Bold className="h-3.5 w-3.5" />
-              </IconBtn>
-              <IconBtn active={d.fontStyle === "italic"}
-                onClick={() => setField("fontStyle", (d.fontStyle === "italic") ? "normal" : "italic")} title="Italic">
-                <Italic className="h-3.5 w-3.5" />
-              </IconBtn>
-            </Row>
-
-            {!selectedTextRange && !matrixRootNode && !isEditableFrame && nodeType !== "table" && (
-              <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-muted/25 p-2">
+            {selectedTextEditor ? <>
+              {!isRadialLayoutSector && !isEditableFrame && <TextVerticalAlignment nodeId={selectedNode.id} />}
+              <InlineTextControls nodeId={selectedNode.id} />
+            </> : <div className="-mx-3 -mb-3">
+              <PropertyGroup label="Font & alignment" icon={Type} defaultOpen rememberKey="object-font">
+                {/* Font family */}
                 <div>
-                  <p className="text-[10px] font-medium text-foreground">Auto-fit text</p>
-                  <p className="text-[9px] leading-relaxed text-muted-foreground">
-                    Off keeps the size above exact. On lets this node grow or shrink its text to fit.
-                  </p>
-                </div>
-                <Switch
-                  checked={d.maximizeText === true}
-                  onCheckedChange={(value) => setField("maximizeText", value)}
-                  aria-label="Auto-fit text"
-                />
-              </div>
-            )}
-
-            {isRadialLayoutSector && (
-              <div>
-                <div className="mb-1 flex items-center justify-between gap-2">
-                  <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Label angle</p>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-6 px-2 text-[9px]"
-                    onClick={() => setField("radialTextRotation", undefined)}
+                  <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Font family</p>
+                  <Select
+                    value={activeFontFamily || "__default_font__"}
+                    onValueChange={(value) => setField("fontFamily", value === "__default_font__" ? undefined : value)}
                   >
-                    Auto
-                  </Button>
+                    <SelectTrigger aria-label="Font family" className="h-8 w-full text-xs"><SelectValue placeholder="Default" /></SelectTrigger>
+                    <SelectContent className="max-h-72">
+                      <SelectItem value="__default_font__">Default</SelectItem>
+                      {[...fontGroups.entries()].map(([cat, fonts]) => (
+                        <div key={cat}>
+                          <div className="px-2 py-1 text-[9px] font-semibold uppercase tracking-wider text-muted-foreground bg-muted">{cat}</div>
+                          {fonts.map((f) => (
+                            <SelectItem key={f.value} value={f.value}>
+                              <span style={{ fontFamily: f.value }}>{f.label}</span>
+                            </SelectItem>
+                          ))}
+                        </div>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
-                <SliderControl
-                  value={typeof d.radialTextRotation === "number" ? d.radialTextRotation : 0}
-                  min={-180}
-                  max={180}
-                  step={1}
-                  suffix="deg"
-                  onChangeStart={pushHistory}
-                  onChangeEnd={() => useCanvasStore.getState().setSaveStatus("unsaved")}
-                  onChange={(value) => updateNodeData(selectedNode.id, { radialTextRotation: value })}
-                />
-                <p className="mt-1 text-[9px] leading-snug text-muted-foreground">
-                  0° follows the section curve. Dragging the handle uses straight text.
-                </p>
-              </div>
-            )}
 
-            {/* Text color */}
-            <div>
-              <p className="mb-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Text color</p>
-              <ColorSwatchPicker
-                value={activeTextColor}
-                mixed={false}
-                extra={settings.customTextColors}
-                selectionSafe={!!selectedTextRange}
-                onCustomColor={(color) => setSettings({
-                  customTextColors: rememberCustomColor(settings.customTextColors, color),
-                })}
-                onChange={(v) => setField("textColor", v || undefined)}
-                size="sm"
-              />
-            </div>
+                {/* Font size */}
+                <div>
+                  <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Font size</p>
+                  <ThicknessControl
+                    value={activeFontSize}
+                    onChange={(v) => setField("fontSize", v)}
+                    max={96}
+                  />
+                </div>
+                {/* Bold / Italic */}
+                <Row label="Style">
+                  <IconBtn active={d.fontWeight === "bold"}
+                    onClick={() => setField("fontWeight", (d.fontWeight === "bold") ? "normal" : "bold")} title="Bold">
+                    <Bold className="h-3.5 w-3.5" />
+                  </IconBtn>
+                  <IconBtn active={d.fontStyle === "italic"}
+                    onClick={() => setField("fontStyle", (d.fontStyle === "italic") ? "normal" : "italic")} title="Italic">
+                    <Italic className="h-3.5 w-3.5" />
+                  </IconBtn>
+                </Row>
+                {/* Alignment */}
+                <Row label="Align">
+                  {([
+                    ["left",    <AlignLeft    key="l" className="h-3.5 w-3.5" />, "Left"],
+                    ["center",  <AlignCenter  key="c" className="h-3.5 w-3.5" />, "Center"],
+                    ["right",   <AlignRight   key="r" className="h-3.5 w-3.5" />, "Right"],
+                    ["justify", <AlignJustify key="j" className="h-3.5 w-3.5" />, "Justify"],
+                  ] as [string, React.ReactNode, string][]).map(([val, icon, title]) => (
+                    <IconBtn key={val} active={activeTextAlign === val} onClick={() => setField("textAlign", val)} title={title}>{icon}</IconBtn>
+                  ))}
+                </Row>
+                {!isRadialLayoutSector && !isEditableFrame && <TextVerticalAlignment nodeId={selectedNode.id} />}
+                {!selectedTextRange && !matrixRootNode && !isEditableFrame && nodeType !== "table" && (
+                  <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-muted/25 p-2">
+                    <div>
+                      <p className="text-[10px] font-medium text-foreground">Auto-fit text</p>
+                      <p className="text-[9px] leading-relaxed text-muted-foreground">
+                        Adjust the font size to fit the box.
+                      </p>
+                    </div>
+                    <Switch
+                      checked={d.maximizeText === true}
+                      onCheckedChange={(value) => setField("maximizeText", value)}
+                      aria-label="Auto-fit text"
+                    />
+                  </div>
+                )}
+                {isRadialLayoutSector && (
+                  <div>
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Label angle</p>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 px-2 text-[9px]"
+                        onClick={() => setField("radialTextRotation", undefined)}
+                      >
+                        Auto
+                      </Button>
+                    </div>
+                    <SliderControl
+                      value={typeof d.radialTextRotation === "number" ? d.radialTextRotation : 0}
+                      min={-180}
+                      max={180}
+                      step={1}
+                      suffix="deg"
+                      onChangeStart={pushHistory}
+                      onChangeEnd={() => useCanvasStore.getState().setSaveStatus("unsaved")}
+                      onChange={(value) => updateNodeData(selectedNode.id, { radialTextRotation: value })}
+                    />
+                    <p className="mt-1 text-[9px] leading-snug text-muted-foreground">
+                      0° follows the section curve. Dragging the handle uses straight text.
+                    </p>
+                  </div>
+                )}
+              </PropertyGroup>
+              <PropertyGroup label="Text color & highlight" icon={Highlighter} defaultOpen rememberKey="object-text-colors">
+                <div>
+                  <InspectorColors label="Text color"
+                    value={activeTextColor}
+                    mixed={false}
+                    extra={settings.customTextColors}
+                    selectionSafe={!!selectedTextRange}
+                    onCustomColor={(color) => setSettings({
+                      customTextColors: rememberCustomColor(settings.customTextColors, color),
+                    })}
+                    onChange={(v) => setField("textColor", v || undefined)}
+                    size="sm"
+                  />
+                </div>
 
-            <div>
-              <p className="mb-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                {isEditableFrame ? "Label background" : "Highlight"}
-              </p>
-              <ColorSwatchPicker
-                value={isEditableFrame ? activeFrameLabelFill : activeHighlightColor}
-                extra={settings.customHighlightColors}
-                selectionSafe={!!selectedTextRange}
-                onCustomColor={(color) => setSettings({
-                  customHighlightColors: rememberCustomColor(settings.customHighlightColors, color),
-                })}
-                onChange={(v) => setField("textHighlightColor", v || undefined)}
-                size="sm"
-              />
-              {activeHighlightColor && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="mt-1 h-6 px-2 text-[9px] text-muted-foreground"
-                  onClick={() => setField("textHighlightColor", undefined)}
-                >
-                  Remove highlight
-                </Button>
-              )}
-            </div>
-            </>}
+                <div>
+                  <InspectorColors label={isEditableFrame ? "Label background" : "Highlight"}
+                    value={isEditableFrame ? activeFrameLabelFill : activeHighlightColor}
+                    extra={settings.customHighlightColors}
+                    selectionSafe={!!selectedTextRange}
+                    onCustomColor={(color) => setSettings({
+                      customHighlightColors: rememberCustomColor(settings.customHighlightColors, color),
+                    })}
+                    onChange={(v) => setField("textHighlightColor", v || undefined)}
+                    size="sm"
+                  />
+                </div>
+              </PropertyGroup>
+              <PropertyGroup label="Paragraph & lists" icon={Pilcrow} description="Line spacing, indents, tabs and bullets" rememberKey="object-paragraph">
+                <Row label="Lists">
+                  {([ ["bullet", "Bulleted list", <List key="bullet" className="h-4 w-4" />], ["ordered", "Numbered list", <ListOrdered key="ordered" className="h-4 w-4" />] ] as const).map(([kind, title, icon]) => (
+                    <button key={kind} type="button" title={title} aria-label={title} disabled={nodeType === "table"}
+                      className="flex items-center gap-1 rounded border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+                      onClick={() => window.dispatchEvent(new CustomEvent("vidya:apply-whole-text-list", { detail: { nodeId: selectedNode.id, kind } }))}>
+                      {icon}{kind === "bullet" ? "Bullets" : "Numbering"}
+                    </button>
+                  ))}
+                </Row>
+                {nodeType === "table" && <p className="text-[10px] text-muted-foreground">Click inside a cell to format its list.</p>}
+                {capabilities.paragraphs && !isRadialLayoutSector && !radialChart?.enabled && (
+                  <div className="grid grid-cols-2 gap-2">
+                    {PARAGRAPH_KEYS.map(key => {
+                      const spec = PARAGRAPH_FIELDS[key];
+                      return <label key={key} className="space-y-1 text-[10px] text-muted-foreground">
+                        <span>{spec.label}</span>
+                        <Input type="number" aria-label={spec.label} min={spec.min} max={spec.max} step={spec.step}
+                          className="h-7 text-xs"
+                          key={String((selectedTextRange ? paragraphValue(key, selectedTextRange[key]) : storedParagraphValue(d, key)))}
+                          defaultValue={(selectedTextRange ? paragraphValue(key, selectedTextRange[key]) : storedParagraphValue(d, key))}
+                          onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
+                          onBlur={event => {
+                            const next = paragraphValue(key, event.currentTarget.value);
+                            event.currentTarget.value = String(next);
+                            if (next !== (selectedTextRange ? paragraphValue(key, selectedTextRange[key]) : storedParagraphValue(d, key))) setField(key, next);
+                          }} />
+                      </label>;
+                    })}
+                    <p className="col-span-2 text-[9px] text-muted-foreground">Use Tab to indent and Shift+Tab to move back.</p>
+                  </div>
+                )}
+              </PropertyGroup>
+            </div>}
           </Section>
         )}
 
         {matrixRootNode && selectedNode && (
-          <Section label="Matrix controls · cell and overall size" visible={singleNodeTab === hierarchyTab} defaultOpen>
-            <MatrixGroupControls rootId={matrixRootNode.id} parentId={selectedNode.id} />
-            <MatrixLevelLayoutControls rootId={matrixRootNode.id} />
-            <MatrixBorderControls rootId={matrixRootNode.id} />
-            <div className="mb-2 flex items-center justify-between gap-3 rounded-md border border-border/70 bg-muted/35 p-2">
-              <div>
-                <p className="text-[10px] font-medium text-foreground">Overall border</p>
-                <p className="mt-0.5 text-[9px] leading-snug text-muted-foreground">
-                  Draw one border around the outside of the entire Matrix.
-                </p>
-              </div>
-              <Switch
-                checked={matrixRootData.matrixOuterBorderVisible !== false}
-                onCheckedChange={(checked) => {
-                  pushHistory();
-                  updateNodeData(matrixRootNode.id, {
-                    matrixOuterBorderVisible: checked ? undefined : false,
-                  });
-                  requestMatrixReflow(matrixRootNode.id);
-                }}
-                aria-label="Show overall Matrix border"
-              />
-            </div>
-            <div className="mb-2 flex items-center justify-between gap-3 rounded-md border border-border/70 bg-muted/35 p-2">
-              <div>
-                <p className="text-[10px] font-medium text-foreground">Cell divisions</p>
-                <p className="mt-0.5 text-[9px] leading-snug text-muted-foreground">
-                  Draw Matrix-owned boundaries around every cell without changing shape borders.
-                </p>
-              </div>
-              <Switch
-                checked={matrixRootData.matrixGridVisible !== false}
-                onCheckedChange={(checked) => {
-                  pushHistory();
-                  updateNodeData(matrixRootNode.id, {
-                    matrixGridVisible: checked ? undefined : false,
-                  });
-                  requestMatrixReflow(matrixRootNode.id);
-                }}
-                aria-label="Show Matrix cell divisions"
-              />
-            </div>
-            <div className="mb-2 flex items-center justify-between gap-3 rounded-md border border-border/70 bg-muted/35 p-2">
-              <div>
-                <p className="text-[10px] font-medium text-foreground">Pack compact terminal groups</p>
-                <p className="mt-0.5 text-[9px] leading-snug text-muted-foreground">
-                  Wrap short terminal siblings into balanced rows on this Matrix only.
-                </p>
-              </div>
-              <Switch
-                checked={matrixRootData.matrixPackCompactGroups === true}
-                onCheckedChange={(checked) => {
-                  pushHistory();
-                  updateNodeData(matrixRootNode.id, {
-                    matrixPackCompactGroups: checked ? true : undefined,
-                  });
-                  requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("vidya:apply-measured-layout", {
-                    detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
-                  })));
-                }}
-                aria-label="Pack compact terminal groups in this Matrix"
-              />
-            </div>
-            <div className="mb-2 rounded-md border border-border/70 bg-muted/35 p-2">
-              <p className="text-[10px] font-medium text-foreground">Incomplete rows</p>
-              <p className="mt-0.5 text-[9px] leading-snug text-muted-foreground">
-                Stretch existing children across the row, or preserve missing trailing positions as empty cells.
-              </p>
-              <div className="mt-1.5 grid grid-cols-2 gap-1">
-                {([
-                  ["stretch", "Stretch cells"],
-                  ["empty", "Empty slots"],
-                ] as const).map(([mode, label]) => {
-                  const active = (matrixRootData.matrixIncompleteRowMode ?? "stretch") === mode;
-                  return (
-                    <button
-                      key={mode}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => {
-                        pushHistory();
-                        updateNodeData(matrixRootNode.id, {
-                          matrixIncompleteRowMode: mode === "stretch" ? undefined : "empty",
-                        });
-                        requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("vidya:apply-measured-layout", {
-                          detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
-                        })));
-                      }}
-                      className={cn(
-                        "rounded-md border px-1 py-1.5 text-[9px]",
-                        active
-                          ? "border-primary bg-primary/10 text-primary"
-                          : "border-border bg-background hover:bg-muted"
-                      )}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-              {matrixRootData.matrixIncompleteRowMode === "empty" && (
-                <div className="mt-2 flex items-center justify-between gap-3 border-t border-border/70 pt-2">
-                  <div>
-                    <p className="text-[10px] font-medium text-foreground">Fill empty slots</p>
-                    <p className="mt-0.5 text-[9px] leading-snug text-muted-foreground">
-                      Match the row color. Turn off to leave empty slots transparent.
-                    </p>
-                  </div>
-                  <Switch
-                    checked={matrixRootData.matrixEmptySlotFill !== false}
-                    onCheckedChange={(checked) => {
-                      pushHistory();
-                      updateNodeData(matrixRootNode.id, { matrixEmptySlotFill: checked });
-                    }}
-                    aria-label="Fill empty slots"
-                  />
-                </div>
-              )}
-            </div>
-            <div className="mb-2 rounded-md border border-border/70 bg-muted/35 p-2">
-              <p className="text-[10px] font-medium text-foreground">Text size</p>
-              <p className="mt-0.5 text-[9px] leading-snug text-muted-foreground">
-                One authored size for every Matrix cell.
-              </p>
-              <div className="mt-2">
-                <SliderControl
-                  value={firstMatrixFontSize}
-                  mixed={matrixFontSizeMixed}
-                  min={MIN_BOARD_FONT_SIZE}
-                  max={MAX_BOARD_FONT_SIZE}
-                  step={1}
-                  suffix="px"
-                  onChangeStart={pushHistory}
-                  onChange={setMatrixFontSize}
-                />
-              </div>
-            </div>
-            <div className="mb-2 flex items-center justify-between gap-3 rounded-md border border-border/70 bg-muted/35 p-2">
-              <div>
-                <p className="text-[10px] font-medium text-foreground">Auto-fit text</p>
-                <p className="mt-0.5 text-[9px] leading-snug text-muted-foreground">
-                  Off keeps the size above exact. On lets each cell grow or shrink its text independently.
-                </p>
-              </div>
-              <Switch
-                checked={matrixRootData.matrixFillCellLabels === true}
-                onCheckedChange={(checked) => {
-                  pushHistory();
-                  updateNodeData(matrixRootNode.id, {
-                    matrixFillCellLabels: checked ? true : undefined,
-                  });
-                  requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("vidya:apply-measured-layout", {
-                    detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
-                  })));
-                }}
-                aria-label="Auto-fit text in this Matrix"
-              />
-            </div>
-            <div>
-              <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                Branch direction
-              </p>
-              <p className="mb-1.5 text-[9px] leading-snug text-muted-foreground">
-                {selectedNode.id === matrixRootNode.id
-                  ? "Sets whether the child group sits right of or below the Matrix root."
-                  : "Sets whether this cell's child group sits to its right or below it."}
-              </p>
-              <div className="grid grid-cols-3 gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    pushHistory();
-                    updateNodeData(selectedNode.id, { matrixOrientation: "horizontal" });
-                    requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("vidya:apply-measured-layout", {
-                      detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
-                    })));
-                  }}
-                  className={cn(
-                    "flex items-center justify-center gap-1 rounded-md border px-1 py-1.5 text-[9px]",
-                    effectiveMatrixOrientation === "horizontal"
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "border-border hover:bg-muted"
-                  )}
-                >
-                  <ArrowRight className="h-3 w-3" /> Right
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    pushHistory();
-                    updateNodeData(selectedNode.id, { matrixOrientation: "vertical" });
-                    requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("vidya:apply-measured-layout", {
-                      detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
-                    })));
-                  }}
-                  className={cn(
-                    "flex items-center justify-center gap-1 rounded-md border px-1 py-1.5 text-[9px]",
-                    effectiveMatrixOrientation === "vertical"
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "border-border hover:bg-muted"
-                  )}
-                >
-                  <ArrowDown className="h-3 w-3" /> Down
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    pushHistory();
-                    updateNodeData(selectedNode.id, { matrixOrientation: undefined });
-                    requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("vidya:apply-measured-layout", {
-                      detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
-                    })));
-                  }}
-                  disabled={explicitMatrixOrientation === null}
-                  className="rounded-md border border-border px-1 py-1.5 text-[9px] disabled:opacity-50"
-                >
-                  Follow level
-                </button>
-              </div>
-            </div>
-
-            {childIds.length > 1 && (
-              <div>
-                <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                  Direct children
-                </p>
-                <p className="mb-1.5 text-[9px] leading-snug text-muted-foreground">
-                  Arrange siblings as a sideways row or vertical column without moving their parent.
-                </p>
-                <div className="grid grid-cols-3 gap-1">
-                  <button
-                    type="button"
-                    title="Place direct children side by side"
-                    onClick={() => {
-                      pushHistory();
-                      updateNodeData(selectedNode.id, { matrixChildFlow: "row" });
-                      requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("vidya:apply-measured-layout", {
-                        detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
-                      })));
-                    }}
-                    className={cn(
-                      "flex items-center justify-center gap-1 rounded-md border px-1 py-1.5 text-[9px]",
-                      effectiveMatrixChildFlow === "row"
-                        ? "border-primary bg-primary/10 text-primary"
-                        : "border-border hover:bg-muted"
-                    )}
-                  >
-                    <ArrowRight className="h-3 w-3" /> Row
-                  </button>
-                  <button
-                    type="button"
-                    title="Stack direct children vertically"
-                    onClick={() => {
-                      pushHistory();
-                      updateNodeData(selectedNode.id, { matrixChildFlow: "column" });
-                      requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("vidya:apply-measured-layout", {
-                        detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
-                      })));
-                    }}
-                    className={cn(
-                      "flex items-center justify-center gap-1 rounded-md border px-1 py-1.5 text-[9px]",
-                      effectiveMatrixChildFlow === "column"
-                        ? "border-primary bg-primary/10 text-primary"
-                        : "border-border hover:bg-muted"
-                    )}
-                  >
-                    <ArrowDown className="h-3 w-3" /> Column
-                  </button>
-                  <button
-                    type="button"
-                    title="Use the level default or automatic arrangement"
-                    onClick={() => {
-                      pushHistory();
-                      updateNodeData(selectedNode.id, { matrixChildFlow: undefined });
-                      requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("vidya:apply-measured-layout", {
-                        detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
-                      })));
-                    }}
-                    disabled={explicitMatrixChildFlow === null}
-                    className="rounded-md border border-border px-1 py-1.5 text-[9px] disabled:opacity-50"
-                  >
-                    Follow level
-                  </button>
-                </div>
-
-              </div>
-            )}
-
-            <div>
-              <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                {selectedNode.id === matrixRootNode.id ? "Header cell size" : "Selected cell dimensions"}
-              </p>
-              <p className="mb-1.5 text-[9px] leading-snug text-muted-foreground">
-                {selectedNode.id === matrixRootNode.id
-                  ? "Sets this Matrix header's exact height and preferred width. The header can still stretch across the body; Overall Matrix size below controls the whole table."
-                  : matrixTableSizeLocked
-                    ? "Minimum size is the smallest this cell may render. The exact rendered size below includes space redistributed by the locked Matrix."
-                    : "Minimum size is exact for a simple leaf cell. Aligned or merged cells can grow; the exact rendered size below is the box you see."}
-              </p>
-              {selectedNode.id !== matrixRootNode.id && (
-                <p className="mb-1 text-[9px] font-medium text-muted-foreground">
-                  Minimum size (editable)
-                </p>
-              )}
-              <div className="mb-1.5 grid grid-cols-2 gap-1.5">
-                <label className="space-y-1 text-[9px] font-medium text-muted-foreground">
+          singleNodeTab === hierarchyTab && <>
+            <PropertyGroup
+              label={selectedNode.id === matrixRootNode.id ? "Header cell size" : "Selected cell size"}
+              description="Set width and height or fit this cell to its content"
+              icon={ArrowLeftRight}
+              rememberKey="matrix-cell"
+              defaultOpen
+            >
+              <div className="mb-1.5 grid grid-cols-2 gap-2">
+                <label className="space-y-1 text-xs font-medium text-muted-foreground">
                   <span>{selectedNode.id === matrixRootNode.id ? "Width (px)" : "Min width (px)"}</span>
                   <ExactNumberField
                     label={selectedNode.id === matrixRootNode.id
@@ -6351,7 +6201,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                     onCommit={(value) => commitSelectedMatrixCellSize("width", value)}
                   />
                 </label>
-                <label className="space-y-1 text-[9px] font-medium text-muted-foreground">
+                <label className="space-y-1 text-xs font-medium text-muted-foreground">
                   <span>{selectedNode.id === matrixRootNode.id ? "Height (px)" : "Min height (px)"}</span>
                   <ExactNumberField
                     label={selectedNode.id === matrixRootNode.id
@@ -6365,181 +6215,353 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                 </label>
               </div>
               {selectedMatrixDimensions && (
-                <div className="mb-1.5 rounded-md border border-border bg-muted/30 px-2 py-1.5">
-                  <p className="text-[9px] font-medium text-muted-foreground">
-                    Current rendered size
-                  </p>
-                  <p className="text-[11px] font-semibold text-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-1 rounded-md bg-muted/50 px-2 py-1.5 text-xs">
+                  <span className="text-muted-foreground">On canvas</span>
+                  <span className="font-medium tabular-nums">
                     {Math.round(selectedMatrixDimensions.width * 10) / 10}
                     {" × "}
                     {Math.round(selectedMatrixDimensions.height * 10) / 10}px
-                  </p>
-                  <p className="text-[8px] leading-snug text-muted-foreground">
-                    Exact box size currently visible on the canvas.
-                  </p>
+                  </span>
                 </div>
               )}
+              <p className="text-xs text-muted-foreground">
+                {selectedNode.id === matrixRootNode.id
+                  ? "The header can stretch across the matrix. Its height stays fixed."
+                  : matrixTableSizeLocked
+                    ? "The matrix is locked. Extra space is shared between cells."
+                    : "Aligned and merged cells can grow beyond these minimums."}
+              </p>
               <div className="grid grid-cols-2 gap-1">
                 <button
                   type="button"
-                  onClick={() => commitSelectedMatrixCellSize("height", undefined)}
-                  className="flex items-center justify-center gap-1 rounded-md border border-border px-1 py-1.5 text-[9px] hover:bg-muted disabled:cursor-not-allowed disabled:opacity-45"
+                  onClick={() => commitSelectedMatrixCellSize("width", undefined)}
+                  className="flex items-center justify-center gap-1 rounded-md border border-border px-1 py-1.5 text-xs hover:bg-muted disabled:cursor-not-allowed disabled:opacity-45"
                 >
-                  <Rows3 className="h-3 w-3" /> Auto cell height
+                  <ArrowLeftRight className="h-3 w-3" /> Auto cell width
                 </button>
                 <button
                   type="button"
-                  onClick={() => commitSelectedMatrixCellSize("width", undefined)}
-                  className="flex items-center justify-center gap-1 rounded-md border border-border px-1 py-1.5 text-[9px] hover:bg-muted disabled:cursor-not-allowed disabled:opacity-45"
+                  onClick={() => commitSelectedMatrixCellSize("height", undefined)}
+                  className="flex items-center justify-center gap-1 rounded-md border border-border px-1 py-1.5 text-xs hover:bg-muted disabled:cursor-not-allowed disabled:opacity-45"
                 >
-                  <ArrowLeftRight className="h-3 w-3" /> Auto cell width
+                  <Rows3 className="h-3 w-3" /> Auto cell height
                 </button>
               </div>
               {(matrixHeightOverrideCount > 1 || matrixWidthOverrideCount > 1) && (
                 <div className="mt-1.5 grid grid-cols-2 gap-1">
                   <button
                     type="button"
-                    disabled={matrixHeightOverrideCount === 0}
-                    onClick={() => resetSelectedMatrixBranchSize("height")}
-                    className="rounded-md border border-border px-1 py-1.5 text-[9px] hover:bg-muted disabled:opacity-45"
-                  >
-                    Auto branch heights ({matrixHeightOverrideCount})
-                  </button>
-                  <button
-                    type="button"
                     disabled={matrixWidthOverrideCount === 0}
                     onClick={() => resetSelectedMatrixBranchSize("width")}
-                    className="rounded-md border border-border px-1 py-1.5 text-[9px] hover:bg-muted disabled:opacity-45"
+                    className="rounded-md border border-border px-1 py-1.5 text-xs hover:bg-muted disabled:opacity-45"
                   >
                     Auto branch widths ({matrixWidthOverrideCount})
                   </button>
+                  <button
+                    type="button"
+                    disabled={matrixHeightOverrideCount === 0}
+                    onClick={() => resetSelectedMatrixBranchSize("height")}
+                    className="rounded-md border border-border px-1 py-1.5 text-xs hover:bg-muted disabled:opacity-45"
+                  >
+                    Auto branch heights ({matrixHeightOverrideCount})
+                  </button>
                 </div>
               )}
-            </div>
+            </PropertyGroup>
 
-                <div>
-                  <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Overall Matrix size</p>
-                  <div className="mb-2 grid grid-cols-2 gap-1">
-                    <Button size="sm" variant="outline" onClick={() => {
-                      matrixDimensionsClipboard = copyMatrixDimensions(matrixRootNode.id, hierarchy, nodes);
-                      setCopiedMatrixDimensions(matrixDimensionsClipboard);
-                      toast.success("Matrix dimensions copied. Select another Matrix and apply dimensions.");
-                    }}>Copy dimensions</Button>
-                    <Button size="sm" variant="outline" disabled={!copiedMatrixDimensions} onClick={() => {
-                      if (!copiedMatrixDimensions) return;
-                      const next = applyMatrixDimensions(copiedMatrixDimensions, matrixRootNode.id, hierarchy, nodes);
-                      if (!next) {
-                        toast.error("Choose a Matrix with the same number and arrangement of cells.");
-                        return;
-                      }
-                      pushHistory();
-                      useCanvasStore.getState().setNodes(next);
-                      useCanvasStore.getState().scheduleMatrixReflow(matrixRootNode.id);
-                      toast.success("Applied Matrix dimensions. Text and colors are unchanged.");
-                    }}>Apply dimensions</Button>
-                  </div>
-                  <p className="mb-2 text-[9px] text-muted-foreground">Copies visible header/cell sizes and arrangement to a matching Matrix, keeping its text and formatting. Locks the copied outer size.</p>
-                  <p className="mb-1.5 text-[9px] leading-snug text-muted-foreground">
-                    {matrixTableSizeLocked
-                      ? "Locked at this outer size. Resizing a child or grandchild redistributes space inside the Matrix without changing its boundary."
-                      : "Set an exact outer size, or lock the current size before resizing cells. Without the lock, an exact cell size returns only the conflicting overall dimension to Auto."}
-                  </p>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <label className="space-y-1 text-[9px] font-medium text-muted-foreground">
-                      <span>Width (px)</span>
-                      <ExactNumberField
-                        label="Overall Matrix width"
-                        value={matrixTableWidth}
-                        min={160}
-                        onCommit={(value) => {
-                          pushHistory();
-                          updateNodeData(matrixRootNode.id, { matrixTableWidthOverride: value });
-                        }}
-                      />
-                    </label>
-                    <label className="space-y-1 text-[9px] font-medium text-muted-foreground">
-                      <span>Height (px)</span>
-                      <ExactNumberField
-                        label="Overall Matrix height"
-                        value={matrixTableHeight}
-                        min={100}
-                        onCommit={(value) => {
-                          pushHistory();
-                          updateNodeData(matrixRootNode.id, { matrixTableHeightOverride: value });
-                        }}
-                      />
-                    </label>
-                  </div>
-                  <div className="mt-1.5 grid grid-cols-2 gap-1">
-                    <Button
-                      type="button"
-                      variant={matrixTableSizeLocked ? "secondary" : "outline"}
-                      size="sm"
-                      className="h-7 gap-1 px-1 text-[9px]"
-                      aria-pressed={matrixTableSizeLocked}
-                      title={matrixTableSizeLocked
-                        ? "Allow later cell resizing to change the overall Matrix size"
-                        : "Keep the current overall width and height while redistributing space between cells"}
-                      onClick={() => {
-                        pushHistory();
-                        updateNodeData(matrixRootNode.id, matrixTableSizeLocked
-                          ? { matrixTableSizeLocked: undefined }
-                          : {
-                              matrixTableSizeLocked: true,
-                              matrixTableWidthOverride: matrixTableWidth,
-                              matrixTableHeightOverride: matrixTableHeight,
-                            });
-                      }}
-                    >
-                      {matrixTableSizeLocked
-                        ? <Unlock className="h-3 w-3" />
-                        : <Lock className="h-3 w-3" />}
-                      {matrixTableSizeLocked ? "Unlock size" : "Lock current size"}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-7 px-1 text-[9px]"
-                      onClick={() => {
-                        pushHistory();
-                        updateNodeData(matrixRootNode.id, {
-                          matrixTableSizeLocked: undefined,
-                          matrixTableWidthOverride: undefined,
-                          matrixTableHeightOverride: undefined,
-                        });
-                      }}
-                    >
-                      Auto overall size
-                    </Button>
-                  </div>
-                  <div className="mt-1.5 grid grid-cols-2 gap-1">
-                    {(["width", "height"] as const).map(axis => (
-                      <Button key={axis} size="sm" variant="outline" onClick={() => {
-                        pushHistory();
-                        useCanvasStore.getState().setNodes(resetMatrixDimensions(matrixRootNode.id, hierarchy, nodes, axis));
-                        useCanvasStore.getState().scheduleMatrixReflow(matrixRootNode.id);
-                      }}>Auto Matrix {axis === "width" ? "widths" : "heights"}</Button>
-                    ))}
-                  </div>
-                  <p className="mt-1 text-[9px] text-muted-foreground">Auto Matrix clears all saved cell sizes and the overall size on that axis. Automatic sizing follows text, font size, density, and wrapping, so different content can need different space.</p>
-                </div>
-                <div>
-                  <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Density</p>
+            <PropertyGroup label="Selected branch" icon={Share2} rememberKey="matrix-branch"
+              description={childIds.length ? "Child position, spacing and group border" : "Set the position of future children"}>
+              <div>
+                <p className="mb-1.5 text-xs font-medium">Place children</p>
                 <div className="grid grid-cols-3 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      pushHistory();
+                      updateNodeData(selectedNode.id, { matrixOrientation: "horizontal" });
+                      requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("vidya:apply-measured-layout", {
+                        detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
+                      })));
+                    }}
+                    aria-pressed={effectiveMatrixOrientation === "horizontal"}
+                    className={cn(
+                      "flex items-center justify-center gap-1 rounded-md border px-1 py-1.5 text-xs",
+                      effectiveMatrixOrientation === "horizontal"
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-border hover:bg-muted"
+                    )}
+                  >
+                    <ArrowRight className="h-3 w-3" /> Right
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      pushHistory();
+                      updateNodeData(selectedNode.id, { matrixOrientation: "vertical" });
+                      requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("vidya:apply-measured-layout", {
+                        detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
+                      })));
+                    }}
+                    aria-pressed={effectiveMatrixOrientation === "vertical"}
+                    className={cn(
+                      "flex items-center justify-center gap-1 rounded-md border px-1 py-1.5 text-xs",
+                      effectiveMatrixOrientation === "vertical"
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-border hover:bg-muted"
+                    )}
+                  >
+                    <ArrowDown className="h-3 w-3" /> Down
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      pushHistory();
+                      updateNodeData(selectedNode.id, { matrixOrientation: undefined });
+                      requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("vidya:apply-measured-layout", {
+                        detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
+                      })));
+                    }}
+                    disabled={explicitMatrixOrientation === null}
+                    className="rounded-md border border-border px-1 py-1.5 text-xs disabled:opacity-50"
+                  >
+                    Follow level
+                  </button>
+                </div>
+              </div>
+              {childIds.length > 1 && (
+                <div>
+                  <p className="mb-1.5 text-xs font-medium">Arrange children</p>
+                  <div className="grid grid-cols-3 gap-1">
+                    <button
+                      type="button"
+                      title="Place direct children side by side"
+                      onClick={() => {
+                        pushHistory();
+                        updateNodeData(selectedNode.id, { matrixChildFlow: "row" });
+                        requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("vidya:apply-measured-layout", {
+                          detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
+                        })));
+                      }}
+                      aria-pressed={effectiveMatrixChildFlow === "row"}
+                      className={cn(
+                        "flex items-center justify-center gap-1 rounded-md border px-1 py-1.5 text-xs",
+                        effectiveMatrixChildFlow === "row"
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-border hover:bg-muted"
+                      )}
+                    >
+                      <ArrowRight className="h-3 w-3" /> Row
+                    </button>
+                    <button
+                      type="button"
+                      title="Stack direct children vertically"
+                      onClick={() => {
+                        pushHistory();
+                        updateNodeData(selectedNode.id, { matrixChildFlow: "column" });
+                        requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("vidya:apply-measured-layout", {
+                          detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
+                        })));
+                      }}
+                      aria-pressed={effectiveMatrixChildFlow === "column"}
+                      className={cn(
+                        "flex items-center justify-center gap-1 rounded-md border px-1 py-1.5 text-xs",
+                        effectiveMatrixChildFlow === "column"
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-border hover:bg-muted"
+                      )}
+                    >
+                      <ArrowDown className="h-3 w-3" /> Column
+                    </button>
+                    <button
+                      type="button"
+                      title="Use the level default or automatic arrangement"
+                      onClick={() => {
+                        pushHistory();
+                        updateNodeData(selectedNode.id, { matrixChildFlow: undefined });
+                        requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("vidya:apply-measured-layout", {
+                          detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
+                        })));
+                      }}
+                      disabled={explicitMatrixChildFlow === null}
+                      className="rounded-md border border-border px-1 py-1.5 text-xs disabled:opacity-50"
+                    >
+                      Follow level
+                    </button>
+                  </div>
+                </div>
+              )}
+              {childIds.length > 0 && (
+                <MatrixGroupControls rootId={matrixRootNode.id} parentId={selectedNode.id} />
+              )}
+            </PropertyGroup>
+
+            <PropertyGroup label="Matrix table size" icon={Maximize2} rememberKey="matrix-size"
+              description="Resize, lock or copy dimensions">
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-1 text-xs font-medium text-muted-foreground">
+                  <span>Width (px)</span>
+                  <ExactNumberField
+                    label="Overall Matrix width"
+                    value={matrixTableWidth}
+                    min={160}
+                    onCommit={(value) => {
+                      pushHistory();
+                      updateNodeData(matrixRootNode.id, { matrixTableWidthOverride: value });
+                    }}
+                  />
+                </label>
+                <label className="space-y-1 text-xs font-medium text-muted-foreground">
+                  <span>Height (px)</span>
+                  <ExactNumberField
+                    label="Overall Matrix height"
+                    value={matrixTableHeight}
+                    min={100}
+                    onCommit={(value) => {
+                      pushHistory();
+                      updateNodeData(matrixRootNode.id, { matrixTableHeightOverride: value });
+                    }}
+                  />
+                </label>
+              </div>
+              <div className="mt-1.5 grid grid-cols-2 gap-1">
+                <Button
+                  type="button"
+                  variant={matrixTableSizeLocked ? "secondary" : "outline"}
+                  size="sm"
+                  className="h-auto min-h-8 whitespace-normal gap-1 px-1 text-xs"
+                  aria-pressed={matrixTableSizeLocked}
+                  title={matrixTableSizeLocked
+                    ? "Allow later cell resizing to change the overall Matrix size"
+                    : "Keep the current overall width and height while redistributing space between cells"}
+                  onClick={() => {
+                    pushHistory();
+                    updateNodeData(matrixRootNode.id, matrixTableSizeLocked
+                      ? { matrixTableSizeLocked: undefined }
+                      : {
+                          matrixTableSizeLocked: true,
+                          matrixTableWidthOverride: matrixTableWidth,
+                          matrixTableHeightOverride: matrixTableHeight,
+                        });
+                  }}
+                >
+                  {matrixTableSizeLocked
+                    ? <Unlock className="h-3 w-3" />
+                    : <Lock className="h-3 w-3" />}
+                  {matrixTableSizeLocked ? "Unlock size" : "Lock current size"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-auto min-h-8 whitespace-normal px-1 text-xs"
+                  onClick={() => {
+                    pushHistory();
+                    updateNodeData(matrixRootNode.id, {
+                      matrixTableSizeLocked: undefined,
+                      matrixTableWidthOverride: undefined,
+                      matrixTableHeightOverride: undefined,
+                    });
+                  }}
+                >
+                  Auto overall size
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {matrixTableSizeLocked
+                  ? "Resizing cells redistributes space within the locked dimensions."
+                  : "Lock the size to keep the same outer dimensions when resizing cells."}
+              </p>
+              <div className="space-y-2 border-t pt-3">
+                <p className="text-xs font-medium">Copy sizes and arrangement</p>
+                <p className="text-xs text-muted-foreground">Apply to a matching matrix to lock its size. Text and colors stay the same.</p>
+                <div className="mb-2 grid grid-cols-2 gap-1">
+                  <Button size="sm" variant="outline" className="h-auto min-h-8 whitespace-normal px-1" onClick={() => {
+                    matrixDimensionsClipboard = copyMatrixDimensions(matrixRootNode.id, hierarchy, nodes);
+                    setCopiedMatrixDimensions(matrixDimensionsClipboard);
+                    toast.success("Dimensions copied. Select another matrix to apply them.", { position: "bottom-center" });
+                  }}>Copy dimensions</Button>
+                  <Button size="sm" variant="outline" className="h-auto min-h-8 whitespace-normal px-1" disabled={!copiedMatrixDimensions} onClick={() => {
+                    if (!copiedMatrixDimensions) return;
+                    const next = applyMatrixDimensions(copiedMatrixDimensions, matrixRootNode.id, hierarchy, nodes);
+                    if (!next) {
+                      toast.error("Choose a matrix with the same number and arrangement of cells.", { position: "bottom-center" });
+                      return;
+                    }
+                    pushHistory();
+                    useCanvasStore.getState().setNodes(next);
+                    useCanvasStore.getState().scheduleMatrixReflow(matrixRootNode.id);
+                    toast.success("Dimensions applied. Text and colors are unchanged.", { position: "bottom-center" });
+                  }}>Apply dimensions</Button>
+                </div>
+              </div>
+              <div className="space-y-2 border-t pt-3">
+                <p className="text-xs font-medium">Reset all sizes</p>
+                <p className="text-xs text-muted-foreground">Clear saved sizes for all cells and the matrix along one axis.</p>
+                <div className="mt-1.5 grid grid-cols-2 gap-1">
+                  {(["width", "height"] as const).map(axis => (
+                    <Button key={axis} size="sm" variant="outline" className="h-auto min-h-8 whitespace-normal px-1" onClick={() => {
+                      pushHistory();
+                      useCanvasStore.getState().setNodes(resetMatrixDimensions(matrixRootNode.id, hierarchy, nodes, axis));
+                      useCanvasStore.getState().scheduleMatrixReflow(matrixRootNode.id);
+                    }}>Auto Matrix {axis === "width" ? "widths" : "heights"}</Button>
+                  ))}
+                </div>
+              </div>
+            </PropertyGroup>
+
+            <PropertyGroup label="Matrix borders" icon={Palette} rememberKey="matrix-borders"
+              description="Outline, cell lines, border color and groups">
+              <label className="flex items-center justify-between gap-3 text-xs">
+                Overall border
+                <Switch
+                  checked={matrixRootData.matrixOuterBorderVisible !== false}
+                  onCheckedChange={(checked) => {
+                    pushHistory();
+                    updateNodeData(matrixRootNode.id, {
+                      matrixOuterBorderVisible: checked ? undefined : false,
+                    });
+                    requestMatrixReflow(matrixRootNode.id);
+                  }}
+                  aria-label="Show overall Matrix border"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-3 text-xs">
+                Cell divisions
+                <Switch
+                  checked={matrixRootData.matrixGridVisible !== false}
+                  onCheckedChange={(checked) => {
+                    pushHistory();
+                    updateNodeData(matrixRootNode.id, {
+                      matrixGridVisible: checked ? undefined : false,
+                    });
+                    requestMatrixReflow(matrixRootNode.id);
+                  }}
+                  aria-label="Show Matrix cell divisions"
+                />
+              </label>
+              <MatrixBorderControls rootId={matrixRootNode.id} />
+            </PropertyGroup>
+
+            <PropertyGroup label="Rows & spacing" icon={Rows3} rememberKey="matrix-rows"
+              description="Density, wrapping and incomplete rows">
+              <div>
+                <p className="mb-1.5 text-xs font-medium">Density</p>
+                <div className="flex flex-wrap gap-1">
                   {(["compact", "comfortable", "presentation"] as const).map((density) => (
                     <button
                       key={density}
                       type="button"
+                      aria-pressed={(matrixRootData.matrixDensity ?? "comfortable") === density}
                       onClick={() => {
+                        pushHistory();
                         updateNodeData(matrixRootNode.id, { matrixDensity: density, matrixDensityUserSet: true });
                         requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("vidya:apply-measured-layout", {
                           detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
                         })));
                       }}
                       className={cn(
-                        "rounded-md border px-1 py-1.5 text-[9px] capitalize",
-                        ((((matrixRootNode.data ?? {}) as Record<string, unknown>).matrixDensity as string) ?? "comfortable") === density
+                        "flex-1 rounded-md border px-1 py-1.5 text-xs capitalize",
+                        (matrixRootData.matrixDensity ?? "comfortable") === density
                           ? "border-primary bg-primary/10 text-primary"
                           : "border-border hover:bg-muted"
                       )}
@@ -6548,52 +6570,171 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                     </button>
                   ))}
                 </div>
+              </div>
+              <div className="space-y-1">
+                <label className="flex items-center justify-between gap-3 text-xs">
+                  Wrap short cells
+                  <Switch
+                    checked={matrixRootData.matrixPackCompactGroups === true}
+                    onCheckedChange={(checked) => {
+                      pushHistory();
+                      updateNodeData(matrixRootNode.id, {
+                        matrixPackCompactGroups: checked ? true : undefined,
+                      });
+                      requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("vidya:apply-measured-layout", {
+                        detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
+                      })));
+                    }}
+                    aria-label="Pack compact terminal groups in this Matrix"
+                  />
+                </label>
+                <p className="text-xs text-muted-foreground">Balance short cells without children across multiple rows.</p>
+              </div>
+              <div>
+                <p className="text-xs font-medium">Incomplete rows</p>
+                <p className="mt-1 text-xs text-muted-foreground">Stretch the last cell or leave empty spaces at the end.</p>
+                <div className="mt-1.5 grid grid-cols-2 gap-1">
+                  {([
+                    ["stretch", "Stretch cells"],
+                    ["empty", "Empty slots"],
+                  ] as const).map(([mode, label]) => {
+                    const active = (matrixRootData.matrixIncompleteRowMode ?? "stretch") === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          pushHistory();
+                          updateNodeData(matrixRootNode.id, {
+                            matrixIncompleteRowMode: mode === "stretch" ? undefined : "empty",
+                          });
+                          requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("vidya:apply-measured-layout", {
+                            detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
+                          })));
+                        }}
+                        className={cn(
+                          "rounded-md border px-1 py-1.5 text-xs",
+                          active
+                            ? "border-primary bg-primary/10 text-primary"
+                            : "border-border bg-background hover:bg-muted"
+                        )}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
                 </div>
-            <div className="grid grid-cols-3 gap-1">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 gap-1 px-1 text-[9px]"
-                onClick={() => requestMatrixReflow(matrixRootNode.id)}
-              >
-                <RefreshCw className="h-3 w-3" />
-                Reflow
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 gap-1 px-1 text-[9px]"
-                onClick={() => window.dispatchEvent(new CustomEvent("vidya:fitview", {
-                  detail: {
-                    nodeIds: matrixBranchIds,
-                    mode: "matrix",
-                    rootId: matrixRootNode.id,
-                    forceFit: true,
-                  },
-                }))}
-              >
-                <Maximize2 className="h-3 w-3" />
-                Fit
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 gap-1 px-1 text-[9px]"
-                onClick={() => {
-                  applyLayout("freeForm", matrixRootNode.id);
-                  toast.success("Converted Matrix to Free Form.", {
-                    action: { label: "Undo", onClick: () => useCanvasStore.getState().undo() },
-                  });
-                }}
-              >
-                <Ungroup className="h-3 w-3" />
-                Free
-              </Button>
-            </div>
-          </Section>
+                {matrixRootData.matrixIncompleteRowMode === "empty" && (
+                  <div className="mt-2 flex items-center justify-between gap-3 border-t border-border/70 pt-2">
+                    <div>
+                      <p className="text-xs font-medium text-foreground">Fill empty slots</p>
+                      <p className="mt-0.5 text-xs leading-snug text-muted-foreground">
+                        Match the row color. Turn off to leave empty slots transparent.
+                      </p>
+                    </div>
+                    <Switch
+                      checked={matrixRootData.matrixEmptySlotFill !== false}
+                      onCheckedChange={(checked) => {
+                        pushHistory();
+                        updateNodeData(matrixRootNode.id, { matrixEmptySlotFill: checked });
+                      }}
+                      aria-label="Fill empty slots"
+                    />
+                  </div>
+                )}
+              </div>
+            </PropertyGroup>
+
+            <PropertyGroup label="Matrix text size" icon={FileType2} rememberKey="matrix-text"
+              description="One size for all cells or fit each cell separately">
+              <div>
+                <p className="mb-2 text-xs font-medium">Text size across all cells</p>
+                <SliderControl
+                  value={firstMatrixFontSize}
+                  mixed={matrixFontSizeMixed}
+                  min={MIN_BOARD_FONT_SIZE}
+                  max={MAX_BOARD_FONT_SIZE}
+                  step={1}
+                  suffix="px"
+                  onChangeStart={pushHistory}
+                  onChange={setMatrixFontSize}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="flex items-center justify-between gap-3 text-xs">
+                  Auto-fit text
+                  <Switch
+                    checked={matrixRootData.matrixFillCellLabels === true}
+                    onCheckedChange={(checked) => {
+                      pushHistory();
+                      updateNodeData(matrixRootNode.id, {
+                        matrixFillCellLabels: checked ? true : undefined,
+                      });
+                      requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("vidya:apply-measured-layout", {
+                        detail: { mode: "matrix", rootId: matrixRootNode.id, nodeIds: matrixBranchIds },
+                      })));
+                    }}
+                    aria-label="Auto-fit text in this Matrix"
+                  />
+                </label>
+                <p className="text-xs text-muted-foreground">Allow text to grow or shrink in each cell.</p>
+              </div>
+            </PropertyGroup>
+
+            <MatrixLevelLayoutControls rootId={matrixRootNode.id} />
+
+            <PropertyGroup label="Layout tools" icon={RefreshCw} rememberKey="matrix-tools"
+              description="Reflow, fit in view or convert to free form">
+              <div className="grid grid-cols-2 gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-auto min-h-8 whitespace-normal gap-1 px-1 text-xs"
+                  onClick={() => requestMatrixReflow(matrixRootNode.id)}
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  Reflow
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-auto min-h-8 whitespace-normal gap-1 px-1 text-xs"
+                  onClick={() => window.dispatchEvent(new CustomEvent("vidya:fitview", {
+                    detail: {
+                      nodeIds: matrixBranchIds,
+                      mode: "matrix",
+                      rootId: matrixRootNode.id,
+                      forceFit: true,
+                    },
+                  }))}
+                >
+                  <Maximize2 className="h-3 w-3" />
+                  Fit in view
+                </Button>
+              </div>
+              <div className="space-y-2 border-t pt-3">
+                <p className="text-xs text-muted-foreground">Convert to free form to move objects independently and stop automatic layout.</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-full h-auto min-h-8 whitespace-normal gap-1 px-1 text-xs"
+                  onClick={() => {
+                    applyLayout("freeForm", matrixRootNode.id);
+                    toast.success("Converted Matrix to Free Form.", {
+                      action: { label: "Undo", onClick: () => useCanvasStore.getState().undo() },
+                    });
+                  }}
+                >
+                  <Ungroup className="h-3 w-3" />
+                  Convert to free form
+                </Button>
+              </div>
+            </PropertyGroup>
+          </>
         )}
 
         {listRootNode && (
@@ -7079,112 +7220,13 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
           </Section>
         )}
 
-        {/* ── Fill ── */}
-        {capabilities.surface && !isEditableFrame && !isRadialLayoutSector && (
-          <Section label="Fill" visible={singleNodeTab === "style"}>
-            {matrixRootNode && selectedNode.id !== matrixRootNode.id && (
-              <div>
-                <Label htmlFor="matrix-fill-scope" className="text-[10px]">Apply color to</Label>
-                <select
-                  id="matrix-fill-scope"
-                  className="mt-1 h-8 w-full rounded-md border border-border bg-background px-2 text-[10px]"
-                  value={d.layoutFillScope === "cell" ? "cell" : "branch"}
-                  onChange={(event) => setField("layoutFillScope", event.target.value)}
-                >
-                  <option value="cell">This cell only</option>
-                  <option value="branch">This cell and children</option>
-                </select>
-                <p className="mt-1 text-[9px] text-muted-foreground">Choose This cell only to color the selected parent independently.</p>
-              </div>
-            )}
-            {matrixRootNode && selectedNode.id === matrixRootNode.id && (
-              <p className="text-[9px] text-muted-foreground">This fill changes only the parent / root cell.</p>
-            )}
-            <ColorSwatchPicker
-              value={resolveFillSourceColor(d) ?? ""}
-              onChange={(v) => setField("fillColor", v || undefined)}
-              onClear={() => setField("fillColor", undefined)}
-            />
-            <div className={cn(
-              "grid gap-1.5",
-              matrixRootNode && parentNode ? "grid-cols-2" : "grid-cols-1"
-            )}>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 gap-1.5 text-[10px]"
-                disabled={!borderMatchedFillColor(resolveBorderColor(d))}
-                title="Set the fill to a lighter shade of the border"
-                onClick={() => syncSelectedFillToBorder([selectedNode])}
-              >
-                <RefreshCw className="h-3 w-3" />
-                Match border
-              </Button>
-              {matrixRootNode && parentNode && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-7 gap-1.5 text-[10px]"
-                  disabled={d.layoutAutoFill !== false}
-                  title="Remove this fill override and restore the automatic branch color and depth shade"
-                  onClick={() => setField("layoutAutoFill", undefined)}
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  Use auto shade
-                </Button>
-              )}
-            </div>
-            {matrixRootNode && selectedMatrixDescendantNodes.length > 0 && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 w-full gap-1.5 text-[10px]"
-                disabled={matrixDescendantFillOverrideCount === 0}
-                title="Clear manual fills below this parent and restore automatic branch colors and depth shades"
-                onClick={() => {
-                  const resetCount = resetMatrixDescendantFillOverrides(selectedNode.id);
-                  if (resetCount > 0) {
-                    toast.success(`Restored automatic Matrix colors for ${resetCount} descendant${resetCount === 1 ? "" : "s"}.`);
-                  }
-                }}
-              >
-                <RotateCcw className="h-3 w-3" />
-                Reset auto colors
-                {matrixDescendantFillOverrideCount > 0 ? ` (${matrixDescendantFillOverrideCount})` : ""}
-              </Button>
-            )}
-            <div>
-              <div className="mb-1 flex items-center justify-between">
-                <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Opacity</p>
-              </div>
-              <SliderControl
-                value={Math.round(resolveEffectiveFillOpacity(d) * 100)}
-                onChange={(value) => setField("fillOpacity", value / 100)}
-                suffix="%"
-              />
-            </div>
-          </Section>
-        )}
 
-        {supportsSurfaceEffects(selectedNode) && !isRadialLayoutSector && (
-          <Section label="Effects" visible={singleNodeTab === "style"}>
-            <SurfaceEffectsControl data={[d]} onChange={makePatch => {
-              pushHistory();
-              const current = useCanvasStore.getState().nodes.find(node => node.id === selectedNode.id);
-              if (current) updateNodeData(selectedNode.id, makePatch(current.data));
-            }} />
-          </Section>
-        )}
-
-        {supportsIndividualDimensions && (
+        {supportsIndividualDimensions && !(embedded && matrixRootNode && dimensionsTab === hierarchyTab) && (
           <Section label="Dimensions" visible={singleNodeTab === dimensionsTab} defaultOpen>
             <p className="text-[9px] leading-relaxed text-muted-foreground">
               {matrixRootNode
                 ? "Set this Matrix item's minimum dimensions. Simple cells use them exactly; aligned or merged cells may grow."
-                : "Enter the exact box dimensions. This switches the item to a fixed size and reflows its structured layout when needed."}
+                : "Changing either value sets a fixed size in pixels."}
             </p>
             <div className="grid grid-cols-2 gap-2">
               <label className="space-y-1">
@@ -7411,57 +7453,12 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
           </Section>
         )}
 
-            {supportsShapePadding(selectedNode) && !radialChart?.enabled && (
-              <Section label="Shape padding" flat visible={singleNodeTab === "shape"} defaultOpen>
-                <div className="mb-1 flex items-center justify-between gap-2">
-                  <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                    Shape padding
-                  </p>
-                  <div className="flex items-center gap-1">
-                    {allShapeNodes.length > 1 && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="h-6 px-2 text-[9px]"
-                        onClick={() => updateShapePadding(allShapeNodes, shapeTextPadding)}
-                      >
-                        All text boxes
-                      </Button>
-                    )}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-6 px-2 text-[9px]"
-                      onClick={() => setField("textPadding", undefined)}
-                    >
-                      Reset
-                    </Button>
-                  </div>
-                </div>
-                <ThicknessControl
-                  value={shapeTextPadding}
-                  min={0}
-                  max={shapeTextPaddingMax}
-                  step={1}
-                  onChangeStart={pushHistory}
-                  onChange={(value) => updateNodeData(selectedNode.id, { textPadding: value })}
-                />
-                <p className="mt-1 text-[9px] leading-snug text-muted-foreground">
-                  Space inside the shape, between its border and text, on all four sides.
-                </p>
-              </Section>
-            )}
-
-
-
         {/* Matrix cells of any node type can be converted to an authored shape. */}
         {canChooseShapeType && !isRadialLayoutSector && (
           <Section label="Shape type" visible={singleNodeTab === (supportsShapePadding(selectedNode) ? "shape" : embedded ? (specificLabel ? "specific" : "layout") : "shape")} defaultOpen>
             <div className="grid grid-cols-3 gap-1">
               {SHAPE_TYPES.map(({ label, value }) => (
-                <button key={value}
+                <button key={value} aria-pressed={d.shapeType === value}
                   onClick={() => {
                     convertNode(selectedNode.id, "shape", {
                       shapeType: value,
@@ -7471,8 +7468,9 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
                       ...(value === "flower" && { petalCount: (d.petalCount as number | undefined) ?? 8 }),
                     });
                   }}
-                  className={cn("rounded-lg border px-1 py-1.5 text-[10px] text-center hover:bg-muted",
+                  className={cn("flex items-center gap-1.5 rounded-md border px-1.5 py-2 text-[11px] hover:bg-muted [&>svg]:size-4 [&>svg]:shrink-0",
                     d.shapeType === value ? "border-primary bg-primary/10 text-primary font-medium" : "border-border")}>
+                  {FLOWCHART_SHAPES.find(shape => shape.variant === value)?.icon}
                   {label}
                 </button>
               ))}
@@ -7492,13 +7490,56 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
           </Section>
         )}
 
+        {supportsShapePadding(selectedNode) && !radialChart?.enabled && (
+          <Section label="Shape padding" flat visible={singleNodeTab === "shape"} defaultOpen>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                Shape padding
+              </p>
+              <div className="flex items-center gap-1">
+                {allShapeNodes.length > 1 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-2 text-[9px]"
+                    onClick={() => updateShapePadding(allShapeNodes, shapeTextPadding)}
+                  >
+                    All text boxes
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 px-2 text-[9px]"
+                  onClick={() => setField("textPadding", undefined)}
+                >
+                  Reset
+                </Button>
+              </div>
+            </div>
+            <ThicknessControl
+              value={shapeTextPadding}
+              min={0}
+              max={shapeTextPaddingMax}
+              step={1}
+              onChangeStart={pushHistory}
+              onChange={(value) => updateNodeData(selectedNode.id, { textPadding: value })}
+            />
+            <p className="mt-1 text-[9px] leading-snug text-muted-foreground">
+              Space inside the shape, between its border and text, on all four sides.
+            </p>
+          </Section>
+        )}
+
         {supportsObjectRotation(nodeType, d) && !isRadialLayoutSector && (
           <Section
-            label="Transform"
+            label="Object rotation"
+            defaultOpen
             visible={singleNodeTab === (embedded ? "layout" : isShapeNode ? "shape" : "layout")}
           >
             <div>
-              <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Object rotation</p>
               <SliderControl
                 value={resolveObjectRotation(nodeType, d)}
                 min={-180}
@@ -7514,7 +7555,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
         )}
 
         {isShapeNode && !isRadialLayoutSector && (
-          <Section label="Concentric" visible={singleNodeTab === (supportsShapePadding(selectedNode) ? "shape" : embedded ? (specificLabel ? "specific" : "layout") : "shape")} defaultOpen>
+          <Section label="Concentric" visible={singleNodeTab === (supportsShapePadding(selectedNode) ? "shape" : embedded ? (specificLabel ? "specific" : "layout") : "shape")}>
             <div className="flex items-center justify-between rounded-lg border border-border px-2 py-1.5">
               <span className="text-[10px] text-muted-foreground">{concentricLayers.length} inner shapes</span>
               <Button
@@ -7633,7 +7674,7 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
         )}
 
         {isShapeNode && !isRadialLayoutSector && (
-          <Section label="Split chart" visible={singleNodeTab === (supportsShapePadding(selectedNode) ? "shape" : embedded ? (specificLabel ? "specific" : "layout") : "shape")} defaultOpen>
+          <Section label="Split chart" visible={singleNodeTab === (supportsShapePadding(selectedNode) ? "shape" : embedded ? (specificLabel ? "specific" : "layout") : "shape")}>
             <div className="flex items-center justify-between rounded-lg border border-border px-2 py-1.5">
               <Label className="text-xs">Radial split</Label>
               <Switch
@@ -7964,81 +8005,33 @@ export function CanvasInspector({ compact = false, initialTab = "style", boardOn
           </Section>
         )}
 
-        {/* ── Border ── */}
-        {matrixRootNode && (
-          <Section label="Matrix borders" visible={singleNodeTab === "style"} defaultOpen>
-            <MatrixBorderControls rootId={matrixRootNode.id} />
-          </Section>
-        )}
-        {capabilities.surface && !isEditableFrame && !isRadialLayoutSector && (
-          <Section label="Border" visible={singleNodeTab === "style"}>
-            {matrixRootNode && (
-              <p className="rounded-md border border-border bg-muted/20 p-2 text-[9px] leading-snug text-muted-foreground">
-                {matrixRootData.matrixBorderFillGaps === true
-                  ? "Cell outlines are hidden while Fill gaps with border is on. Choose the shared color under Matrix borders above."
-                  : "These controls outline this cell. Use Matrix borders above to color the space between cells."}
-              </p>
-            )}
-            {(!matrixRootNode || matrixRootData.matrixBorderFillGaps !== true) && <>
-            <div>
-              <div className="mb-1.5 flex items-center justify-between gap-2">
-                <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                  Color
-                </p>
-                {hasAutomaticBorder && (
-                  <span className="text-[9px] text-muted-foreground">
-                    {usesAutomaticBorder ? "Automatic" : "Manual"}
-                  </span>
-                )}
-              </div>
-              <ColorSwatchPicker
-                value={renderedBorderColor(selectedNode.type, d) ?? ""}
-                onChange={(v) => setField("borderColor", v || undefined)}
-                onClear={() => setField("borderColor", "transparent")}
-              />
+        {showTemplates && isContentNode && !isRadialLayoutSector && singleNodeTab === "style" && <BoardStyleTemplatesPanel />}
+        {isContentNode && !isRadialLayoutSector && (
+          <Section label="Presets" visible={singleNodeTab === "style"}>
+            <div className="grid grid-cols-2 gap-1.5">
+              {([
+                ["Clean card", { fillColor: "#ffffff", fillOpacity: 1, borderColor: "#d1d5db", borderWidth: 1, cornerRadiusPercent: 25, textColor: "#111827", fontSize: 15 }],
+                ["Outline", { fillColor: "#ffffff", fillOpacity: 0, borderColor: "#4262ff", borderWidth: 2, cornerRadiusPercent: 15, textColor: "#1f2937" }],
+                ["Diagram", { fillColor: "#eef2ff", fillOpacity: 1, borderColor: "#4262ff", borderWidth: 2, cornerRadiusPercent: 20, textColor: "#1e1b4b", fontSize: 14 }],
+                ["Sanskrit table", { fillColor: "#fff7ed", fillOpacity: 1, borderColor: "#9a3412", borderWidth: 1, cornerRadiusPercent: 5, textColor: "#431407", fontFamily: "var(--font-noto-devanagari), 'Noto Sans Devanagari', sans-serif", fontSize: 16 }],
+              ] as Array<[string, Record<string, unknown>]>).map(([label, patch]) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => {
+                    pushHistory();
+                    const protectedRichText = protectEnclosedStickerTextStyles(d);
+                    updateNodeData(selectedNode.id, {
+                      ...patch,
+                      ...(protectedRichText === undefined ? {} : { richText: protectedRichText }),
+                    });
+                  }}
+                  className="rounded-md border border-border px-2 py-2 text-left text-[10px] font-medium hover:border-primary/50 hover:bg-muted"
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-
-            <div>
-              <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Thickness</p>
-              <ThicknessControl value={effectiveBorderWidth} onChange={(v) => setField("borderWidth", v)} />
-            </div>
-
-            <div>
-              <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Style</p>
-              <BorderStylePicker value={effectiveBorderStyle} onChange={(v) => setField("borderStyle", v)} />
-            </div>
-
-            {hasAutomaticBorder && !usesAutomaticBorder && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 w-full text-[10px]"
-                onClick={() => {
-                  pushHistory();
-                  updateNodeData(selectedNode.id, { layoutAutoBorder: undefined });
-                }}
-              >
-                <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
-                Restore automatic border
-              </Button>
-            )}
-            </>}
-
-            {supportsRadius && (
-              <div>
-                <p className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Corner radius</p>
-                <SliderControl
-                  value={borderRadius}
-                  onChange={(value) => updateNodeData(selectedNode.id, { cornerRadiusPercent: value, borderRadius: undefined })}
-                  onChangeStart={pushHistory}
-                  suffix="%"
-                />
-                <div className="flex justify-between text-[9px] text-muted-foreground mt-0.5">
-                  <span>Sharp</span><span>Pill</span>
-                </div>
-              </div>
-            )}
           </Section>
         )}
 

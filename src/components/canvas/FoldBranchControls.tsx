@@ -78,16 +78,16 @@ export function FoldBranchControls({
 
   return (
     <div className={cn("rounded-lg border border-border bg-muted/35 p-2", className)}>
-      <div className={cn("font-medium text-foreground", compact ? "text-[10px]" : "text-xs")}>
+      {!terminalItems && <div className={cn("font-medium text-foreground", compact ? "text-[10px]" : "text-xs")}>
         Fold into sections
-      </div>
-      <p className="mt-0.5 text-[9px] leading-snug text-muted-foreground">
+      </div>}
+      <p className={cn("leading-snug text-muted-foreground", terminalItems ? "text-xs" : "mt-0.5 text-[9px]")}>
         {terminalSiblingGrid && parentData.matrixFoldRootMode !== "divided"
-          ? "Wrap cells into a compact grid. For nine cells, three sections makes three rows and three columns."
+          ? "Wrap the matrix into a grid. For example, 9 cells in 3 sections form a 3 × 3 grid."
           : terminalItems
           ? parentData.matrixFoldRootMode === "divided"
-            ? "Automatic balances rendered Matrix row heights and flows whole rows into the next section. Continued ancestors and the root repeat in each section."
-            : "Automatic balances rendered Matrix row heights and flows whole rows into the next section. Continued ancestors repeat beneath one shared root."
+            ? "Split the whole matrix into sections with a repeated header. Rows stay together."
+            : "Split the whole matrix into sections with one shared header. Rows stay together."
           : listItems
             ? parentData.listFoldRootMode === "divided"
               ? "Automatic balances terminal children while keeping each branch together. The root repeats above every section."
@@ -95,7 +95,7 @@ export function FoldBranchControls({
             : "Automatic balances terminal children while keeping each direct-child branch together. Custom lets you place every break."}
       </p>
 
-      <label className="mt-2 block text-[9px] font-medium text-muted-foreground">
+      <label className={cn("mt-2 block font-medium text-muted-foreground", terminalItems ? "text-xs" : "text-[9px]")}>
         Number of sections
       </label>
       <select
@@ -122,8 +122,8 @@ export function FoldBranchControls({
         <>
           {terminalItems && (
             <>
-              <label className="mt-2 block text-[9px] font-medium text-muted-foreground">
-                Root presentation
+              <label className="mt-2 block text-xs font-medium text-muted-foreground">
+                Matrix header
               </label>
               <select
                 value={parentData.matrixFoldRootMode === "divided" ? "divided" : "continuous"}
@@ -137,12 +137,12 @@ export function FoldBranchControls({
                 }}
                 className="mt-1 h-8 w-full rounded-md border border-border bg-background px-2 text-xs outline-none focus:border-primary"
               >
-                <option value="continuous">{terminalSiblingGrid ? "Compact grid · one shared root" : "Continuous · one root across sections"}</option>
-                <option value="divided">Divided · repeat root per section</option>
+                <option value="continuous">{terminalSiblingGrid ? "Compact grid · shared header" : "One header across sections"}</option>
+                <option value="divided">Repeat header in each section</option>
               </select>
-              <p className="mt-1 text-[9px] leading-snug text-muted-foreground">
-                Divided roots stay linked for styling and add a Fold selector for combined export.
-              </p>
+              {parentData.matrixFoldRootMode === "divided" && <p className="mt-1 text-xs text-muted-foreground">
+                Repeated headers share styling and add a Fold selector for export.
+              </p>}
             </>
           )}
 
@@ -172,7 +172,7 @@ export function FoldBranchControls({
             </>
           )}
 
-          <label className="mt-2 block text-[9px] font-medium text-muted-foreground">
+          <label className={cn("mt-2 block font-medium text-muted-foreground", terminalItems ? "text-xs" : "text-[9px]")}>
             Break placement
           </label>
           <select
@@ -190,7 +190,7 @@ export function FoldBranchControls({
             className="mt-1 h-8 w-full rounded-md border border-border bg-background px-2 text-xs outline-none focus:border-primary"
           >
             <option value="automatic">
-              {terminalItems ? "Automatic · balance rendered rows" : "Automatic · balance terminal children"}
+              {terminalItems ? "Automatic · balance row heights" : "Automatic · balance terminal children"}
             </option>
             <option value="custom">Custom · choose each break</option>
           </select>
@@ -205,8 +205,8 @@ export function FoldBranchControls({
                 const maximumIndex = childIds.length - sectionCount + breakIndex;
                 return (
                   <label key={`${breakIndex}-${breakChildId}`} className="block">
-                    <span className="block text-[9px] font-medium text-muted-foreground">
-                      Section {breakIndex + 1} ends after{terminalItems ? " terminal row" : ""}
+                    <span className={cn("block font-medium text-muted-foreground", terminalItems ? "text-xs" : "text-[9px]")}>
+                      Section {breakIndex + 1} ends after{terminalItems ? " row" : ""}
                     </span>
                     <select
                       value={breakChildId}

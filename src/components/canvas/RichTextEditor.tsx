@@ -528,6 +528,7 @@ function FormatButton({
       aria-label={title}
       data-universal-text-tools={textToolTrigger ? "integrated-trigger" : undefined}
       onMouseDown={(event) => { event.preventDefault(); onAction(); }}
+      onClick={event => { if (event.detail === 0) onAction(); }}
       className={cn(
         "flex h-8 min-w-8 items-center justify-center rounded-md px-1.5 text-xs font-medium transition-colors",
         active ? "bg-primary text-primary-foreground" : "hover:bg-muted text-foreground",
@@ -2574,7 +2575,7 @@ export function RichTextEditor({
         <div
           ref={toolbarRef}
           data-universal-text-tools="editor-toolbar"
-          className={cn("nodrag nopan nowheel flex flex-wrap items-center gap-1 bg-popover p-2 text-popover-foreground", dockedToolbar ? "relative w-full min-w-0 flex-col items-stretch gap-3" : "fixed z-[9999] w-max max-w-[min(94vw,920px)] rounded-lg border border-border shadow-2xl")}
+          className={cn("nodrag nopan nowheel flex flex-wrap items-center gap-1", dockedToolbar ? "relative w-full min-w-0 flex-col items-stretch gap-2 text-foreground" : "fixed z-[9999] w-max max-w-[min(94vw,920px)] rounded-lg border border-border bg-popover p-2 text-popover-foreground shadow-2xl")}
           style={
             dockedToolbar ? undefined : drag
               ? { top: drag.top, left: drag.left }
@@ -2802,11 +2803,13 @@ export function RichTextEditor({
                 setShowLink(false);
               }}
               className={cn(
-                "relative flex h-8 w-8 items-center justify-center rounded-md hover:bg-muted",
+                "relative flex h-8 items-center justify-center rounded-md hover:bg-muted",
+                dockedToolbar ? "gap-1.5 px-2 text-xs" : "w-8",
                 selectedColor === "mixed" && "ring-1 ring-inset ring-primary/60 bg-primary/10"
               )}
             >
               <Palette className="h-4 w-4" />
+              {dockedToolbar && "Text color"}
               <span
                 className="absolute bottom-1 left-1 right-1 h-[2px] rounded-full"
                 style={{ backgroundColor: currentColor ?? "#111827" }}
@@ -2885,11 +2888,13 @@ export function RichTextEditor({
                 setShowLink(false);
               }}
               className={cn(
-                "relative flex h-8 w-8 items-center justify-center rounded-md hover:bg-muted",
+                "relative flex h-8 items-center justify-center rounded-md hover:bg-muted",
+                dockedToolbar ? "gap-1.5 px-2 text-xs" : "w-8",
                 selectedHighlight === "mixed" && "ring-1 ring-inset ring-primary/60 bg-primary/10"
               )}
             >
               <Highlighter className="h-4 w-4" />
+              {dockedToolbar && "Highlight"}
               <span
                 className="absolute bottom-1 left-1 right-1 h-[3px] rounded-full"
                 style={{ backgroundColor: currentHighlight ?? "#fde68a" }}
@@ -2941,6 +2946,7 @@ export function RichTextEditor({
           <FormatButton active={!!inlineFormatPainter} onAction={useFormatPainter}
             title={inlineFormatPainter ? "Apply copied formatting" : "Copy formatting"}>
             <Paintbrush className="h-4 w-4" />
+            {dockedToolbar && <span className="ml-1">{inlineFormatPainter ? "Apply style" : "Copy style"}</span>}
           </FormatButton>
           <FormatButton
             onAction={() => openSymbolTools()}
@@ -2948,6 +2954,7 @@ export function RichTextEditor({
             textToolTrigger
           >
             <span className="text-sm font-semibold leading-none" aria-hidden="true">Ω</span>
+            {dockedToolbar && <span className="ml-1">Symbols</span>}
           </FormatButton>
           <FormatButton onAction={() => openSymbolTools("sutras")} title="Look up sūtra" textToolTrigger>Sūtra</FormatButton>
           <button
@@ -2972,7 +2979,7 @@ export function RichTextEditor({
             <Link2 className="h-4 w-4" />
             Link
           </button>
-          <FormatButton onAction={clearFormatting} title="Clear formatting"><Eraser className="h-4 w-4" /></FormatButton>
+          <FormatButton onAction={clearFormatting} title="Clear formatting"><Eraser className="h-4 w-4" />{dockedToolbar && <span className="ml-1">Clear formatting</span>}</FormatButton>
           </TextToolGroup>
         </div>,
         dockedToolbar ?? document.body

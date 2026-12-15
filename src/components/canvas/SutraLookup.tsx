@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { useUIStore } from "@/store/ui-store";
 import { searchSutras, sutraFieldValue, type SutraEntry } from "@/lib/sanskrit/sutra-search";
@@ -15,7 +16,42 @@ function loadCatalog() {
   return catalog;
 }
 
-export function SutraLookup({ label, onChoose, nextInputId, insertion = false }: { label: string; insertion?: boolean; nextInputId?: string; onChoose: (value: { text: string; href: string; delimiter: string; meaning?: string; meaningPosition?: "below" | "beside"; meaningScale?: number }) => void }) {
+const optionClass = "min-h-8 rounded-md border border-transparent px-2 py-1.5 text-xs font-medium hover:bg-foreground/5 aria-pressed:border-primary/40 aria-pressed:bg-primary/10";
+
+type Position = "below" | "beside";
+
+/** Keep a saved meaning's draft separate from the insertion preferences. */
+export function SutraMeaningFormat({ position, scale, onPosition, onScale, existing = false, panel = true }: {
+  position: Position; scale: number; onPosition: (value: Position) => void;
+  onScale: (value: number) => void; existing?: boolean; panel?: boolean;
+}) {
+  return <>
+    <div className={panel ? "flex flex-wrap items-center justify-between gap-2 text-xs" : "flex flex-wrap items-center gap-2"}>
+      <span>{panel ? "Position" : "Meaning position"}</span>
+      <div className={panel ? "flex rounded-md bg-foreground/5" : "contents"}>
+        {(["below", "beside"] as const).map(value => <button key={value} type="button"
+          aria-label={`${existing ? "Existing meaning" : "Meaning"} ${value}`} aria-pressed={position === value}
+          className={panel ? optionClass : `rounded border px-2 py-1 ${position === value ? "bg-primary text-primary-foreground" : ""}`}
+          onClick={() => onPosition(value)}>{value === "below" ? "Below" : "Beside"}</button>)}
+      </div>
+    </div>
+    <label className="flex flex-wrap items-center gap-2 text-xs">
+      <span className={panel ? "mr-auto" : undefined}>Meaning text size</span>
+      <input aria-label={existing ? "Existing meaning size percent" : "Meaning text size percent"}
+        type="number" min={50} max={100} key={scale} defaultValue={scale}
+        className={panel ? "h-8 w-16 rounded-md border border-input bg-background px-2" : "w-16 rounded border bg-background p-1"}
+        onBlur={event => {
+          const value = event.currentTarget.valueAsNumber;
+          const next = Number.isFinite(value) ? Math.max(50, Math.min(100, value)) : scale;
+          event.currentTarget.value = String(next);
+          if (next !== scale) onScale(next);
+        }} />
+      % of sūtra
+    </label>
+  </>;
+}
+
+export function SutraLookup({ label, onChoose, nextInputId, insertion = false, panel = false }: { label: string; insertion?: boolean; panel?: boolean; nextInputId?: string; onChoose: (value: { text: string; href: string; delimiter: string; meaning?: string; meaningPosition?: "below" | "beside"; meaningScale?: number }) => void }) {
   const delimiter = useUIStore(state => state.appSettings.sutraDelimiter);
   const includeMeaning = useUIStore(state => state.appSettings.sutraIncludeMeaning);
   const meaningPosition = useUIStore(state => state.appSettings.sutraMeaningPosition);
@@ -63,7 +99,7 @@ export function SutraLookup({ label, onChoose, nextInputId, insertion = false }:
     loadCatalog().then(data => { if (active) { setEntries(data); setError(false); } }, () => { if (active) setError(true); });
     return () => { active = false; };
   }, [retry]);
-  const results = searchSutras(entries, query);
+  const results = useMemo(() => searchSutras(entries, query), [entries, query]);
   const expanded = open && !!query.trim() && !!entries.length && !error;
   const active = expanded ? results[activeIndex] : undefined;
   const insertEntry = (entry: SutraEntry, custom?: string) => {
@@ -93,10 +129,14 @@ export function SutraLookup({ label, onChoose, nextInputId, insertion = false }:
   useEffect(() => {
     if (expanded) listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
   }, [activeIndex, expanded]);
-  return <div ref={rootRef} data-sutra-lookup className="space-y-1 rounded-md border p-2"
+  return <div ref={rootRef} data-sutra-lookup className={panel ? "space-y-2.5 border-b border-foreground/10 p-3" : "space-y-1 rounded-md border p-2"}
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { setOpen(false); setActiveIndex(-1); } }}
     onKeyDown={event => { if (["Tab", "Enter", " "].includes(event.key)) event.stopPropagation(); }}>
-    <Input ref={inputRef} aria-label={`Find sūtra for ${label}`} placeholder="Find sūtra: 3.4.89, ३.४.८९, Sanskrit or Roman words" value={query}
+    {panel && <h3 className="flex items-center gap-2.5 text-[13px] font-semibold leading-5">
+      <Search size={16} aria-hidden className="text-primary" />Insert a sūtra
+    </h3>}
+    <Input ref={inputRef} aria-label={`Find sūtra for ${label}`} placeholder={panel ? "Number, Sanskrit or Roman text" : "Find sūtra: 3.4.89, ३.४.८९, Sanskrit or Roman words"} value={query}
+      className={panel ? "bg-background placeholder:text-foreground/65" : undefined}
       role="combobox" aria-autocomplete="list" aria-expanded={expanded} aria-controls={expanded ? listId : undefined}
       aria-activedescendant={active ? `${listId}-${active.number}` : undefined}
       onChange={event => { setQuery(event.target.value); setPending(null); if (meanings) setMeaningError(""); setActiveIndex(-1); setOpen(true); }}
@@ -129,30 +169,50 @@ export function SutraLookup({ label, onChoose, nextInputId, insertion = false }:
             options?.[Math.max(0, Math.min(results.length - 1, index + (event.key === "ArrowDown" ? 1 : -1)))]?.focus();
           }}
           onMouseDown={event => event.preventDefault()} onClick={() => choose(entry)}>
-          {entry.text}{" "}<span className="ml-2 text-muted-foreground">{entry.number}</span>
+          {entry.text}{" "}<span className={panel ? "ml-1 whitespace-nowrap text-xs text-foreground/75 tabular-nums" : "ml-2 text-muted-foreground"}>{entry.number}</span>
         </button>) : <p role="status" className="p-2 text-xs text-muted-foreground">No matching sūtra. Try its number or a shorter phrase.</p>}
       </div>}
-    <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={includeMeaning} onChange={event => { setMeaningError(""); setPending(null); useUIStore.getState().updateAppSettings({ sutraIncludeMeaning: event.target.checked }); }} />Include sūtrārtha</label>
-    {includeMeaning && <div className="space-y-2 rounded border p-2 text-xs">
-      <div className="flex flex-wrap gap-2">{[[false, "Source meaning"], [true, "Write my own"]].map(([value, title]) => <button key={String(value)} type="button" aria-pressed={manual === value} className={`rounded border px-2 py-1 ${manual === value ? "bg-primary text-primary-foreground" : ""}`} onClick={() => { setManual(value as boolean); setPending(null); }}>{title}</button>)}</div>
+    <div className={panel ? "flex flex-wrap items-center justify-between gap-1.5" : "contents"}>
+      <label className={panel ? "flex min-h-7 cursor-pointer items-center gap-2 text-xs font-medium" : "flex items-center gap-2 text-xs"}>
+        <input type="checkbox" className={panel ? "size-4 accent-primary" : undefined} checked={includeMeaning} onChange={event => {
+          setMeaningError("");
+          setPending(null);
+          useUIStore.getState().updateAppSettings({ sutraIncludeMeaning: event.target.checked });
+        }} />
+        Include sūtrārtha
+      </label>
+      {panel && <a href="https://ashtadhyayi.com" target="_blank" rel="noopener noreferrer"
+        className="text-xs text-foreground/75 underline underline-offset-2 hover:text-foreground">Ashtadhyayi.com</a>}
+    </div>
+    {includeMeaning && <div className={panel ? "space-y-2.5 text-xs" : "space-y-2 rounded border p-2 text-xs"}>
+      <div className={panel ? "grid grid-cols-2 rounded-md bg-foreground/5" : "flex flex-wrap gap-2"}>
+        {([[false, "Source meaning"], [true, "Write my own"]] as const).map(([value, title]) => (
+          <button key={String(value)} type="button" aria-pressed={manual === value}
+            className={panel ? optionClass : `rounded border px-2 py-1 ${manual === value ? "bg-primary text-primary-foreground" : ""}`}
+            onClick={() => { setManual(value); setPending(null); }}>{title}</button>
+        ))}
+      </div>
       {manual && !pending && <p>Choose a sūtra above, then write or edit its meaning.</p>}
       {manual && pending && <>
         <p>{pending.text} · {pending.number}</p>
         <textarea ref={meaningInputRef} aria-label="Your sūtrārtha" rows={3} maxLength={5000} className="w-full rounded border bg-background p-2" value={draft} onChange={event => setDraft(event.target.value)} />
-        <button type="button" disabled={!draft.trim()} className="rounded border px-2 py-1 disabled:opacity-40" onClick={() => {
+        <button type="button" disabled={!draft.trim()} className={panel ? "w-full rounded-md bg-primary px-2 py-2 font-medium text-primary-foreground disabled:opacity-50" : "rounded border px-2 py-1 disabled:opacity-40"} onClick={() => {
           const meaning = draft.trim();
           useUIStore.getState().updateAppSettings({ sutraCustomMeanings: { ...useUIStore.getState().appSettings.sutraCustomMeanings, [pending.number]: meaning } });
           insertEntry(pending, meaning);
         }}>Insert sūtra and meaning</button>
         <p>Your meaning is remembered for this sūtra in your preferences.</p>
       </>}
-      <div className="flex flex-wrap items-center gap-2"><span>Meaning position</span>{(["below", "beside"] as const).map(position => <button key={position} type="button" aria-label={`Meaning ${position}`} aria-pressed={meaningPosition === position} className={`rounded border px-2 py-1 ${meaningPosition === position ? "bg-primary text-primary-foreground" : ""}`} onClick={() => useUIStore.getState().updateAppSettings({ sutraMeaningPosition: position })}>{position === "below" ? "Below" : "Beside"}</button>)}</div>
-      <label className="flex items-center gap-2">Meaning text size <input aria-label="Meaning text size percent" type="number" min={50} max={100} key={meaningScale} defaultValue={meaningScale} className="w-16 rounded border bg-background p-1" onBlur={event => { if (event.target.value) useUIStore.getState().updateAppSettings({ sutraMeaningScale: Math.max(50, Math.min(100, Number(event.target.value))) }); }} />% of sūtra</label>
+      <SutraMeaningFormat panel={panel} position={meaningPosition} scale={meaningScale}
+        onPosition={sutraMeaningPosition => useUIStore.getState().updateAppSettings({ sutraMeaningPosition })}
+        onScale={sutraMeaningScale => useUIStore.getState().updateAppSettings({ sutraMeaningScale })} />
     </div>}
-    {includeMeaning && !manual && <p role="status" className="text-xs text-muted-foreground">{meaningError || (!meanings ? "Loading sūtrārtha…" : `${SUTRA_MEANING_LABEL}, from Ashtadhyayi.com. If unavailable, inserts the sūtra alone.`)}</p>}
-    <label className="block text-xs text-muted-foreground">Separator between sūtras
-      <Input aria-label={`Separator between sūtras for ${label}`} value={delimiter} maxLength={80} placeholder="No separator" className="mt-1" onChange={event => useUIStore.getState().updateAppSettings({ sutraDelimiter: event.target.value })} />
-    </label>
-    <p className="text-[10px] text-muted-foreground">{insertion ? "Inserts at your cursor; the separator is added between adjacent sūtras." : "Choose results to append them with your separator. Edit or remove entries in the text below."} Source: <a href="https://ashtadhyayi.com" target="_blank" rel="noopener noreferrer" className="underline">Ashtadhyayi.com</a></p>
+    {includeMeaning && !manual && <p role="status" className={panel ? "text-xs leading-relaxed text-foreground/75" : "text-xs text-muted-foreground"}>{meaningError || (!meanings ? "Loading sūtrārtha…" : panel ? SUTRA_MEANING_LABEL : `${SUTRA_MEANING_LABEL}, from Ashtadhyayi.com. If unavailable, inserts the sūtra alone.`)}</p>}
+    {!panel && <>
+      <label className="block text-xs text-muted-foreground">Separator between sūtras
+        <Input aria-label={`Separator between sūtras for ${label}`} value={delimiter} maxLength={80} placeholder="No separator" className="mt-1" onChange={event => useUIStore.getState().updateAppSettings({ sutraDelimiter: event.target.value })} />
+      </label>
+      <p className="text-[10px] text-muted-foreground">{insertion ? "Inserts at your cursor; the separator is added between adjacent sūtras." : "Choose results to append them with your separator. Edit or remove entries in the text below."} Source: <a href="https://ashtadhyayi.com" target="_blank" rel="noopener noreferrer" className="underline">Ashtadhyayi.com</a></p>
+    </>}
   </div>;
 }

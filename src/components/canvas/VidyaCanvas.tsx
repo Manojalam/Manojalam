@@ -2052,6 +2052,8 @@ function VidyaCanvasInner({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || useUIStore.getState().searchPanelOpen) return;
+      // Tab, Enter and Space navigate and activate controls in the inspector.
+      if (e.target instanceof Element && e.target.closest("#board-properties") && !e.ctrlKey && !e.metaKey && e.key !== "Escape") return;
       if (!shouldHandleCanvasClipboard(e.target, document.activeElement)) return;
       if (useUIStore.getState().presentationMode) return;
 

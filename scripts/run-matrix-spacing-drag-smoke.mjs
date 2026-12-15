@@ -22,11 +22,13 @@ try {
   const sizes=prefix=>page.evaluate(p=>Array.from({length:10},(_,i)=>{const el=document.querySelector(`[data-id="${p}${i}"]`);return [parseFloat(el.style.width),parseFloat(el.style.height)]}),prefix);
   await page.click('[data-id="a0"]');
   await page.click('[role="tab"]::-p-text(Matrix)');
+  await page.locator('button[aria-label="Matrix table size"][aria-expanded="false"]').click();
   await page.locator('button::-p-text(Copy dimensions)').click();
   const source=await sizes('a');
   await page.mouse.click(650,850);
   await page.click('[data-id="b0"]');
   await page.click('[role="tab"]::-p-text(Matrix)');
+  await page.waitForSelector('button[aria-label="Matrix table size"][aria-expanded="true"]');
   await page.locator('button::-p-text(Apply dimensions)').click();
   await page.waitForFunction(expected=>expected.every(([w,h],i)=>{const el=document.querySelector(`[data-id="b${i}"]`);return Math.abs(parseFloat(el.style.width)-w)<2&&Math.abs(parseFloat(el.style.height)-h)<2}),{},source);
   assert.deepEqual(await sizes('a'),source,'source unaffected');
