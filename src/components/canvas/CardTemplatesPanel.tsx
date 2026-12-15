@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { CheckCircle2, ChevronDown, Copy, Ellipsis, FilePlus2, LayoutTemplate, PenLine, Plus, Trash2 } from "lucide-react";
+import { CheckCircle2, ChevronDown, Copy, Ellipsis, FilePlus2, LayoutTemplate, Plus, Trash2 } from "lucide-react";
 import type { BoardCardTemplate } from "@/lib/types";
 import { generateId } from "@/lib/utils";
 import { newHomeworkTemplate } from "@/lib/canvas/card-templates";
@@ -18,14 +18,12 @@ type Props = {
   applied?: BoardCardTemplate;
   canApply: boolean;
   connectors: boolean;
-  edit?: () => void;
-  locked: boolean;
   readOnly: boolean;
   hint?: string;
   children?: ReactNode;
 };
 
-export function CardTemplatesPanel({ scope, applied, canApply, connectors, edit, locked, readOnly, hint, children }: Props) {
+export function CardTemplatesPanel({ scope, applied, canApply, connectors, readOnly, hint, children }: Props) {
   const templates = useCanvasStore(state => state.settings.cardTemplates) ?? [];
   const remove = useCanvasStore(state => state.deleteCardTemplate);
   const [chosen, setChosen] = useState("");
@@ -73,8 +71,8 @@ export function CardTemplatesPanel({ scope, applied, canApply, connectors, edit,
         </DropdownMenu>
       </div>
       <div className="flex flex-wrap items-stretch gap-2 [&>button]:h-auto [&>button]:min-h-9 [&>button]:flex-1 [&>button]:whitespace-normal [&>button]:px-2 [&>button]:py-1.5">
-        {connectors ? <ConnectorTemplateActions template={template} onEdit={current ? edit : undefined} />
-          : current && edit ? <Button size="sm" disabled={locked} onClick={edit}><PenLine aria-hidden />Edit fields</Button>
+        {connectors ? <ConnectorTemplateActions template={template} />
+          : current ? null
           : canApply ? <TemplateUseActions kind="card" template={template} applyOnly />
           : <Button size="sm" disabled={readOnly} onClick={() => createTemplateText(template.id)}><FilePlus2 aria-hidden />Create new text</Button>}
         <Button size="sm" variant="outline" className="border-foreground/15 bg-card" disabled={readOnly} onClick={() => setDesign(template)}>Update template</Button>

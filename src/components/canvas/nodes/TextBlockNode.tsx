@@ -1,6 +1,6 @@
 "use client";
 import { resolveLayoutFillGradient } from "@/lib/style-utils";
-import { textEntryPoint } from "@/lib/canvas/text-entry";
+import { textEntryPoint, type TextEntryTarget } from "@/lib/canvas/text-entry";
 
 import { memo, useState, useEffect, useRef, useCallback } from "react";
 import { NodeResizer, type NodeProps } from "@xyflow/react";
@@ -122,7 +122,7 @@ function TextBlockNodeComponent({
     ? textCalloutDirectionForTip(nodeSize, textCalloutTailTip, textCalloutDirection)
     : textCalloutDirection;
   const [editing, setEditing] = useState(false);
-  const [editFocusPoint, setEditFocusPoint] = useState<{ clientX: number; clientY: number } | null>(null);
+  const [editFocusPoint, setEditFocusPoint] = useState<TextEntryTarget | null>(null);
   const initialContent = (dd.richText as string) || d.text || "";
   const textPadding = resolveShapeTextPadding(dd.textPadding, nodeSize);
   const availableTextSize = textFrameStyle === "plain"
@@ -156,8 +156,8 @@ function TextBlockNodeComponent({
     editDirty.current = true;
   }, [pushHistory]);
 
-  const beginRequestedEdit = useCallback(() => {
-    setEditFocusPoint(null);
+  const beginRequestedEdit = useCallback((target: TextEntryTarget | null) => {
+    setEditFocusPoint(target);
     setEditing(true);
   }, []);
   useNodeTextEditRequest(id, beginRequestedEdit);

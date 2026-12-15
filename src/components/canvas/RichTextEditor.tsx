@@ -2,6 +2,7 @@
 
 import { useEffect, useEffectEvent, useLayoutEffect, useId, useRef, useState, useCallback, useMemo, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
+import type { TextEntryTarget } from "@/lib/canvas/text-entry";
 import { useEditor, EditorContent } from "@tiptap/react";
 import { sutraMeaningFontSize } from "@/lib/canvas/sutra-meaning-size";
 import { sutraOccurrences } from "@/lib/canvas/sutra-occurrences";
@@ -605,8 +606,7 @@ interface RichTextEditorProps {
   };
   /** Whole-object alignment from the inspector; applied to ALL paragraphs when it changes */
   blockAlign?: "left" | "center" | "right" | "justify";
-  /** Canvas pointer location that initiated this editing session. */
-  initialFocusPoint?: { clientX: number; clientY: number; selection?: "all" | "word"; textOffset?: number } | null;
+  initialFocusPoint?: TextEntryTarget | null;
   onChange: (html: string) => void;
   onContentSizeChange?: (size: ContentMeasurement, reason: ContentResizeReason) => void;
   onBlur?: () => void;
@@ -631,11 +631,12 @@ export function RichTextEditor({
   guideRotation = 0,
   shapeTextFlow,
   blockAlign,
-  initialFocusPoint,
+  initialFocusPoint: target,
   onChange,
   onContentSizeChange,
   onBlur,
 }: RichTextEditorProps) {
+  const initialFocusPoint = target && "clientX" in target ? target : null;
   const editorId = useId();
   // A selection in another cell must not rerender every text surface.
   const isActiveEditor = useUIStore(state => editable && state.activeTextSelection?.editorId === editorId);

@@ -16,7 +16,7 @@ import { parseHTML } from "linkedom";
 import { TemplateRowCollapse } from "./template-row-collapse";
 import { ParagraphLayout } from "./paragraph-layout";
 import { FieldLabel, FieldTextStyle } from "./field-label";
-import { recoverCardSections, repeatCardSectionRow, clearTemplateValues, expandedCardRows, insertCardRowRepeat, cardSections, cardSectionsFromText, cardTemplateNodeData, detachCardTemplateData, newHomeworkTemplate, normalizeCardTemplates, renderCardSections, renderCardTemplate, savedHomeworkTemplate } from "./card-templates";
+import { recoverCardSections, repeatCardSectionRow, clearTemplateValues, expandedCardRows, extraRowFieldId, extraRowIndex, insertCardRowRepeat, cardSections, cardSectionsFromText, cardTemplateNodeData, detachCardTemplateData, newHomeworkTemplate, normalizeCardTemplates, renderCardSections, renderCardTemplate, savedHomeworkTemplate } from "./card-templates";
 
 test("field links use stable leaf IDs and reject cycles, duplicate destinations and missing or non-text fields", () => {
   const template = newHomeworkTemplate("links");
@@ -399,6 +399,47 @@ test("new sections start blank and rendering does not print section headings or 
   assert.deepEqual(cardTemplateNodeData(template).cardSections[0].values, {});
 });
 
+
+test("extra lines in a section without filled template fields stay independent through capture and reload", () => withTemplateDom(parse => {
+  const template = newHomeworkTemplate("extra");
+  const sections: CardSection[] = [
+    { id: "one", values: { answer: { text: "First" } }, extraRows: ["A"] },
+    { id: 'two"and&more', values: {}, extraRows: ["", "भू\nपठ्"] },
+  ];
+  const { richText } = renderCardSections(template, sections);
+  const mark = parse(richText).body.querySelectorAll<HTMLElement>("[data-field-instance]")[2];
+  assert.deepEqual(JSON.parse(mark.dataset.fieldInstance!), [sections[1].id, "", extraRowFieldId(1)]);
+  assert.equal(extraRowIndex(extraRowFieldId(1)), 1);
+  assert.equal(extraRowIndex("answer"), undefined);
+  assert.equal(extraRowIndex("@extra:1.5"), undefined);
+  const saved = cardSectionsFromText(template, sections, richText.replace("पठ्", "वद्"));
+  assert.deepEqual(saved[1].extraRows, ["", "भू\nवद्"]);
+  assert.doesNotMatch(saved[0].editedText!.html, /वद्/);
+  assert.match(saved[1].editedText!.html, /वद्/);
+  const restored = cardSections(JSON.parse(JSON.stringify(cardTemplateNodeData(template, {}, [], saved))));
+  restored[1].extraRows[1] = "गम्";
+  restored[1].values.answer = { text: "Second" };
+  const result = renderCardSections(template, restored);
+  assert.match(result.text, /First[\s\S]*A[\s\S]*Second[\s\S]*गम्/);
+  assert.doesNotMatch(result.text, /भू|वद्|पठ्/);
+  assert.deepEqual(sections[1].extraRows, ["", "भू\nपठ्"]);
+}));
+
+test("laid-out legacy sections keep each extra line once and can add another", () => withTemplateDom(() => {
+  const template = newHomeworkTemplate("legacy-extra");
+  const section: CardSection = { id: "two", values: { question: { text: "Question" } }, extraRows: ["First note"] };
+  const legacy = renderCardSections(template, [section]).richText.replace(/ data-field-instance="[^"]*@extra:[^"]*"/g, "");
+  section.editedText = { html: legacy + "<p>Free text</p>", baseline: legacy };
+  const upgraded = renderCardSections(template, [section]);
+  assert.equal(upgraded.text.match(/First note/g)?.length, 1);
+  assert.match(upgraded.richText, /@extra:0/);
+  section.extraRows = [""];
+  assert.doesNotMatch(renderCardSections(template, [section]).text, /First note/);
+  section.extraRows = ["Updated note", "New note"];
+  const updated = renderCardSections(template, [section]);
+  assert.match(updated.text, /Question[\s\S]*Updated note[\s\S]*New note[\s\S]*Free text/);
+  assert.doesNotMatch(updated.text, /First note/);
+}));
 
 test("row repeats keep independent answers and shared design through persistence", () => {
   const template = newHomeworkTemplate("repeat-test");

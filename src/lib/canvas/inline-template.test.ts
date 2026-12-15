@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { BoardCardTemplate, CardSection, CardTemplateField } from "../types";
-import { cardSections, cardTemplateNodeData, newHomeworkTemplate, normalizeCardTemplates, renderCardSections } from "./card-templates";
+import { cardSections, cardTemplateNodeData, extraRowFieldId, newHomeworkTemplate, normalizeCardTemplates, renderCardSections } from "./card-templates";
 import { readFieldTemplates } from "./field-templates";
 import { changeField, copyInlineRow, entryFocus, InlineRepeatHistory, inlineRows, moveField, removeInlineRow, rowFocus } from "./inline-template";
 import { refreshConnectorTemplate } from "./refresh-template-content";
@@ -63,6 +63,20 @@ test("go to the clicked instance and skip constants and linked destinations when
   assert.equal(moveField(rows, rows[1], "ending", "next"), "repeat");
   assert.deepEqual(moveField(rows, rows[1], "ending", "back"), rowFocus(rows[1]));
   assert.equal(moveField(rows, rows[1], "base", "back"), undefined);
+});
+
+test("starting another section skips linked headings and edits the new section only", () => {
+  const blank = { id: "b", values: {}, extraRows: ["", "test"] };
+  const rows = inlineRows(template, [section, blank]);
+  const first = entryFocus(rows, '["b","",""]');
+  assert.deepEqual(first, { key: rows[4].key, fieldId: "base" });
+  assert.deepEqual(entryFocus(rows, '["b","","summary"]'), first);
+  assert.deepEqual(entryFocus(rows, '["b","","ending"]'), { key: rows[4].key, fieldId: "ending" });
+  assert.deepEqual(entryFocus(rows, JSON.stringify(["b", "", extraRowFieldId(1)])),
+    { key: "", sectionId: "b", extraIndex: 1 });
+  assert.deepEqual(entryFocus(rows.slice(0, 3), '["b","",""]'), { key: "", sectionId: "b" });
+  const edited = changeField(blank, rows[4], "base", { text: "पठ्" });
+  assert.equal(renderCardSections(template, [section, edited]).text, "खाद् + महे\n\nपठ्\ntest");
 });
 
 test("back from a sūtra skips brackets and linked fields and respects the current repeat", () => {

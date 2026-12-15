@@ -93,18 +93,12 @@ export function TemplateLauncher() {
   const contextKey = JSON.stringify([ids, edgeIds, cell?.rowId, cell?.columnId, field, applied?.id]);
   const canApply = connectors || ids.length > 1 || !!(selected && supportsContentTemplate(selected) && (!table || cell || count > 1));
   const inPlace = applied && !data?.freeCardLayout;
-  const edit = () => {
-    if (locked || !inPlace) return;
-    if (edge) window.dispatchEvent(new CustomEvent("vidya:fill-label", { detail: edge.id }));
-    else if (selected && (cell || field)) window.dispatchEvent(new CustomEvent("vidya:fill-template", { detail: { nodeId: selected.id, ...cell, field } }));
-    else if (selected) useUIStore.getState().setFillingCardNodeId(selected.id);
-  };
   return <div className="min-w-0 text-xs" onKeyDown={event => {
     // Let controls handle Tab, Enter and Space without invoking board shortcuts.
     if (!event.ctrlKey && !event.metaKey && event.key !== "Escape") event.stopPropagation();
   }}>
     <CardTemplatesPanel key={applied ? contextKey : "unassigned"} scope={scope} applied={applied} connectors={connectors}
-      canApply={canApply} edit={inPlace ? edit : undefined} locked={locked} readOnly={viewer || presenting}
+      canApply={canApply} readOnly={viewer || presenting}
       hint={table && !cell && count <= 1 ? "Click a cell or Shift-click a range to apply a template."
         : data?.freeCardLayout ? "This object uses a free layout. Edit its text on the board."
         : locked && selected ? "Unlock the selection to edit it." : undefined}>

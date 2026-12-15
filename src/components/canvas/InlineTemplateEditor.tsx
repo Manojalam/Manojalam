@@ -8,7 +8,9 @@ import { inlineValueHtml } from "@/lib/canvas/template-value-html";
 import { changeField, copyInlineRow, editOccurrence, entryFocus, InlineRepeatHistory, inlineRows, moveField, occurrenceFocus, occurrenceTarget, removeInlineRow, rowFocus, type InlineRow, type RowFocus } from "@/lib/canvas/inline-template";
 import { canRepeatField, targetCount, type OccurrenceTarget } from "@/lib/canvas/field-occurrences";
 import { pendingTemplateEdits, textEditingSessions } from "@/lib/canvas/text-editing-session";
+import type { TextEntryTarget } from "@/lib/canvas/text-entry";
 import { useCanvasStore } from "@/store/canvas-store";
+import { useUIStore } from "@/store/ui-store";
 import { InlineSutraField } from "./InlineSutraField";
 
 type Props = {
@@ -17,7 +19,7 @@ type Props = {
   onChange: (sections: CardSection[]) => void;
   onBlur?: () => void;
   className?: string;
-  initialFocusPoint?: { clientX: number; clientY: number; fieldInstance?: string } | null;
+  initialFocusPoint?: TextEntryTarget | null;
 };
 
 function fieldStyle(field: CardTemplateField): CSSProperties {
@@ -65,12 +67,23 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
   const draft = useRef(sections);
   const rows = useMemo(() => inlineRows(template, sections), [template, sections]);
   const [focus, setFocus] = useState(() => entryFocus(rows, initialFocusPoint?.fieldInstance));
-  const active = rows.find(row => row.key === focus.key) ?? rows[0];
+  const [lastEntry, setLastEntry] = useState(initialFocusPoint);
+  // Selecting another section can retarget an editor that is still mounted.
+  if (lastEntry !== initialFocusPoint) {
+    setLastEntry(initialFocusPoint);
+    if (initialFocusPoint?.fieldInstance) setFocus(entryFocus(rows, initialFocusPoint.fieldInstance));
+  } else if (focus.sectionId && focus.extraIndex === undefined && rows.some(row => row.sectionId === focus.sectionId)) {
+    // React Flow may show the editor a render before it supplies the appended
+    // section. Resolve its first enabled field only once that section arrives.
+    setFocus(entryFocus(rows, JSON.stringify([focus.sectionId, "", ""])));
+  }
+  const active = focus.sectionId ? undefined : rows.find(row => row.key === focus.key) ?? rows[0];
   // After a removal a neighbour can take over the base ID. Remount native
   // inputs with the new structure, never with the previous store snapshot.
   const inputKeys = JSON.stringify(active?.inputs.map(input => input.id));
-  const focusAvailable = (!active || active.key === focus.key)
-    && (!focus.fieldId || active?.inputs.some(input => input.id === focus.fieldId));
+  const focusAvailable = focus.sectionId
+    ? sections.some(section => section.id === focus.sectionId && (focus.extraIndex === undefined || focus.extraIndex < section.extraRows.length))
+    : (!active || active.key === focus.key) && (!focus.fieldId || active?.inputs.some(input => input.id === focus.fieldId));
 
   // A draft is local to this object. Delay serialization, history and board layout
   // until a pause or departure. Never write an unmounted editor into another board.
@@ -112,12 +125,18 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     // Store notifications and React's local focus update can commit separately.
     // Wait for the new control instead of selecting the first field in the row.
     if (!focusAvailable) return;
-    const controls = Array.from(root.current?.querySelectorAll<HTMLElement>("[data-template-control]") ?? []);
-    const target = controls.find(item => item.dataset.templateControl === focus.fieldId) ?? controls[0];
+    const container = focus.sectionId
+      ? Array.from(root.current?.querySelectorAll<HTMLElement>("[data-inline-section]") ?? []).find(el => el.dataset.inlineSection === focus.sectionId)
+      : root.current;
+    const controls = Array.from(container?.querySelectorAll<HTMLElement>("[data-template-control]") ?? []);
+    const target = focus.sectionId
+      ? container?.querySelector<HTMLElement>(focus.extraIndex === undefined ? "button" : `textarea[data-extra-row="${focus.extraIndex}"]`)
+      : controls.find(item => item.dataset.templateControl === focus.fieldId) ?? controls[0];
     if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
       target.focus({ preventScroll: true });
       target.select();
-    } else if (target) target.dispatchEvent(new CustomEvent("template-focus"));
+    } else if (target instanceof HTMLButtonElement) target.focus({ preventScroll: true });
+    else if (target) target.dispatchEvent(new CustomEvent("template-focus"));
     else root.current?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [focus, focusAvailable, active?.key, inputKeys]);
@@ -247,6 +266,19 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     style={{ fontSize: template.style.fontSize, lineHeight: template.style.lineSpacing, color: template.style.textColor || undefined, fontFamily: template.style.fontFamily || undefined }}
     onKeyDown={keyDown} onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     onKeyDownCapture={repeatHistoryKey} onInputCapture={() => repeats.clear()}
+    onFocusCapture={event => {
+      if (sections.length < 2) return;
+      const nodeId = event.currentTarget.closest<HTMLElement>(".react-flow__node")?.dataset.id;
+      const sectionId = event.target.closest<HTMLElement>("[data-inline-section]")?.dataset.inlineSection ?? active?.sectionId;
+      if (!nodeId || !sectionId) return;
+      const cell = event.currentTarget.closest<HTMLElement>("[data-row][data-column]")?.dataset;
+      const rowId = cell?.row, columnId = cell?.column;
+      const previous = useUIStore.getState().templateTextTarget;
+      if (previous?.nodeId === nodeId && previous.sectionId === sectionId && previous.rowId === rowId && previous.columnId === columnId) return;
+      // Section actions should follow direct editing, even after the user
+      // closes and reopens the inspector. Don't publish every keystroke.
+      useUIStore.setState({ templateTextTarget: { nodeId, rowId, columnId, sectionId, repeatId: "", fieldId: "" } });
+    }}
     onPointerDown={event => event.stopPropagation()}
     onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
     onBlur={event => {
@@ -259,7 +291,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
         if (root.current && !root.current.contains(document.activeElement) && !document.activeElement?.closest("[data-inline-template-popup], [data-universal-text-tools]")) onBlur?.();
       });
     }}>
-    {sections.map(section => <div key={section.id} className="mb-[0.5em] last:mb-0">
+    {sections.map(section => <div key={section.id} data-inline-section={section.id} className="mb-[0.5em] last:mb-0">
       {rows.filter(row => row.sectionId === section.id).map(row => {
         const entries = row.entries;
         const editing = row === active;
@@ -285,14 +317,14 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
           </span>}
         </div>;
       })}
-      {section.extraRows.map((text, i) => <textarea key={i} rows={1} aria-label={"Extra text " + (i + 1)} defaultValue={text}
+      {section.extraRows.map((text, i) => <textarea key={i} rows={1} data-extra-row={i} aria-label={"Extra text " + (i + 1)} defaultValue={text}
         className="block w-full resize-none bg-transparent [field-sizing:content]" onChange={event => {
           const value = event.target.value;
           edit(section.id, item => ({ ...item, extraRows: item.extraRows.map((old, index) => i === index ? value : old) }));
         }} />)}
       {!!section.deletedRowIds?.length && <button type="button" className="text-xs underline" onClick={() => {
         edit(section.id, item => ({ ...item, deletedRowIds: undefined }), true);
-        setFocus(entryFocus(inlineRows(template, draft.current)));
+        setFocus(entryFocus(inlineRows(template, draft.current), JSON.stringify([section.id, "", ""])));
       }}>Restore removed rows</button>}
     </div>)}
   </div>;

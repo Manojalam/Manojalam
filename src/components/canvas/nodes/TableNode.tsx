@@ -18,7 +18,7 @@ import { useUIStore } from "@/store/ui-store";
 import { NodeHandles } from "./NodeHandles";
 import { NodeQuickActions } from "./NodeQuickActions";
 import { plainTextToRichText, richTextToPlainText } from "@/lib/canvas/rich-text-paste";
-import { textEntryPoint } from "@/lib/canvas/text-entry";
+import { textEntryPoint, type TextEntryTarget } from "@/lib/canvas/text-entry";
 import { RichTextEditor } from "../RichTextEditor";
 import { renderCardSections } from "@/lib/canvas/card-templates";
 import { InlineTemplateEditor } from "../InlineTemplateEditor";
@@ -78,7 +78,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
   const [selection, setSelection] = useState<{ start: TableAddress; end: TableAddress } | null>(null);
   const [toolbarOffset, setToolbarOffset] = useState({ x: 0, y: 0 });
   const [editingCell, setEditingCell] = useState<string | null>(null);
-  const [editFocusPoint, setEditFocusPoint] = useState<{ clientX: number; clientY: number } | null>(null);
+  const [editFocusPoint, setEditFocusPoint] = useState<TextEntryTarget | null>(null);
   const range = selection ? tableRange(table, selection.start, selection.end, "select") : undefined;
   const multipleCells = !!range && range.rowIds.length * range.columnIds.length > 1;
   const selectedAddresses = selected && range ? range.rowIds.flatMap(rowId => range.columnIds.map(columnId => {
@@ -358,7 +358,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     if (event.type === "vidya:fill-template") {
       if (!editable || detail?.nodeId !== id || !getCellTemplate(table, detail.columnId, detail.rowId)) return;
       selectCell({ columnId: detail.columnId, rowId: detail.rowId });
-      setEditFocusPoint(null);
+      setEditFocusPoint(detail.fieldInstance ? { fieldInstance: detail.fieldInstance } : null);
       setEditingCell(`${detail.rowId}:${detail.columnId}`);
       return;
     }

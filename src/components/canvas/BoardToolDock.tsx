@@ -69,12 +69,10 @@ export function BoardToolGroup({ label, children }: { label: string; children: R
   </div>;
 }
 
-/** Template creation and filling share one visible home, independent of Properties. */
+/** Template management is also available outside Properties. */
 export function BoardTemplatesButton() {
-  const nodes = useCanvasStore(state => state.nodes);
-  const selectedIds = useCanvasStore(state => state.selectedNodeIds);
-  const selectedNode = selectedIds.length === 1 ? nodes.find(node => node.id === selectedIds[0]) : undefined;
-  const card = selectedIds.length === 1 ? nodes.find(node => node.id === selectedIds[0] && node.data.cardTemplateId && !node.data.freeCardLayout) : undefined;
+  const selectedNode = useCanvasStore(state => state.selectedNodeIds.length === 1
+    ? state.nodes.find(node => node.id === state.selectedNodeIds[0]) : undefined);
   return <BoardToolGroup label="Templates">
     <Popover>
       <PopoverTrigger asChild>
@@ -87,6 +85,5 @@ export function BoardTemplatesButton() {
       </PopoverContent>
     </Popover>
     {selectedNode && <SaveBoxTemplateButton key={selectedNode.id} node={selectedNode} />}
-    {card && <button type="button" className="h-9 shrink-0 rounded-md bg-primary px-2 text-xs font-medium text-primary-foreground disabled:opacity-50" disabled={!!card.data.locked} onClick={() => useUIStore.getState().setFillingCardNodeId(card.id)}>Edit fields</button>}
   </BoardToolGroup>;
 }
