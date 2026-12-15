@@ -39,15 +39,13 @@ export function TemplateContentActions({ nodeId, cell }: { nodeId: string; cell?
     setSectionId(section.id);
     write(next);
   };
-  return <details className="text-xs">
-    <summary className="cursor-pointer font-medium">Sections and values</summary>
-    <div className="mt-2 flex flex-wrap gap-1 [&_button]:rounded [&_button]:border [&_button]:px-2 [&_button]:py-1 [&_button]:hover:bg-muted [&_button]:disabled:opacity-40">
+  return <div className="grid grid-cols-2 gap-1.5 text-xs [&_button]:col-span-2 [&_button]:rounded-md [&_button]:bg-foreground/5 [&_button]:px-2 [&_button]:py-2 [&_button]:text-left [&_button]:hover:bg-accent [&_button]:disabled:opacity-40">
       {sections.length > 1 && <>
-        <select aria-label="Manage section" className="rounded border bg-background px-1" value={section.id} onChange={event => setSectionId(event.target.value)}>
+        <select aria-label="Manage section" className="col-span-2 h-8 rounded-md border border-foreground/15 bg-card px-2" value={section.id} onChange={event => setSectionId(event.target.value)}>
           {sections.map((item, i) => <option key={item.id} value={item.id}>Section {i + 1}</option>)}
         </select>
-        <button type="button" disabled={!index} onClick={() => move(-1)}>Move up</button>
-        <button type="button" disabled={index === sections.length - 1} onClick={() => move(1)}>Move down</button>
+        <button type="button" className="col-span-1!" disabled={!index} onClick={() => move(-1)}>Move up</button>
+        <button type="button" className="col-span-1!" disabled={index === sections.length - 1} onClick={() => move(1)}>Move down</button>
         {!cell && <button type="button" onClick={() => useCanvasStore.getState().moveCardSectionsToNewBox(nodeId, section.id)}>Move from this section to new box</button>}
       </>}
       <button type="button" onClick={() => {
@@ -66,6 +64,5 @@ export function TemplateContentActions({ nodeId, cell }: { nodeId: string; cell?
         toast.success("Cleared template values.", { action: { label: "Undo", onClick: () => useCanvasStore.getState().undo() } });
       }}>Clear template values</button>
       {!cell && <button type="button" onClick={() => useCanvasStore.getState().detachCardTemplate(nodeId)}>Detach template, keep text</button>}
-    </div>
-  </details>;
+  </div>;
 }

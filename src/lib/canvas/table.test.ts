@@ -216,6 +216,23 @@ test("legacy row-bound columns keep authored values and remove generated empty s
   assert.deepEqual(normalizeTable(migrated), migrated);
 });
 
+test("legacy column migration keeps handwritten content in its original cell even without field answers", () => {
+  const table = createTable(3, 1);
+  const column = table.columns[0];
+  const note = { html: "<p><strong>खाद्</strong> + महे</p>", baseline: "" };
+  column.card = { template: newHomeworkTemplate("legacy-note"), sections: table.rows.map((row, index) => ({
+    id: row.id, values: {}, extraRows: [], editedText: index === 1 ? note : { html: "<p><br></p>", baseline: "" },
+  })) };
+  const migrated = readTable(table);
+  assert.equal(migrated.rows[0].templates, undefined);
+  assert.equal(migrated.rows[2].templates, undefined);
+  const [section] = cellSections(migrated, column.id, table.rows[1].id);
+  assert.deepEqual(section.editedText, note);
+  assert.equal(section.id, table.rows[1].id);
+  assert.match(tablePlainText(migrated), /खाद् \+ महे/);
+  assert.deepEqual(normalizeTable(JSON.parse(JSON.stringify(migrated))), migrated);
+});
+
 
 test("legacy spanned column migrates to one cell without merging rows or losing sections", () => {
   const source = createTable(3, 3);
