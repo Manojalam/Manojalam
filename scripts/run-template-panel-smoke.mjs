@@ -75,7 +75,11 @@ const checkWidth = async () => assert.ok(await page.$eval(panel, el => el.client
 const screenshot = async name => {
   if (process.env.PANEL_SCREENSHOT) {
     const sidebar = await page.$("#board-properties");
-    await sidebar.screenshot({ path: process.env.PANEL_SCREENSHOT + "-" + name + ".png" });
+    // Element screenshots can briefly shrink Chromium to 1px and unmount
+    // virtualized table cells. Clip the visible page without resizing it.
+    const clip = await sidebar.boundingBox();
+    assert.ok(clip, "Template sidebar is visible");
+    await page.screenshot({ path: process.env.PANEL_SCREENSHOT + "-" + name + ".png", clip, captureBeyondViewport: false });
   }
 };
 
