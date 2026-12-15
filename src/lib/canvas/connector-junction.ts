@@ -155,6 +155,7 @@ export function splitConnectorAtJunction(
   const firstData: Record<string, unknown> = {
     ...commonData,
     label: undefined,
+    fieldTemplates: undefined,
     arrowEnd: false,
     waypoints: firstWaypoints.length ? firstWaypoints : undefined,
     waypointOrigin: firstWaypoints.length ? data.waypointOrigin : undefined,

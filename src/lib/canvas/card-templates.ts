@@ -3,6 +3,8 @@ import type { BoardCardTemplate, CardTemplateRow, CardTemplateField, CardFieldVa
 import { normalizeHexColor } from "./custom-colors";
 import { TemplateRenderCache } from "./template-render-cache";
 import { recoverTemplateFieldsInBody, type TemplateFieldAmbiguity } from "./template-field-recovery";
+import { normalizeTemplateFieldLinks, syncCardSectionLinks } from "./template-field-links";
+export { syncCardSectionLinks } from "./template-field-links";
 export type { TemplateFieldAmbiguity } from "./template-field-recovery";
 
 const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -76,7 +78,8 @@ export function normalizeCardTemplates(value: unknown): BoardCardTemplate[] {
     if (!rows.length) return [];
     ids.add(item.id);
     const style = item.style ?? {};
-    return [{ id: item.id, name: item.name.trim(), ...(item.starter === "homework" ? { starter: "homework" as const } : {}), rows, style: {
+    const fieldLinks = normalizeTemplateFieldLinks(rows, item.fieldLinks);
+    return [{ id: item.id, name: item.name.trim(), ...(item.starter === "homework" ? { starter: "homework" as const } : {}), rows, ...(fieldLinks.length ? { fieldLinks } : {}), style: {
       fillColor: templateColor(style.fillColor, "#ffffff"),
       borderColor: templateColor(style.borderColor, "#6366f1"),
       textColor: templateColor(style.textColor, "#334155"),
@@ -115,10 +118,15 @@ export function insertCardRowRepeat(repeats: CardRowRepeat[], rowId: string, anc
 export function repeatCardSectionRow(template: BoardCardTemplate, section: CardSection, rowId: string, anchorId: string, side: "before" | "after", id: string, copyContents: boolean): CardSection {
   const row = template.rows.find(row => row.id === rowId);
   if (!row) return section;
+  section = syncCardSectionLinks(template, section);
   const source = anchorId ? section.rowRepeats?.find(repeat => repeat.id === anchorId)?.values ?? {} : section.values;
   const values = copyContents ? Object.fromEntries(templateInputFields(row.fields)
     .filter(field => field.kind !== "constant" && field.copyOnRepeat !== false && source[field.id]).map(field => [field.id, source[field.id]])) : {};
-  const next = { ...section, rowRepeats: insertCardRowRepeat(section.rowRepeats ?? [], rowId, anchorId, side, id, values) };
+  // Explicitly excluded destinations should stay empty even when their source is copied.
+  for (const link of template.fieldLinks ?? []) {
+    if (link.mode === "once" && templateInputFields(row.fields).some(field => field.id === link.to && field.copyOnRepeat === false)) values[link.to] = { text: "" };
+  }
+  const next = syncCardSectionLinks(template, { ...section, rowRepeats: insertCardRowRepeat(section.rowRepeats ?? [], rowId, anchorId, side, id, values) });
   if (!copyContents || !section.editedText || typeof DOMParser === "undefined") return next;
   // Generate selective copies from their field values. Cloning the old visible
   // row would also copy excluded text and constants whose dependencies are empty.
@@ -152,6 +160,11 @@ export function repeatCardSectionRow(template: BoardCardTemplate, section: CardS
 
 /** Repeat the row design with independent answers on either side of its original. */
 export function expandedCardRows(template: BoardCardTemplate, values: CardFieldValues, repeats: CardRowRepeat[] = [], deletedRowIds: string[] = []) {
+  if (template.fieldLinks?.length) {
+    const linked = syncCardSectionLinks(template, { id: "", values, extraRows: [], rowRepeats: repeats, deletedRowIds }, "preserve");
+    values = linked.values;
+    repeats = linked.rowRepeats ?? [];
+  }
   return template.rows.flatMap((row, index) => {
     const copies = repeats.filter(repeat => repeat.rowId === row.id && !deletedRowIds.includes(repeat.id));
     const ordered = [...copies.filter(repeat => repeat.position === "before"), ...copies.filter(repeat => repeat.position !== "before")];
@@ -166,7 +179,7 @@ export function templateInputFields(fields: CardTemplateField[]): CardTemplateFi
   return fields.flatMap(field => field.kind === "multipart" ? (field.parts ?? []).map(part => ({ ...field, ...part, color: part.color || field.color, fontFamily: part.fontFamily || field.fontFamily, fontSize: part.fontSize ?? field.fontSize, bold: part.bold ?? field.bold, italic: part.italic ?? field.italic, underline: part.underline ?? field.underline, strike: part.strike ?? field.strike, superscript: part.superscript ?? field.superscript, subscript: part.subscript ?? field.subscript, highlightColor: part.highlightColor ?? field.highlightColor, parts: undefined })) : [field]);
 }
 
-function fieldEntries(row: CardTemplateRow, values: CardFieldValues) {
+export function fieldEntries(row: CardTemplateRow, values: CardFieldValues) {
   return row.fields.flatMap(field => {
     const scope = field.kind === "multipart" ? { ...row, fields: templateInputFields([field]) } : row;
     return (field.kind === "multipart" ? scope.fields : [field]).map(part => ({ field: part, value: fieldValue(part, scope, values) }));
@@ -288,6 +301,7 @@ export function renderCardSections(template: BoardCardTemplate, sections: CardSe
 }
 
 export function cardTemplateNodeData(template: BoardCardTemplate, values: CardFieldValues = {}, extraRows: string[] = [], sections: CardSection[] = [{ id: "first", values, extraRows }]) {
+  if (template.fieldLinks?.length) sections = sections.map(section => syncCardSectionLinks(template, section, "preserve"));
   const first = sections[0] ?? { values, extraRows };
   return {
     ...renderCardSections(template, sections),
@@ -301,6 +315,12 @@ export function cardTemplateNodeData(template: BoardCardTemplate, values: CardFi
 
 export function detachCardTemplateData(data: Record<string, unknown>) {
   const next = { ...data };
+  if (data.templateExtraText || data.templateExtraRichText) {
+    next.text = [data.text, data.templateExtraText].filter(Boolean).join("\n");
+    next.richText = [data.richText, data.templateExtraRichText].filter(Boolean).join("");
+    delete next.templateExtraText;
+    delete next.templateExtraRichText;
+  }
   delete next.cardTemplateId;
   delete next.cardTemplateSnapshot;
   delete next.cardFieldValues;
@@ -433,8 +453,11 @@ export function cardSectionsFromText(template: BoardCardTemplate, sections: Card
     }
     section.deletedRowIds = [...deleted];
   }
-  for (const section of next) section.editedText = { html: chunks.get(section.id) || "", baseline: renderCardTemplate(template, section.values, section.extraRows, section.rowRepeats, section.id, section.deletedRowIds).richText };
-  return next;
+  // The captured HTML still shows the old destination. Keep that exact value in
+  // the baseline so refreshEditedTemplate can update it without losing free text.
+  const capturedTemplate = template.fieldLinks?.length ? { ...template, fieldLinks: undefined } : template;
+  for (const section of next) section.editedText = { html: chunks.get(section.id) || "", baseline: renderCardTemplate(capturedTemplate, section.values, section.extraRows, section.rowRepeats, section.id, section.deletedRowIds).richText };
+  return template.fieldLinks?.length ? next.map(section => syncCardSectionLinks(template, section)) : next;
 }
 
 /** Explicitly recognize old visible text without scanning or modifying other objects. */

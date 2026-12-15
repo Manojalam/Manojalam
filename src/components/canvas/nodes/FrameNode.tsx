@@ -1,6 +1,7 @@
 "use client";
 
 import { EditableObjectText } from "../EditableObjectText";
+import { readFieldTemplates } from "@/lib/canvas/apply-content-template";
 import { memo } from "react";
 import { NodeResizer, ViewportPortal, type NodeProps } from "@xyflow/react";
 import { cn } from "@/lib/utils";
@@ -255,7 +256,7 @@ function FrameNodeComponent({
               : <div className="w-full">{cell.text}</div>}
           </div>
         ))}
-        {d.title !== "" && (
+        {(d.title !== "" || (!isMatrixFrame && readFieldTemplates(data).title)) && (
           <div
             data-canvas-label-box="true"
             className={cn(

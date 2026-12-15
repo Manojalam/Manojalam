@@ -9,6 +9,8 @@ import { findLogicalConnectorEdgeIds, reverseLogicalConnectors } from "@/lib/can
 import { canShowConnectionToolbar } from "@/lib/canvas/connection-toolbar";
 import { applyConnectorLabelPreset } from "@/lib/canvas/connector-label-presets";
 import { ConnectorLabelPresets } from "./ConnectorLabelPresets";
+import { ConnectorTemplate } from "./ConnectorTemplate";
+import { readFieldTemplates } from "@/lib/canvas/field-templates";
 import { ConnectorPathStylePicker } from "./ConnectorPathStylePicker";
 import { ConnectorLabelStylePicker } from "./ConnectorLabelStylePicker";
 import { resolveConnectorLabelPresentation } from "@/lib/canvas/connector-label-style";
@@ -149,7 +151,8 @@ export function ConnectionLabelEditor({
   const labelX = labelPoint.x;
   const labelY = labelPoint.y;
   const labelWasMoved = savedProgress !== null || legacyPosition !== null;
-  const hasMovableLabel = label.trim().length > 0;
+  const hasTemplate = !!readFieldTemplates(storedLabelData).label;
+  const hasMovableLabel = label.trim().length > 0 || hasTemplate;
   const toolbarOffset = {
     x: typeof storedToolbarOffset?.x === "number" ? storedToolbarOffset.x : 0,
     y: typeof storedToolbarOffset?.y === "number" ? storedToolbarOffset.y : -64,
@@ -172,10 +175,10 @@ export function ConnectionLabelEditor({
   };
 
   useEffect(() => {
-    if (!toolbarVisible || label) return;
+    if (!toolbarVisible || label || hasTemplate) return;
     const frame = requestAnimationFrame(() => inputRef.current?.focus());
     return () => cancelAnimationFrame(frame);
-  }, [label, toolbarVisible]);
+  }, [label, toolbarVisible, hasTemplate]);
 
   const setLabel = (nextLabel: string) => {
     if (!historyCaptured.current) {
@@ -206,18 +209,19 @@ export function ConnectionLabelEditor({
 
   return (
     <>
-      {showLabel && label && (
+      {showLabel && (label || hasTemplate) && (
         <div
           data-export-edge-id={edgeId}
           data-canvas-label-box="true"
           style={{
             position: "absolute",
             transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
-            pointerEvents: "none",
+            pointerEvents: hasTemplate && toolbarVisible ? "auto" : "none",
             ...labelStyle,
           }}
           className="rounded-md border bg-background px-1.5 py-0.5 text-[10px] font-medium shadow-sm"
         >
+          {hasTemplate && <ConnectorTemplate id={edgeId} selected={toolbarVisible} />}
           {label}
         </div>
       )}

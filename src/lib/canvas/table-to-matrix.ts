@@ -1,5 +1,5 @@
 import type { Edge, Node } from "@xyflow/react";
-import { normalizeTable, TABLE_HEADER, TABLE_LABEL, tableRowOrder } from "./table";
+import { normalizeTable, TABLE_HEADER, TABLE_LABEL, tableRowOrder, type TableTemplateContent } from "./table";
 import { plainTextToRichText } from "./rich-text-paste";
 import { cardTemplateNodeData } from "./card-templates";
 import { tableTextTemplate } from "./table-text-format";
@@ -35,31 +35,31 @@ export function expandTablesForMatrix(nodes: Node[], edges: Edge[], scope: Set<s
       return cell;
     };
     const parentId = typeof node.data.parentId === "string" ? node.data.parentId : null;
+    const templateData = (card: TableTemplateContent | undefined, text: string, richText?: string) => {
+      if (!card) return {};
+      const template = tableTextTemplate(card.template, node.data.tableTextStyle);
+      return {
+        ...cardTemplateNodeData(template, {}, [], card.sections),
+        ...(text || richText ? { templateExtraText: text, templateExtraRichText: richText ?? plainTextToRichText(text) } : {}),
+      };
+    };
     if (columns.length > 1) add(node.id, parentId, typeof node.data.label === "string" ? node.data.label : "", undefined,
       { matrixChildFlow: "row" });
     for (const column of columns) {
       const columnId = columns.length === 1 ? node.id : id();
       add(columnId, columns.length === 1 ? parentId : node.id, column.name, column.richText,
-        { fontWeight: node.data.fontWeight ?? "bold", matrixColumnWidth: column.width });
+        { fontWeight: node.data.fontWeight ?? "bold", matrixColumnWidth: column.width,
+          ...templateData(table.headerTemplates?.[column.id], column.name, column.richText) });
       for (const rowId of tableRowOrder(table).filter(value => value !== TABLE_HEADER)) {
         const row = table.rows.find(item => item.id === rowId)!;
         const index = table.columns.findIndex(item => item.id === column.id);
         const text = column.id === TABLE_LABEL ? row.label ?? "" : row.cells[index] ?? "";
         const richText = column.id === TABLE_LABEL ? row.labelRichText : row.richCells?.[column.id];
-        const card = row.templates?.[column.id];
-        const template = card ? tableTextTemplate(card.template, node.data.tableTextStyle) : null;
-        const content = template && card ? cardTemplateNodeData(template, {}, [], card.sections) : null;
-        // Keep separately authored notes as well as the template content.
-        const cell = add(id(), columnId, text, richText, {
+        add(id(), columnId, text, richText, {
           textAlign: row.cellAlign?.[column.id] ?? table.columns[index]?.textAlign ?? node.data.textAlign,
           textVerticalAlign: table.cellVerticalAlign?.[rowId]?.[column.id] ?? node.data.textVerticalAlign,
-          ...content,
+          ...templateData(row.templates?.[column.id], text, richText),
         });
-        if (content && text) {
-          cell.data.freeCardLayout = true;
-          cell.data.text = `${content.text}\n${text}`;
-          cell.data.richText = `${content.richText}${richText ?? plainTextToRichText(text)}`;
-        }
       }
     }
     result.push(...converted);

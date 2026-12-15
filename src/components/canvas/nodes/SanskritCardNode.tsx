@@ -1,5 +1,6 @@
 "use client";
 import { EditableObjectText } from "../EditableObjectText";
+import { readFieldTemplates } from "@/lib/canvas/apply-content-template";
 
 import { memo } from "react";
 import { Handle, Position, NodeResizer, type NodeProps } from "@xyflow/react";
@@ -28,6 +29,7 @@ import { HierarchyNumberBadge } from "./HierarchyNumberBadge";
 
 function SanskritCardNodeComponent({ id, data, selected }: NodeProps) {
   const d = data as SanskritCardNodeData;
+  const fields = readFieldTemplates(data);
   const updateNodeData = useCanvasStore((s) => s.updateNodeData);
   const mode = d.displayMode ?? "both-stacked";
   const matrixCell = d.matrixCell === true;
@@ -83,6 +85,7 @@ function SanskritCardNodeComponent({ id, data, selected }: NodeProps) {
           "absolute inset-0 rounded-xl border border-amber-200/60 bg-gradient-to-br from-amber-50 to-orange-50 p-4 shadow-md dark:border-amber-800/40 dark:from-amber-950/40 dark:to-orange-950/30",
           matrixCell ? "overflow-hidden rounded-md shadow-none" : "",
           "h-full w-full",
+          Boolean(data.fieldTemplates) && "nowheel overflow-auto",
           selected && "ring-2 ring-primary ring-offset-2"
         )}
         style={{
@@ -94,20 +97,20 @@ function SanskritCardNodeComponent({ id, data, selected }: NodeProps) {
         <div className="mb-2 flex items-start justify-between gap-2">
           <div>
             <div className="font-semibold text-foreground" style={authoredTextStyle}><EditableObjectText nodeId={id} field="title" value={d.title || ""} fallback="Sanskrit Card" /></div>
-            {d.source && <div className="text-xs text-muted-foreground" style={authoredTextStyle}><EditableObjectText nodeId={id} field="source" value={d.source || ""} fallback="" /></div>}
+            {(d.source || fields.source) && <div className="text-xs text-muted-foreground" style={authoredTextStyle}><EditableObjectText nodeId={id} field="source" value={d.source || ""} fallback="" /></div>}
           </div>
           <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={cycleMode}>
             {mode.replace("-", " ")}
           </Button>
         </div>
 
-        {(mode === "devanagari" || mode === "both-stacked" || mode === "both-side") && d.devanagari && (
+        {(mode === "devanagari" || mode === "both-stacked" || mode === "both-side") && (d.devanagari || fields.devanagari) && (
           <div className={cn(mode === "both-side" && "inline-block w-1/2 align-top")}>
             <div className="font-devanagari text-lg leading-relaxed text-foreground" style={authoredTextStyle}><EditableObjectText nodeId={id} field="devanagari" value={d.devanagari || ""} fallback="" /></div>
           </div>
         )}
 
-        {(mode === "iast" || mode === "both-stacked" || mode === "both-side") && d.iast && (
+        {(mode === "iast" || mode === "both-stacked" || mode === "both-side") && (d.iast || fields.iast) && (
           <div
             className={cn("font-iast text-sm italic text-muted-foreground", mode === "both-stacked" && "mt-1")}
             style={authoredTextStyle}
@@ -116,13 +119,13 @@ function SanskritCardNodeComponent({ id, data, selected }: NodeProps) {
           </div>
         )}
 
-        {d.translation && (
+        {(d.translation || fields.translation) && (
           <div className="mt-2 border-t border-amber-200/50 pt-2 text-sm dark:border-amber-800/30" style={authoredTextStyle}>
             <EditableObjectText nodeId={id} field="translation" value={d.translation || ""} fallback="" />
           </div>
         )}
 
-        {d.grammarNotes && (
+        {(d.grammarNotes || fields.grammarNotes) && (
           <div className="mt-1 text-xs text-muted-foreground" style={authoredTextStyle}><EditableObjectText nodeId={id} field="grammarNotes" value={d.grammarNotes || ""} fallback="" /></div>
         )}
 

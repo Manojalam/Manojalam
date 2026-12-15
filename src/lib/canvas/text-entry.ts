@@ -14,5 +14,6 @@ export function textEntryPoint(event: { clientX: number; clientY: number }) {
       if (event.clientX >= bounds.left && event.clientX <= bounds.right && event.clientY >= bounds.top && event.clientY <= bounds.bottom && /\S/u.test(glyph.toString())) hit = true;
     }
   }
-  return { textOffset, clientX: event.clientX, clientY: event.clientY, selection: hit ? "word" as const : "all" as const };
+  const fieldInstance = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-field-instance]")?.dataset.fieldInstance;
+  return { textOffset, clientX: event.clientX, clientY: event.clientY, fieldInstance, selection: hit ? "word" as const : "all" as const };
 }

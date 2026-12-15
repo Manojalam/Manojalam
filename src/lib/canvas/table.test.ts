@@ -130,7 +130,7 @@ test("table readers share unchanged cells while edits, undo and mutable copies s
   const after = readTable(edited);
   assert.notEqual(after.rows[0].templates![a], before.rows[0].templates![a]);
   assert.equal(after.rows[0].templates![b], before.rows[0].templates![b]);
-  assert.match(tablePlainText(after), /खाद्.*महे/s);
+  assert.match(tablePlainText(after), /खाद्[\s\S]*महे/);
   assert.equal(tablePlainText(after), tablePlainText(normalizeTable(edited)));
   const copy = normalizeTable(edited);
   copy.rows[0].templates![b].sections[0].values[field].text = "changed";
@@ -454,10 +454,44 @@ test("whole-table removal empties only templated cells and preserves merged layo
   assert.deepEqual(cleared.rows[2], entireTable.rows[2]);
   assert.equal(result.borderWidth, 2);
   assert.equal(result.text, tablePlainText(cleared));
-  assert.match(String(result.text), /Keep notes.*Plain cell.*Footer/s);
+  assert.match(String(result.text), /Keep notes[\s\S]*Plain cell[\s\S]*Footer/);
   assert.doesNotMatch(String(result.text), /Extra text|Remove answer/);
   assert.deepEqual(data, original);
   assert.equal(removeAppliedTemplateData(result, { entireTable: cleared }), result);
+});
+
+test("headers, row labels and the corner have portable independent templates and clear together", () => {
+  let table = createTable(2, 2);
+  table.showRowLabels = true;
+  table.rows[0].label = "Keep until cleared";
+  const template = newHomeworkTemplate("headings");
+  const column = table.columns[0].id, row = table.rows[0].id;
+  const targets = [[TABLE_LABEL, TABLE_HEADER, "Corner"], [column, TABLE_HEADER, "Heading"], [TABLE_LABEL, row, "Row label answer"]];
+  for (const [c, r, text] of targets) {
+    table = applyCellTemplate(table, template, c, r);
+    table = updateCellSections(table, c, r, [{ id: "first", values: { question: { text } }, extraRows: [] }]);
+  }
+  const saved = readTable(JSON.parse(JSON.stringify(table)));
+  const design = tableTemplateDesign(saved);
+  assert.equal(templatedCellCount(saved), 3);
+  const transposed = convertTableLayout(saved, { kind: "transpose" }).table!;
+  assert.equal(cellSections(transposed, TABLE_LABEL, transposed.rows[0].id)[0].values.question.text, "Heading");
+  assert.equal(cellSections(transposed, transposed.columns[0].id, TABLE_HEADER)[0].values.question.text, "Row label answer");
+  assert.equal(cellSections(transposed, TABLE_LABEL, TABLE_HEADER)[0].values.question.text, "Corner");
+  for (const [c, r, text] of targets) {
+    assert.equal(cellSections(saved, c, r)[0].values.question.text, text);
+    assert.ok(tablePlainText(saved).includes(text));
+    assert.deepEqual(cellSections(design, c, r)[0].values, {});
+  }
+  const single = removeCellTemplate(saved, column, TABLE_HEADER);
+  assert.equal(templatedCellCount(single), 2);
+  assert.equal(single.columns[0].name, "");
+  assert.equal(single.rows[0].label, "Keep until cleared");
+  const data = { table: saved };
+  const cleared = normalizeTable(removeAppliedTemplateData(data, { entireTable: readTable(saved) }).table);
+  assert.equal(templatedCellCount(cleared), 0);
+  assert.equal(cleared.rows[0].label, "");
+  assert.equal(cleared.columns[1].name, "Column 2");
 });
 
 test("whole-table confirmation is specific to the reviewed snapshot, including legacy column templates", () => {

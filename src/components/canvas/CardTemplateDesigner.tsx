@@ -1,6 +1,8 @@
 "use client";
 
 import { templateInputFields } from "@/lib/canvas/card-templates";
+import { normalizeTemplateFieldLinks } from "@/lib/canvas/template-field-links";
+import { templateInstanceCount } from "@/lib/canvas/refresh-template-content";
 import { FONT_OPTIONS } from "@/lib/fonts";
 import { TemplateNumberInput } from "./TemplateNumberInput";
 import { ColorPicker } from "./ColorPicker";
@@ -9,6 +11,7 @@ import { useId, useState } from "react";
 import type { BoardCardTemplate, CardTemplateField, CardTemplateRow } from "@/lib/types";
 import { generateId } from "@/lib/utils";
 import { CardTemplatePreview } from "./CardTemplatePreview";
+import { CardTemplateFieldLinks } from "./CardTemplateFieldLinks";
 import { useCanvasStore } from "@/store/canvas-store";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -30,10 +33,13 @@ export function CardTemplateDesigner({ initial, onClose, onSaved }: { initial: B
   const rowGroupName = useId();
   const [focusRow, setFocusRow] = useState<string | null>(null);
   const [draft, setDraft] = useState(() => structuredClone(initial));
+  const fieldLinks = normalizeTemplateFieldLinks(draft.rows, draft.fieldLinks);
+  const destinations = new Set(fieldLinks.map(link => link.to));
+  const mirrors = new Set(fieldLinks.filter(link => link.mode === "live").map(link => link.to));
   const [draggedField, setDraggedField] = useState<string | null>(null);
   const save = useCanvasStore(state => state.saveCardTemplate);
   const saved = useCanvasStore(state => !!state.settings.cardTemplates?.some(template => template.id === initial.id));
-  const linked = useCanvasStore(state => state.nodes.filter(node => node.data.cardTemplateId === initial.id).length);
+  const linked = useCanvasStore(state => state.nodes.reduce((count, node) => count + templateInstanceCount(node, initial.id), 0));
   const selected = useCanvasStore(state => state.nodes.find(node => state.selectedNodeIds.includes(node.id)));
   const settings = useCanvasStore(state => state.settings);
   const [previewBackground, setPreviewBackground] = useState(selected ? "object" : "board");
@@ -63,6 +69,7 @@ export function CardTemplateDesigner({ initial, onClose, onSaved }: { initial: B
         <div className="space-y-4 lg:overflow-y-auto lg:pr-2">
           <p className="text-xs text-muted-foreground">{saved ? "Editing your saved template. Save template updates this design." : "Creating a new template. Save template adds it to your template library."}</p>
           <label className="block text-sm">Template name<Input aria-label="Template name" value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} /></label>
+          <CardTemplateFieldLinks rows={draft.rows} links={fieldLinks} onChange={fieldLinks => setDraft(current => ({ ...current, fieldLinks }))} />
           <div className="flex flex-wrap gap-3">
             {([['textColor', 'Default text']] as const).map(([key, label]) => <ColorPicker key={key} label={label} value={draft.style[key] || undefined} onChange={color => setDraft(current => ({ ...current, style: { ...current.style, [key]: color } }))} />)}
           </div>
@@ -114,7 +121,8 @@ export function CardTemplateDesigner({ initial, onClose, onSaved }: { initial: B
                 <Input data-template-first-field={fieldIndex === 0 ? "" : undefined} aria-label={`Row ${index + 1} field ${fieldIndex + 1} label`} placeholder="Label (optional)" value={field.label} onChange={event => patchField(row, field.id, { label: event.target.value })} />
                 <ColorPicker label={(field.label || "Field") + " value color"} value={field.color || undefined} onChange={color => patchField(row, field.id, { color })} />
               </div>
-              {field.kind !== "constant" && field.kind !== "multipart" && <label className="flex items-center gap-2 text-xs"><input type="checkbox" aria-label={`${field.label || "Field"} copy value when repeating`} checked={field.copyOnRepeat !== false} onChange={event => patchField(row, field.id, { copyOnRepeat: event.target.checked })} />Copy value when repeating</label>}
+              {mirrors.has(field.id) ? <p className="text-xs text-muted-foreground">Follows its source in Field links</p>
+                : field.kind !== "constant" && field.kind !== "multipart" && <label className="flex items-center gap-2 text-xs"><input type="checkbox" aria-label={`${field.label || "Field"} copy value when repeating`} checked={field.copyOnRepeat !== false} onChange={event => patchField(row, field.id, { copyOnRepeat: event.target.checked })} />Copy value when repeating</label>}
               <details className="rounded border p-2">
                 <summary className="cursor-pointer text-xs">Field styling</summary>
                 <div className="mt-2 space-y-2">
@@ -135,7 +143,8 @@ export function CardTemplateDesigner({ initial, onClose, onSaved }: { initial: B
                   const patchPart = (patch: Partial<CardTemplateField>) => patchField(row, field.id, { parts: field.parts!.map(item => item.id === part.id ? { ...item, ...patch } : item) });
                   return <div key={part.id} className="space-y-2 rounded border p-2" aria-label={`Part ${partIndex + 1} of ${field.label}`}>
                     <span className="block text-xs font-semibold">Part {partIndex + 1}</span>
-                    {part.kind !== "constant" && <label className="flex items-center gap-2 text-xs"><input type="checkbox" aria-label={`Part ${partIndex + 1} copy value when repeating`} checked={part.copyOnRepeat !== false} onChange={event => patchPart({ copyOnRepeat: event.target.checked })} />Copy value when repeating</label>}
+                    {mirrors.has(part.id) ? <p className="text-xs text-muted-foreground">Follows its source in Field links</p>
+                      : part.kind !== "constant" && <label className="flex items-center gap-2 text-xs"><input type="checkbox" aria-label={`Part ${partIndex + 1} copy value when repeating`} checked={part.copyOnRepeat !== false} onChange={event => patchPart({ copyOnRepeat: event.target.checked })} />Copy value when repeating</label>}
                     {part.kind !== "constant" && <label className="block text-xs">Input name (shown when filling)<Input aria-label={`Part ${partIndex + 1} label`} value={part.label} onChange={event => patchPart({ label: event.target.value })} /></label>}
                     <label className="block text-xs">Part type<select aria-label={`Part ${partIndex + 1} type`} className="h-8 rounded border bg-background px-2 text-xs" value={part.kind} onChange={event => patchPart({ kind: event.target.value as CardTemplateField['kind'] })}>
                       <option value="text">Text</option><option value="multiline">Long text</option><option value="constant">Constant</option><option value="sutra">Sūtra lookup</option><option value="link">Link</option>
@@ -215,11 +224,11 @@ export function CardTemplateDesigner({ initial, onClose, onSaved }: { initial: B
           <p className="text-xs text-muted-foreground">Field names below are sample text for previewing the design. Objects show only your filled values.</p>
           <div className="rounded-md border p-2" style={{ background: boardBackground }}>
             <div data-template-preview-surface style={{ backgroundColor: previewFill || "transparent", ...previewEffects }}>
-            <CardTemplatePreview template={draft} values={Object.fromEntries(draft.rows.flatMap(row => templateInputFields(row.fields).map(field => [field.id, { text: field.label || "Sample text" }])))}/>
+            <CardTemplatePreview template={draft} values={Object.fromEntries(draft.rows.flatMap(row => templateInputFields(row.fields).filter(field => !destinations.has(field.id)).map(field => [field.id, { text: field.label || "Sample text" }])))}/>
             </div>
           </div>
           <p className="text-xs text-muted-foreground">Preview background does not change the template or your object colors.</p>
-          {!!linked && <p className="text-xs text-muted-foreground">Saving updates the design of {linked} existing objects. Their field values are retained, including values of removed fields, so undo can restore them.</p>}
+          {!!linked && <p className="text-xs text-muted-foreground">Saving updates {linked} {linked === 1 ? "use" : "uses"} of this template. {mirrors.size ? "Linked destinations use their source values. Undo restores the previous design and answers." : "Existing answers are kept."}</p>}
         </div>
       </div>
       <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="button" disabled={!valid} onClick={() => { save(draft); onSaved(draft.id); }}>Save template</Button></div>

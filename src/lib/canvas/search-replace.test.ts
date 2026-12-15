@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { parseHTML, DOMParser } from "linkedom";
 import { replaceNodeSearch, replaceSearchText } from "./search-replace";
-import { newHomeworkTemplate, renderCardSections } from "./card-templates";
+import { cardTemplateNodeData, newHomeworkTemplate, renderCardSections } from "./card-templates";
+import { TABLE_HEADER, TABLE_LABEL, cellSections, normalizeTable } from "./table";
 import { boardSearchMatches, boardSearchText } from "./board-search";
 const { document } = parseHTML("<html><body></body></html>");
 class BrowserParser { parseFromString(value: string) { return new DOMParser().parseFromString(`<html><body>${value}</body></html>`, "text/html"); } }
@@ -51,4 +52,30 @@ test("table template replacement persists authored field values", () => {
   const table = result.patch.table as typeof data.table;
   assert.match(renderCardSections(template, table.rows[0].templates.c.sections).text, /changed/);
   assert.equal(card.sections[0].values.question.text, 'needle');
+});
+
+test("replacing terms in previously authored text and template values keeps them independent", () => {
+  const template = newHomeworkTemplate("cards");
+  const data = { ...cardTemplateNodeData(template, { question: { text: "needle" } }), templateExtraText: "needle", templateExtraRichText: "<p>needle</p>" };
+  const result = replaceNodeSearch(data, "needle", "answer");
+  assert.equal(result.count, 2);
+  assert.equal(result.patch.templateExtraText, "answer");
+  assert.equal((result.patch as typeof data).cardSections[0].values.question.text, "answer");
+  assert.equal(data.cardSections[0].values.question.text, "needle");
+});
+
+test("search includes template values in headers, labels and named fields", () => {
+  const template = newHomeworkTemplate("cards");
+  const card = { template, independent: true as const, sections: [{ id: "first", values: { question: { text: "needle" } }, extraRows: [] }] };
+  const data = { fieldTemplates: { rule: card } };
+  assert.ok(boardSearchMatches(boardSearchText(data), "needle"));
+  const result = replaceNodeSearch(data, "needle", "answer");
+  assert.equal((result.patch as typeof data).fieldTemplates.rule.sections[0].values.question.text, "answer");
+  assert.equal(data.fieldTemplates.rule.sections[0].values.question.text, "needle");
+  const table = { showRowLabels: true, columns: [{ id: "c", name: "Heading" }], rows: [{ id: "r", cells: [""], templates: { [TABLE_LABEL]: card } }], headerTemplates: { c: card } };
+  const tableResult = replaceNodeSearch({ table }, "needle", "answer");
+  const updated = normalizeTable(tableResult.patch.table);
+  assert.equal(tableResult.count, 2);
+  assert.equal(cellSections(updated, TABLE_LABEL, "r")[0].values.question.text, "answer");
+  assert.equal(cellSections(updated, "c", TABLE_HEADER)[0].values.question.text, "answer");
 });

@@ -2,6 +2,7 @@ import type { VidyaBoard, VidyaEdge, VidyaNode } from "../types";
 import { buildHierarchy, getRoots } from "../layout/hierarchy";
 import { formatRecordingDuration } from "../canvas/audio-recording";
 import { normalizeTable, tablePlainText } from "../canvas/table";
+import { additionalTemplateText } from "../canvas/field-templates";
 
 export type OutlineTextFormat = "markdown" | "txt" | "html";
 
@@ -106,7 +107,7 @@ function firstLine(value: string): string {
 
 function nodeAuthoredText(node: VidyaNode): string {
   const data = node.data as Record<string, unknown>;
-  return outlinePlainText(data.richText) || asText(data.text);
+  return [outlinePlainText(data.richText) || asText(data.text), additionalTemplateText(data)].filter(Boolean).join("\n");
 }
 
 function nodeTitle(node: VidyaNode): string {

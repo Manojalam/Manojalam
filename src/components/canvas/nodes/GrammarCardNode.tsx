@@ -1,5 +1,6 @@
 "use client";
 import { EditableObjectText } from "../EditableObjectText";
+import { readFieldTemplates } from "@/lib/canvas/apply-content-template";
 
 import { memo } from "react";
 import { Handle, Position, NodeResizer, type NodeProps } from "@xyflow/react";
@@ -67,6 +68,7 @@ function GrammarCardNodeComponent({ id, data, selected }: NodeProps) {
           "absolute inset-0 rounded-xl border border-indigo-200/60 bg-gradient-to-br from-indigo-50/80 to-slate-50 p-4 shadow-md dark:border-indigo-800/40 dark:from-indigo-950/30 dark:to-slate-900/50",
           matrixCell ? "overflow-hidden rounded-md shadow-none" : "",
           "h-full w-full",
+          Boolean(data.fieldTemplates) && "nowheel overflow-auto",
           selected && "ring-2 ring-primary ring-offset-2"
         )}
         style={{
@@ -101,7 +103,7 @@ function GrammarCardNodeComponent({ id, data, selected }: NodeProps) {
           </div>
         )}
 
-        {d.exceptions && (
+        {(d.exceptions || readFieldTemplates(data).exceptions) && (
           <div className="mt-2 text-xs text-muted-foreground" style={authoredTextStyle}>
             <span className="font-medium">Exceptions:</span> <EditableObjectText nodeId={id} field="exceptions" value={d.exceptions || ""} fallback="" />
           </div>

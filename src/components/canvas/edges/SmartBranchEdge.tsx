@@ -348,7 +348,7 @@ function RoutedSmartBranchEdge({
           resultWaypointOrigin={d.waypointOrigin === "bend" ? "bend" : "segment-drag"}
         />
       )}
-      {(logicalSelected || (labelRendersOnThisEdge && connectionLabel)) && (
+      {(logicalSelected || (labelRendersOnThisEdge && (connectionLabel || !!labelOwnerData.fieldTemplates))) && (
         <EdgeLabelRenderer>
           {editorSelected && (
             <ConnectorEndpointHandles

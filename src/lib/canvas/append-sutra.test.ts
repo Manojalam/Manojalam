@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { DOMParser as TestDOMParser } from "linkedom";
 import { appendSutra } from "./append-sutra";
+import { editSutraItem, readSutraItems } from "./append-sutra-field";
 const first = {text:"१.३.१ भुवादयो धातवः",href:"https://ashtadhyayi.com/sutraani/1/3/1"};
 const second = {text:"३.२.१२३ वर्तमाने लट्",href:"https://ashtadhyayi.com/sutraani/3/2/123"};
 test("optional meaning stays outside the source link and escapes markup", () => {
@@ -48,3 +50,79 @@ test("legacy first result retains its source when editor has created unlinked ri
  assert.ok(result.richText?.includes(`href="${first.href}"`));
  assert.ok(result.richText?.includes(`<strong>${first.text}</strong></a>, `));
 });
+
+function withBrowserParser(check: () => void) {
+  const original = globalThis.DOMParser;
+  class BrowserParser {
+    parseFromString(html: string) {
+      return new TestDOMParser().parseFromString(`<html><body>${html}</body></html>`, "text/html");
+    }
+  }
+  globalThis.DOMParser = BrowserParser as unknown as typeof DOMParser;
+  try { check(); } finally { globalThis.DOMParser = original; }
+}
+
+const replacement = { number: "7.4.60", text: "हलादिः शेषः", roman: "haladih sesah" };
+
+test("replacing a middle reference changes its link and meaning only, including when links repeat", () => withBrowserParser(() => {
+  const start = appendSutra(undefined, { ...first, meaning: "one, two" });
+  const middle = appendSutra(start, { ...second, meaning: "old", delimiter: " | " });
+  const source = appendSutra(middle, { ...first, meaning: "end", delimiter: " ; " });
+  const next = editSutraItem(source, ", ", 1, { entry: replacement, meaning: "a < b & c", color: "#a73612" });
+  const items = readSutraItems(next, ", ");
+  assert.deepEqual(items.map(part => part.number), ["1.3.1", "7.4.60", "1.3.1"]);
+  assert.deepEqual(items.map(part => part.meaning), ["one, two", "a < b & c", "end"]);
+  assert.equal(items[1].color, "#a73612");
+  assert.equal(next.text, first.text + "\none, two | हलादिः शेषः ७.४.६० — a < b & c ; " + first.text + "\nend");
+  assert.ok(next.richText?.includes("https://ashtadhyayi.com/sutraani/7/4/60"));
+  assert.ok(next.richText?.includes('data-sutra-meaning-scale="80"'));
+  assert.ok(!next.richText?.includes(second.href));
+  assert.ok(source.richText?.includes(second.href));
+}));
+
+test("removing first, middle or last reference leaves one separator and restores single-link metadata", () => withBrowserParser(() => {
+  for (const delimiter of [", ", " ; ", " | ", "", " <&> "]) {
+    const two = appendSutra(first, { ...second, delimiter });
+    const three = editSutraItem(two, delimiter, null, { entry: replacement, meaning: "" });
+    const texts = [first.text, second.text, "हलादिः शेषः ७.४.६०"];
+    for (const index of [0, 1, 2]) {
+      const next = editSutraItem(three, delimiter, index, null);
+      assert.equal(next.text, texts.filter((_, i) => i !== index).join(delimiter));
+    }
+    const one = editSutraItem(two, delimiter, 0, null);
+    assert.equal(one.href, second.href);
+    assert.equal(editSutraItem(one, delimiter, 0, null).text, "");
+  }
+}));
+
+test("meaning changes preserve a custom label, link, nested formatting and field layout", () => withBrowserParser(() => {
+  const source = { text: "my label", richText: `<strong><a href="${first.href}">my label</a></strong>`, paragraphStyle: "text-align: right" };
+  const next = editSutraItem(source, ", ", 0, { meaning: "meaning", color: "red; font-size: 10px" });
+  assert.equal(next.href, first.href);
+  assert.equal(next.paragraphStyle, source.paragraphStyle);
+  assert.equal(next.text, "my label — meaning");
+  assert.ok(next.richText?.includes("<strong><a"));
+  assert.ok(!next.richText?.includes("font-size: 10px"));
+  const removed = editSutraItem(next, ", ", 0, { meaning: "" });
+  assert.equal(removed.text, "my label");
+  assert.equal(removed.href, first.href);
+  assert.ok(!removed.richText?.includes("data-sutra-meaning"));
+}));
+
+test("unlinked numbered sūtras keep their labels and editable meanings", () => withBrowserParser(() => {
+  const original = { text: first.text + ", " + second.text };
+  const glossed = editSutraItem(original, ", ", 1, { meaning: "meaning" });
+  const items = readSutraItems(glossed, ", ");
+  assert.deepEqual(items.map(part => part.text), [first.text, second.text]);
+  assert.equal(items[1].meaning, "meaning");
+  assert.equal(editSutraItem(glossed, ", ", 1, { meaning: "" }).text, original.text);
+}));
+
+test("removing a linked sūtra leaves free text after the reference intact", () => withBrowserParser(() => {
+  const value = appendSutra(undefined, first);
+  const mixed = { ...value, text: value.text + " My note", richText: value.richText + " <em>My note</em>" };
+  const result = editSutraItem(mixed, ", ", 0, null);
+  assert.equal(result.text, " My note");
+  assert.equal(result.href, undefined);
+  assert.ok(result.richText?.includes("<em>My note</em>"));
+}));

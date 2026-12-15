@@ -6,9 +6,10 @@ import { attachmentImageNode } from "@/lib/canvas/attachment-image-node";
 import { readBoardViewport, writeBoardViewport } from "@/lib/storage/board-viewport";
 import { closeDeletedImageNoteGaps, reflowImageNoteRows, imageNotePairs } from "@/lib/canvas/image-note-pairs";
 
-import { applyContentTemplate, supportsContentTemplate } from "@/lib/canvas/apply-content-template";
+import { applyContentTemplate, applyTableContentTemplate, supportsContentTemplate } from "@/lib/canvas/apply-content-template";
 import { removeAppliedTemplateData, type TemplateRemovalTarget } from "@/lib/canvas/remove-applied-template";
-import { normalizeTable, tableTemplateDesign, tablePlainText } from "@/lib/canvas/table";
+import { tableTemplateDesign, tablePlainText } from "@/lib/canvas/table";
+import { refreshConnectorTemplate, refreshTemplateContent } from "@/lib/canvas/refresh-template-content";
 import { expandTablesForMatrix } from "@/lib/canvas/table-to-matrix";
 import { plainTextToRichText } from "@/lib/canvas/rich-text-paste";
 import { applyStyleTemplate, captureTemplateStyle, detachTemplateData, normalizeBoardStyleTemplates, supportsStyleTemplate, templateRolesFromHtml, bindTemplateRoles, refreshTemplateRoles } from "@/lib/canvas/board-style-templates";
@@ -289,8 +290,8 @@ interface CanvasState {
   createStyleTemplate: (sourceId: string, name: string) => string | null;
   saveCardTemplate: (template: BoardCardTemplate) => void;
   arrangeCard: (nodeId: string) => void;
-  applyContentTemplateToNode: (kind: "card" | "sample", templateId: string, nodeId: string, columnId?: string, rowId?: string) => boolean;
-  applyContentTemplateToCells: (kind: "card" | "sample", templateId: string, targets: { nodeId: string; columnId?: string; rowId?: string }[]) => number;
+  applyContentTemplateToNode: (kind: "card" | "sample", templateId: string, nodeId: string, columnId?: string, rowId?: string, field?: string) => boolean;
+  applyContentTemplateToCells: (kind: "card" | "sample", templateId: string, targets: { nodeId: string; columnId?: string; rowId?: string; field?: string }[]) => number;
   createSampleTemplate: (sourceId: string, name: string) => string | null;
   updateSampleTemplate: (id: string, patch: Partial<SampleCardTemplate>, history?: boolean) => void;
   openTemplateSample: (id: string) => void;
@@ -2443,28 +2444,36 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set({ nodes: state.nodes.map(item => item.id === nodeId ? { ...item, selected: true, data: { ...item.data, ...content, freeCardLayout: true } } : { ...item, selected: false }), selectedNodeIds: [nodeId], selectedEdgeIds: [], saveStatus: "unsaved" });
     requestNodeTextEdit(nodeId);
   },
-  applyContentTemplateToNode: (kind, templateId, nodeId, columnId, rowId) => {
+  applyContentTemplateToNode: (kind, templateId, nodeId, columnId, rowId, field) => {
+    pendingTemplateEdits.flush();
     const state = get();
     const node = state.nodes.find(item => item.id === nodeId);
     const template = kind === "card" ? state.settings.cardTemplates?.find(item => item.id === templateId) : state.settings.sampleTemplates?.find(item => item.id === templateId);
-    if (!node || !template || !supportsContentTemplate(node) || node.data.locked || state.board?.accessRole === "viewer" || state.layers.some(layer => layer.id === node.data.layerId && layer.locked)) return false;
+    if (!node || !template || !supportsContentTemplate(node, kind) || node.data.locked || state.board?.accessRole === "viewer" || state.layers.some(layer => layer.id === node.data.layerId && layer.locked)) return false;
     if (kind === "sample" && (template as SampleCardTemplate).table && node.type !== "table") return false;
-    const updated = applyContentTemplate(node, template, kind, columnId, rowId);
+    const updated = applyContentTemplate(node, template, kind, columnId, rowId, field);
     if (updated !== node) state.pushHistory();
     set({ nodes: state.nodes.map(item => item.id === nodeId ? { ...updated, selected: true } : { ...item, selected: false }), selectedNodeIds: [nodeId], selectedEdgeIds: [], saveStatus: "unsaved" });
     return true;
   },
   applyContentTemplateToCells: (kind, templateId, targets) => {
+    pendingTemplateEdits.flush();
     const state = get();
     if (state.board?.accessRole === "viewer") return 0;
     const template = kind === "card" ? state.settings.cardTemplates?.find(item => item.id === templateId) : state.settings.sampleTemplates?.find(item => item.id === templateId);
     if (!template) return 0;
     let count = 0;
     const nodes = state.nodes.map(node => {
-      if (!supportsContentTemplate(node) || node.data.locked || state.layers.some(layer => layer.id === node.data.layerId && layer.locked)) return node;
+      if (!supportsContentTemplate(node, kind) || node.data.locked || state.layers.some(layer => layer.id === node.data.layerId && layer.locked)) return node;
+      const selected = targets.filter(target => target.nodeId === node.id);
+      if (node.type === "table" && kind === "card") {
+        const result = applyTableContentTemplate(node, template as BoardCardTemplate, selected);
+        count += result.count;
+        return result.node;
+      }
       let updated = node;
-      for (const target of targets.filter(target => target.nodeId === node.id)) {
-        const next = applyContentTemplate(updated, template, kind, target.columnId, target.rowId);
+      for (const target of selected) {
+        const next = applyContentTemplate(updated, template, kind, target.columnId, target.rowId, target.field);
         if (next !== updated) { count++; updated = next; }
       }
       return updated;
@@ -2559,25 +2568,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const templates = state.settings.cardTemplates ?? [];
     state.pushHistory();
     const settings = { ...state.settings, cardTemplates: [...templates.filter(item => item.id !== template.id), template] };
-    set({ settings, nodes: state.nodes.map(node => {
-      if (node.type === "table") {
-        const table = normalizeTable(node.data.table);
-        if (table.rows.some(row => Object.values(row.templates ?? {}).some(content => content.template.id === template.id))) {
-          table.rows = table.rows.map(row => ({ ...row, templates: Object.fromEntries(Object.entries(row.templates ?? {}).map(([key, content]) => [key, content.template.id === template.id ? { ...content, template: structuredClone(template) } : content])) }));
-          return { ...node, data: { ...node.data, table, text: tablePlainText(table) } };
-        }
-      }
-      if (node.data.cardTemplateId === template.id) return {
-        ...node,
-        data: { ...node.data, ...cardTemplateNodeData(template, undefined, undefined, cardSections(node.data)),
-          ...(node.data.freeCardLayout ? flexibleCardContent(node.data, settings) : {}),
-        },
-      };
-      if (typeof node.data.richText === "string" && node.data.richText.includes("data-field-label")) {
-        return { ...node, data: { ...node.data, ...flexibleCardContent(node.data, settings) } };
-      }
-      return node;
-    }), saveStatus: "unsaved" });
+    set({ settings, nodes: state.nodes.map(node => refreshTemplateContent(node, template, settings)),
+      edges: state.edges.map(edge => refreshConnectorTemplate(edge, template)), saveStatus: "unsaved" });
   },
   createCardFromTemplate: (id) => {
     const state = get();
@@ -2658,7 +2650,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const state = get();
     const node = state.nodes.find(item => item.id === nodeId);
     if (!node || node.data.locked || state.board?.accessRole === "viewer" || state.layers.some(layer => layer.id === node.data.layerId && layer.locked)) return false;
-    if (target && node.type !== "table") return false;
+    if (target && !("field" in target) && node.type !== "table") return false;
     if (target && "entireTable" in target && (state.selectedNodeIds.length !== 1
       || state.selectedNodeIds[0] !== nodeId || useUIStore.getState().presentationMode)) return false;
     const data = removeAppliedTemplateData(node.data, target);

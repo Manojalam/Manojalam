@@ -1,15 +1,20 @@
 import type { Node } from "@xyflow/react";
 import type { BoardCardTemplate, CardSection } from "../types";
 import { cardSections, cardTemplateNodeData, normalizeCardTemplates } from "./card-templates";
-import { normalizeTable, tablePlainText, type TableAddress } from "./table";
-import { supportsContentTemplate } from "./apply-content-template";
+import { applyCellTemplate, clearTableCells, getCellTemplate, hasTableCell, normalizeTable, tablePlainText, updateCellSections, type TableAddress } from "./table";
+import { objectTemplateFields, readFieldTemplates, supportsContentTemplate } from "./apply-content-template";
 
 export const TEMPLATE_CLIPBOARD_MIME = "application/x-manojalam-template-values";
 export interface TemplateClipboard { template: BoardCardTemplate; sections: CardSection[] }
-export function copyTemplateContent(node: Node, templates: BoardCardTemplate[], cell?: TableAddress): TemplateClipboard | undefined {
+export function copyTemplateContent(node: Node, templates: BoardCardTemplate[], cell?: TableAddress, field?: string): TemplateClipboard | undefined {
   if (node.type === "table") {
     if (!cell) return;
-    const content = normalizeTable(node.data.table).rows.find(row => row.id === cell.rowId)?.templates?.[cell.columnId];
+    const content = getCellTemplate(normalizeTable(node.data.table), cell.columnId, cell.rowId);
+    return content ? structuredClone({ template: content.template, sections: content.sections }) : undefined;
+  }
+  const target = field ?? objectTemplateFields(node)[0];
+  if (target) {
+    const content = readFieldTemplates(node.data)[target];
     return content ? structuredClone({ template: content.template, sections: content.sections }) : undefined;
   }
   const template = templates.find(item => item.id === node.data.cardTemplateId) ?? normalizeCardTemplates([node.data.cardTemplateSnapshot])[0];
@@ -24,23 +29,22 @@ export function parseTemplateClipboard(value: string): TemplateClipboard | undef
     return { template, sections: cardSections({ cardSections: parsed.sections }) };
   } catch { return; }
 }
-export function pasteTemplateContent(node: Node, content: TemplateClipboard, cell?: TableAddress): Node {
+export function pasteTemplateContent(node: Node, content: TemplateClipboard, cell?: TableAddress, field?: string): Node {
   if (node.data.locked || !supportsContentTemplate(node)) return node;
   const { template, sections } = structuredClone(content);
   if (node.type === "table") {
-    const table = normalizeTable(node.data.table);
-    if (!cell || !table.columns.some(column => column.id === cell.columnId) || !table.rows.some(row => row.id === cell.rowId)) return node;
-    const index = table.columns.findIndex(column => column.id === cell.columnId);
-    table.rows = table.rows.map(row => {
-      if (row.id !== cell.rowId) return row;
-      const richCells = { ...row.richCells };
-      delete richCells[cell.columnId];
-      return {
-      ...row, cells: row.cells.map((text, i) => i === index ? "" : text),
-      richCells,
-      templates: { ...row.templates, [cell.columnId]: { template, sections, independent: true } },
-    }; });
+    const source = normalizeTable(node.data.table);
+    if (!cell || !hasTableCell(source, cell.columnId, cell.rowId)) return node;
+    const cleared = clearTableCells(source, { rowIds: [cell.rowId], columnIds: [cell.columnId] });
+    const applied = applyCellTemplate(cleared, template, cell.columnId, cell.rowId);
+    const table = updateCellSections(applied, cell.columnId, cell.rowId, sections);
     return { ...node, data: { ...node.data, table, text: tablePlainText(table) } };
+  }
+  const fields = objectTemplateFields(node);
+  if (fields.length) {
+    const target = field ?? fields[0];
+    if (!fields.includes(target)) return node;
+    return { ...node, data: { ...node.data, fieldTemplates: { ...readFieldTemplates(node.data), [target]: { template, sections, independent: true } } } };
   }
   return { ...node, data: { ...node.data, ...cardTemplateNodeData(template, undefined, undefined, sections), freeCardLayout: false } };
 }

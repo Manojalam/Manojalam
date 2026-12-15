@@ -1,5 +1,6 @@
 "use client";
 import { EditableObjectText } from "../EditableObjectText";
+import { readFieldTemplates } from "@/lib/canvas/apply-content-template";
 
 import { memo, useState } from "react";
 import { Handle, Position, NodeResizer, type NodeProps } from "@xyflow/react";
@@ -59,6 +60,7 @@ const STATUS_COLORS = {
 
 function ShlokaCardNodeComponent({ id, data, selected }: NodeProps) {
   const d = data as ShlokaCardNodeData;
+  const fields = readFieldTemplates(data);
   const matrixCell = d.matrixCell === true;
   const matrixRadius = matrixCellBorderRadius(d.matrixCellRole);
   const dd = d as Record<string, unknown>;
@@ -144,6 +146,7 @@ function ShlokaCardNodeComponent({ id, data, selected }: NodeProps) {
           "absolute inset-0 h-full w-full overflow-hidden rounded-2xl border-2 border-amber-300/60 bg-card p-4 shadow-lg transition-shadow dark:border-amber-700/40",
           studyPalette?.card,
           matrixCell ? "overflow-hidden rounded-md shadow-none" : "",
+          Boolean(data.fieldTemplates) && "nowheel overflow-auto",
           selected && "ring-2 ring-primary ring-offset-2"
         )}
         style={{
@@ -174,7 +177,7 @@ function ShlokaCardNodeComponent({ id, data, selected }: NodeProps) {
             )}
             <div
               className={cn(
-                "truncate font-semibold",
+                fields.title ? "min-w-0 font-semibold" : "truncate font-semibold",
                 studyPalette && "text-lg font-bold tracking-tight",
                 studyPalette?.title
               )}
@@ -198,19 +201,19 @@ function ShlokaCardNodeComponent({ id, data, selected }: NodeProps) {
             "overflow-hidden rounded-xl border p-4 shadow-sm",
             studyPalette?.content ?? "border-amber-200/70 bg-amber-50/80 dark:border-amber-800/60 dark:bg-amber-950/30"
           )}>
-            <p
+            <div
               className={cn(
                 "whitespace-pre-wrap text-[15px] font-medium leading-6 text-slate-900 dark:text-slate-50",
                 ["padaccheda", "anvaya"].includes(compactStudySection) && "font-devanagari text-base leading-7"
               )}
               style={authoredTextStyle}
             >
-              {compactStudyValue || "Double-click to add content"}
-            </p>
+              <EditableObjectText nodeId={id} field={String(STUDY_SECTION_FIELDS[compactStudySection])} value={compactStudyValue} fallback="Double-click to add content" />
+            </div>
           </div>
         ) : (
           <>
-            {d.sourceText && (
+            {(d.sourceText || fields.sourceText) && (
               <div
                 className={cn(
                   "mb-2 text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground",
@@ -226,10 +229,10 @@ function ShlokaCardNodeComponent({ id, data, selected }: NodeProps) {
               "rounded-xl border p-4 shadow-sm",
               studyPalette?.content ?? "border-amber-200/70 bg-amber-50/80 dark:border-amber-800/60 dark:bg-amber-950/30"
             )}>
-              {d.devanagari && (
+              {(d.devanagari || fields.devanagari) && (
                 <div className="whitespace-pre-wrap font-devanagari text-2xl font-medium leading-10 text-slate-950 dark:text-white" style={authoredTextStyle}><EditableObjectText nodeId={id} field="devanagari" value={d.devanagari || ""} fallback="" /></div>
               )}
-              {d.iast && (
+              {(d.iast || fields.iast) && (
                 <div
                   className={cn("mt-2 whitespace-pre-wrap font-iast text-base italic leading-7 text-muted-foreground", studyPalette?.meta)}
                   style={authoredTextStyle}
@@ -245,7 +248,7 @@ function ShlokaCardNodeComponent({ id, data, selected }: NodeProps) {
           const { key, label } = section;
           const field = "field" in section ? section.field : undefined;
           const value = field ? (d as Record<string, unknown>)[field] as string : "";
-          if (!value && key !== "verse") return null;
+          if (!field || (!value && !fields[field])) return null;
           const isCollapsed = collapsed.has(key);
           return (
             <div key={key} className="mt-2 border-t border-border/50 pt-2">
@@ -258,12 +261,12 @@ function ShlokaCardNodeComponent({ id, data, selected }: NodeProps) {
                 {isCollapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
                 {label}
               </button>
-              {!isCollapsed && value && field && (
+              {!isCollapsed && (
                 <div
                   className={cn("mt-1 text-sm", key === "padartha" && "font-devanagari")}
                   style={authoredTextStyle}
                 >
-                  <EditableObjectText nodeId={id} field={field!} value={value} />
+                  <EditableObjectText nodeId={id} field={field} value={value || ""} />
                 </div>
               )}
             </div>

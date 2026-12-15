@@ -41,6 +41,7 @@ export interface BoardExportRequest {
 interface UIState {
   wholeTableNodeId: string | null;
   tableTextCell: { nodeId: string; rowId: string; columnId: string } | null;
+  selectedObjectField: { nodeId: string; field: string } | null;
   templateTextTarget: { nodeId: string; sectionId: string; repeatId: string; fieldId: string; columnId?: string; rowId?: string } | null;
   propertiesTab: "style" | "text" | "sutra" | "shape" | "layout" | "data" | "template" | "specific";
   objectToolsHost: { nodeId: string; element: HTMLDivElement } | null;
@@ -218,6 +219,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   selectedTableCell: null,
   selectedTableCells: [],
   tableTextCell: null,
+  selectedObjectField: null,
   wholeTableNodeId: null,
   fillingTableColumn: null,
   templateTextTarget: null,
