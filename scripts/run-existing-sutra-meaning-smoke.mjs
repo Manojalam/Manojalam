@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer-core';
+import { confirmTableAction } from './table-properties.mjs';
 const browser=await puppeteer.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
 const page=await browser.newPage();page.setDefaultTimeout(20000);page.on('dialog',d=>d.accept());const errors=[];page.on('pageerror',e=>errors.push(e.message));
 page.on('console', message => { if (message.text().includes('Invalid content')) errors.push(message.text()); });
@@ -43,8 +44,8 @@ try{
  assert.equal(await page.$eval(cell('r1')+' [data-sutra-meaning]',e=>e.textContent),'Updated meaning','source changes and reload preserve the custom meaning');
  await page.click(cell('r2'));await page.locator('[role="tab"]::-p-text(Sūtra lookup)').click();await open();assert.equal(await page.$eval('textarea[aria-label="Existing sūtrārtha"]',e=>e.value),'ङितो लस्य परस्मैपदमिकारान्तं यत्तस्य लोपः स्यात् ।');
  await page.click('[data-id="shape"]');await page.locator('[role="tab"]::-p-text(Sūtra lookup)').click();await open();await fill('Object meaning');await save();assert.ok((await page.$eval('[data-id="shape"]',e=>e.textContent)).includes('Object meaning'));
- await page.click(cell('r1'));await page.locator('[role="tab"]::-p-text(Table)').click();
- await page.locator('button::-p-text(Clear table contents)').click();
+ await page.click(cell('r1'));
+ await confirmTableAction(page, 'Clear table contents');
  await page.waitForFunction(()=>Array.from(document.querySelectorAll('[data-id="table"] .tiptap')).every(e=>!e.textContent.trim()));
  assert.ok(await page.$(cell('r2')),'clearing preserves table cells');
  await page.click('button[title="Undo (⌘Z)"]');await page.waitForFunction(()=>document.querySelector('[data-id="table"]')?.textContent.includes('Updated meaning'));

@@ -35,9 +35,13 @@ export function clearTableCells(table: CanvasTable, range: TableMerge): CanvasTa
   return next;
 }
 export type CellVerticalAlign = "top" | "middle" | "bottom";
-export interface CanvasTable { headerTemplates?: Record<string, TableTemplateContent>; headerMinHeight?: number; cellVerticalAlign?: Record<string, Record<string, CellVerticalAlign>>; columns: TableColumn[]; rows: TableRow[]; showRowLabels?: boolean; labelHeader?: string; labelHeaderRichText?: string; labelWidth?: number; merges?: TableMerge[] }
+export interface CanvasTable { headerTemplates?: Record<string, TableTemplateContent>; headerMinHeight?: number; cellVerticalAlign?: Record<string, Record<string, CellVerticalAlign>>; columns: TableColumn[]; rows: TableRow[]; showHeaderRow?: boolean; showRowLabels?: boolean; labelHeader?: string; labelHeaderRichText?: string; labelWidth?: number; merges?: TableMerge[] }
 export const TABLE_HEADER = "$table-header";
 export const TABLE_LABEL = "$row-label";
+/** Body columns, excluding the optional row labels, use A through Z, AA, etc. */
+export function tableColumnLetter(index: number): string {
+  return (index >= 26 ? tableColumnLetter(Math.floor(index / 26) - 1) : "") + String.fromCharCode(65 + index % 26);
+}
 export const MAX_TABLE_COLUMNS = 30;
 export const MAX_TABLE_ROWS = 500;
 const id = () => crypto.randomUUID();
@@ -142,8 +146,11 @@ function buildTable(value: unknown, shared: boolean): CanvasTable {
   const table: CanvasTable = { columns, rows, ...(typeof source?.headerMinHeight === "number" && Number.isFinite(source.headerMinHeight) ? { headerMinHeight: Math.max(0, Math.min(10000, source.headerMinHeight)) } : {}), ...(typeof source?.labelHeader === "string" ? { labelHeader: source.labelHeader } : {}), ...(typeof source?.labelHeaderRichText === "string" ? { labelHeaderRichText: source.labelHeaderRichText } : {}), ...(typeof source?.labelWidth === "number" && Number.isFinite(source.labelWidth) ? { labelWidth: Math.max(60, Math.min(4000, source.labelWidth)) } : {}), ...(source?.showRowLabels === true ? { showRowLabels: true } : {}) };
   const headerTemplates = normalizeTemplates(source?.headerTemplates);
   if (Object.keys(headerTemplates).length) table.headerTemplates = headerTemplates;
+  // Validate stored geometry before applying visibility. Hidden cells retain
+  // their spans and alignment when the board is saved and reopened.
   const rowOrder = tableRowOrder(table);
-  const columnOrder = [...(table.showRowLabels ? [TABLE_LABEL] : []), ...columns.map(column => column.id)];
+  const columnOrder = [TABLE_LABEL, ...columns.map(column => column.id)];
+  if (source?.showHeaderRow === false) table.showHeaderRow = false;
   const vertical: NonNullable<CanvasTable["cellVerticalAlign"]> = {};
   for (const rowId of rowOrder) for (const columnId of columnOrder) {
     const value = source?.cellVerticalAlign?.[rowId]?.[columnId];
@@ -169,9 +176,87 @@ export function addTableRow(table: CanvasTable, after = table.rows.length - 1): 
   rows.splice(Math.max(0, Math.min(rows.length, after + 1)), 0, { id: id(), cells: table.columns.map(() => "") });
   return normalizeTable({ ...table, rows });
 }
-export function addTableColumn(table: CanvasTable): CanvasTable {
+/** Inserting inside a span extends it. A full-width title or footer also
+ * extends at either outside edge, including when enabling the label column. */
+function extendColumnSpans(table: CanvasTable, index: number, columnId: string): TableMerge[] {
+  const sides = new Set(table.rows.filter(row => row.aboveHeader || row.footer).map(row => row.id));
+  // A hidden label may already belong to a separate vertical merge.
+  if (columnId === TABLE_LABEL) {
+    for (const span of table.merges ?? []) {
+      if (span.columnIds.includes(TABLE_LABEL)) for (const rowId of span.rowIds) sides.delete(rowId);
+    }
+  }
+  const rightId = table.columns[index]?.id;
+  const merges = (table.merges ?? []).map(merge => {
+    const at = rightId ? merge.columnIds.indexOf(rightId) : -1;
+    const fullWidth = merge.rowIds.every(rowId => sides.has(rowId))
+      && table.columns.every(column => merge.columnIds.includes(column.id));
+    if (merge.columnIds.includes(columnId) || (at <= 0 && !fullWidth)) return merge;
+    const columnIds = [...merge.columnIds];
+    columnIds.splice(at < 0 ? columnIds.length : at, 0, columnId);
+    return { ...merge, columnIds };
+  });
+  // A one-column table needs no stored merge until it gets a second column.
+  if (table.columns.length === 1 && !table.showRowLabels) {
+    for (const merge of merges) for (const rowId of merge.rowIds) sides.delete(rowId);
+    const first = table.columns[0].id;
+    for (const rowId of sides) merges.push({ rowIds: [rowId], columnIds: index === 0 ? [columnId, first] : [first, columnId] });
+  }
+  return merges;
+}
+
+function insertColumnAt(table: CanvasTable, index: number): CanvasTable {
   if (table.columns.length >= MAX_TABLE_COLUMNS) return table;
-  return { ...table, columns: [...table.columns, { id: id(), name: `Column ${table.columns.length + 1}` }], rows: table.rows.map(row => ({ ...row, cells: [...row.cells, ""] })) };
+  const columnId = id();
+  const merges = extendColumnSpans(table, index, columnId);
+  const mergedHeader = merges.some(merge => merge.rowIds.includes(TABLE_HEADER) && merge.columnIds.includes(columnId));
+  const columns = [...table.columns];
+  columns.splice(index, 0, { id: columnId, name: mergedHeader ? "" : `Column ${columns.length + 1}` });
+  const rows = table.rows.map(row => {
+    const cells = [...row.cells];
+    cells.splice(index, 0, "");
+    return { ...row, cells };
+  });
+  return { ...table, columns, rows, ...(merges.length ? { merges } : {}) };
+}
+
+export function addTableColumn(table: CanvasTable): CanvasTable {
+  return insertColumnAt(table, table.columns.length);
+}
+
+export function insertTableColumn(table: CanvasTable, columnId: string, side: "left" | "right"): CanvasTable {
+  if (columnId === TABLE_LABEL) return table.showRowLabels && side === "right" ? insertColumnAt(table, 0) : table;
+  const index = table.columns.findIndex(column => column.id === columnId);
+  if (index < 0) return table;
+  return insertColumnAt(table, side === "left" ? index : index + 1);
+}
+
+export function setTableRowLabels(table: CanvasTable, show: boolean): CanvasTable {
+  if (show === !!table.showRowLabels) return table;
+  if (show) {
+    const merges = extendColumnSpans(table, 0, TABLE_LABEL);
+    return { ...table, showRowLabels: true, ...(merges.length ? { merges } : {}) };
+  }
+  // A full-width heading or footer originally edited with labels visible
+  // stores its title in the label. Keep that title in view without replacing
+  // any separately authored cell.
+  const first = table.columns[0].id;
+  const rows = table.rows.map(row => {
+    if ((!row.aboveHeader && !row.footer) || row.cells[0] || row.richCells?.[first] || row.templates?.[first]) return row;
+    if (!row.label && !row.labelRichText && !row.templates?.[TABLE_LABEL]) return row;
+    const span = tableMergeAt(table, { rowId: row.id, columnId: TABLE_LABEL });
+    if (span?.columnIds.length !== table.columns.length + 1) return row;
+    const next = { ...row, cells: [row.label ?? "", ...row.cells.slice(1)] };
+    if (row.labelRichText) next.richCells = { ...row.richCells, [first]: row.labelRichText };
+    if (row.templates?.[TABLE_LABEL]) {
+      next.templates = { ...row.templates, [first]: row.templates[TABLE_LABEL] };
+      delete next.templates[TABLE_LABEL];
+    }
+    delete next.label;
+    delete next.labelRichText;
+    return next;
+  });
+  return { ...table, rows, showRowLabels: false };
 }
 export function removeTableRow(table: CanvasTable, rowId: string): CanvasTable {
   return table.rows.length <= 1 ? table : normalizeTable({ ...table, rows: table.rows.filter(row => row.id !== rowId) });
@@ -274,7 +359,7 @@ export function tableMinimumWidth(table: CanvasTable, fontSize = 16): number {
 
 export function hasTableCell(table: CanvasTable, columnId: string, rowId: string): boolean {
   return (columnId === TABLE_LABEL ? !!table.showRowLabels : table.columns.some(column => column.id === columnId))
-    && (rowId === TABLE_HEADER || table.rows.some(row => row.id === rowId));
+    && (rowId === TABLE_HEADER ? table.showHeaderRow !== false : table.rows.some(row => row.id === rowId));
 }
 
 export function getCellTemplate(table: CanvasTable, columnId: string, rowId: string): TableTemplateContent | undefined {
@@ -305,8 +390,28 @@ export function updateCellSections(table: CanvasTable, columnId: string, rowId: 
 }
 
 
+// Search uses span identity to visit each merged cell once. Cache a visible
+// projection without changing the original span in the board or undo history.
+const visibleSpans = new WeakMap<TableMerge, Map<number, TableMerge | undefined>>();
+function visibleSpan(table: CanvasTable, span: TableMerge): TableMerge | undefined {
+  const hideHeader = table.showHeaderRow === false && span.rowIds.includes(TABLE_HEADER);
+  const hideLabels = !table.showRowLabels && span.columnIds.includes(TABLE_LABEL);
+  if (!hideHeader && !hideLabels) return span;
+  const key = (hideHeader ? 1 : 0) + (hideLabels ? 2 : 0);
+  const views = visibleSpans.get(span) ?? new Map<number, TableMerge | undefined>();
+  if (!views.has(key)) {
+    const rowIds = hideHeader ? span.rowIds.filter(id => id !== TABLE_HEADER) : span.rowIds;
+    const columnIds = hideLabels ? span.columnIds.filter(id => id !== TABLE_LABEL) : span.columnIds;
+    views.set(key, rowIds.length * columnIds.length > 1 ? { rowIds, columnIds } : undefined);
+    visibleSpans.set(span, views);
+  }
+  return views.get(key);
+}
+
 export function tableMergeAt(table: CanvasTable, address: TableAddress): TableMerge | undefined {
-  return table.merges?.find(merge => merge.rowIds.includes(address.rowId) && merge.columnIds.includes(address.columnId));
+  if ((address.rowId === TABLE_HEADER && table.showHeaderRow === false) || (address.columnId === TABLE_LABEL && !table.showRowLabels)) return;
+  const merge = table.merges?.find(merge => merge.rowIds.includes(address.rowId) && merge.columnIds.includes(address.columnId));
+  return merge && visibleSpan(table, merge);
 }
 
 /** Expand selections around existing spans so merging never leaves overlapping cells. */
@@ -319,7 +424,9 @@ export function tableRange(table: CanvasTable, start: TableAddress, end: TableAd
   let expanded = true;
   while (expanded) {
     expanded = false;
-    for (const merge of table.merges ?? []) {
+    for (const span of table.merges ?? []) {
+      const merge = visibleSpan(table, span);
+      if (!merge) continue;
       const t = rows.indexOf(merge.rowIds[0]), b = rows.indexOf(merge.rowIds.at(-1)!);
       const l = columns.indexOf(merge.columnIds[0]), rr = columns.indexOf(merge.columnIds.at(-1)!);
       if (t > bottom || b < top || l > right || rr < left) continue;
@@ -339,11 +446,11 @@ export function mergeTableCells(table: CanvasTable, start: TableAddress, end: Ta
 export function splitTableCells(table: CanvasTable, address: TableAddress): CanvasTable {
   const merge = tableMergeAt(table, address);
   if (!merge) return table;
-  return { ...table, merges: table.merges!.filter(item => item !== merge) };
+  return { ...table, merges: table.merges!.filter(item => visibleSpan(table, item) !== merge) };
 }
 
 export function tableRowOrder(table: CanvasTable): string[] {
-  return [...table.rows.filter(row => row.aboveHeader).map(row => row.id), TABLE_HEADER, ...table.rows.filter(row => !row.aboveHeader && !row.footer).map(row => row.id), ...table.rows.filter(row => row.footer).map(row => row.id)];
+  return [...table.rows.filter(row => row.aboveHeader).map(row => row.id), ...(table.showHeaderRow === false ? [] : [TABLE_HEADER]), ...table.rows.filter(row => !row.aboveHeader && !row.footer).map(row => row.id), ...table.rows.filter(row => row.footer).map(row => row.id)];
 }
 function crossesTableHeading(table: CanvasTable, rowIds: string[]): boolean {
   const headings = new Set([TABLE_HEADER, ...table.rows.filter(row => row.aboveHeader).map(row => row.id)]);
@@ -400,7 +507,7 @@ function movedRowOrder(table: CanvasTable, rowId: string, direction: -1 | 1, col
     const reordered = [...section.slice(0, before), ...(direction === -1 ? [...moving, ...neighbor] : [...neighbor, ...moving]), ...section.slice(after + 1)];
     let index = 0;
     const rows = table.rows.map(item => members.has(item.id) ? reordered[index++] : item);
-    const order = tableRowOrder({ ...table, rows });
+    const order = tableRowOrder({ ...table, rows, showHeaderRow: true });
     const broken = (table.merges ?? []).filter(merge => !keepsMergedCellsTogether({ ...table, merges: [merge] }, order, "rowIds"));
     if (!broken.length) return rows;
     let expanded = false;

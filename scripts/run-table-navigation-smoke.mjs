@@ -1,10 +1,13 @@
 // Start the app; BOARD_TEST_URL and BOARD_TEST_BROWSER override local defaults.
 import assert from "node:assert/strict";
 import puppeteer from "puppeteer-core";
+import { openTableGroup } from "./table-properties.mjs";
 
 const base = process.env.BOARD_TEST_URL ?? "http://localhost:3093";
 const browser = await puppeteer.launch({ executablePath: process.env.BOARD_TEST_BROWSER ?? "C:/Program Files/Google/Chrome/Application/chrome.exe", headless: true });
 const page = await browser.newPage();
+page.setDefaultTimeout(9000);
+page.setDefaultNavigationTimeout(60000);
 const errors = [];
 page.on("pageerror", error => errors.push(error.message));
 const cell = (row, column) => `[role="group"][data-row="r${row}"][data-column="c${column}"]`;
@@ -23,7 +26,8 @@ try {
   db.close()});
   
   await page.goto(`${base}/app/boards/guest-column-fill`, { waitUntil: "networkidle0" });
-  const active = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
+  // Focus moves from the cell group into its rich-text editor or inline field.
+  const active = () => page.evaluate(() => document.activeElement?.closest('[data-row][data-column]')?.getAttribute('aria-label'));
   const tab = async (reverse = false) => { if (reverse) await page.keyboard.down('Shift'); await page.keyboard.press('Tab'); if (reverse) await page.keyboard.up('Shift'); };
   await page.focus('[aria-label="Column 1 name"]');
   await tab(); assert.equal(await active(), 'Column 2 name');
@@ -47,25 +51,36 @@ try {
   await page.keyboard.press('ArrowUp'); assert.equal(await active(), 'Row 2 label');
   await page.keyboard.press('ArrowUp'); assert.equal(await active(), 'Row 1 label');
   // Arrows inside text remain native caret navigation.
-  await page.$eval('[aria-label="Row 1 label"]', el => { el.focus(); el.setSelectionRange(3,3); });
+  const labelEditor='[aria-label="Row 1 label"] [contenteditable=true]';
+  await page.waitForSelector(labelEditor,{visible:true});
+  await page.$eval(labelEditor, el => {
+    el.focus();
+    const text=document.createTreeWalker(el,NodeFilter.SHOW_TEXT).nextNode();
+    getSelection().collapse(text,3);
+  });
   await page.keyboard.press('ArrowRight'); assert.equal(await active(), 'Row 1 label');
-  assert.equal(await page.$eval('[aria-label="Row 1 label"]', el => el.selectionStart), 4);
-  await page.$eval('[aria-label="Row 1 label"]', el => el.setSelectionRange(el.value.length, el.value.length));
+  assert.equal(await page.evaluate(() => getSelection().anchorOffset), 4);
+  await page.keyboard.press('End');
   await page.keyboard.press('ArrowRight'); assert.equal(await active(), 'Row 1, Column 0');
   await page.focus('[aria-label="Row 3, Column 2"]');
   await tab(); assert.equal(await active(), 'Row 4 label');
   assert.equal(await page.$$eval('tbody tr', rows => rows.length), 4);
   // A generated template cell participates in the same grid navigation.
   await page.locator('[aria-label="Row 2, Column 0"]').click();
-  await page.select('[aria-label="Template"]', 'step');
-  await page.focus(cell(1,0));
-  await page.keyboard.press('ArrowLeft'); assert.equal(await active(), 'Row 2 label');
-  await tab(); assert.equal(await active(), 'Template text, Column 0');
-  await tab(true); assert.equal(await active(), 'Row 2 label');
+  await page.locator('#properties-tab-template').click();
+  await page.select('#properties-template [aria-label="Template"]', 'step');
+  await page.locator('#properties-template button::-p-text(Use in selected cell)').click();
+  await page.waitForSelector(cell(1,0)+' [data-inline-template] textarea',{visible:true});
+  await page.focus('[aria-label="Row 2 label"]');
+  await tab(); assert.equal(await active(), 'Template text, Row 2, Column 0');
+  // Tab within a template edits fields. Check reverse grid traversal from the next cell.
+  await page.focus(cell(1,1));
+  await tab(true); assert.equal(await active(), 'Template text, Row 2, Column 0');
   await page.screenshot({path:'.tmp/table-row-labels.png'});
+  await openTableGroup(page, 'whole');
   await page.locator('[aria-label="Row labels"]').click();
   await page.focus('[aria-label="Row 1, Column 2"]');
-  await tab(); assert.equal(await active(), 'Template text, Column 0');
+  await tab(); assert.equal(await active(), 'Template text, Row 2, Column 0');
   assert.deepEqual(errors, []);
   console.log('PASS row header appearance, Tab/Shift+Tab, arrows, caret editing, new-row labels, template cells and labels-off navigation');
 } finally {

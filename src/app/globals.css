@@ -775,6 +775,38 @@ mark { border-radius: 2px; padding: 0 2px; }
 #board-properties #properties-table-tools .property-group-body button:not([aria-pressed="true"]) {
   border-color: var(--property-rule);
 }
+#properties-table-tools:not(:empty) + [data-table-locked] { display: none; }
+#properties-table-tools .property-heading[aria-expanded="true"] {
+  color: color-mix(in srgb, var(--primary) 74%, var(--foreground));
+}
+#properties-table-tools .table-group-body :where(button) {
+  display: flex;
+  min-width: 0;
+  min-height: 2.125rem;
+  align-items: center;
+  justify-content: center;
+  gap: .375rem;
+  padding: .35rem .5rem;
+  border: 1px solid var(--property-rule);
+  border-radius: .45rem;
+  font-weight: 500;
+}
+#properties-table-tools .table-group-body button:disabled { opacity: .4; }
+#properties-table-tools .table-group-body button:enabled:hover { background-color: var(--muted); }
+#properties-table-tools .table-group-body button[aria-pressed="true"] {
+  color: color-mix(in srgb, var(--primary) 74%, var(--foreground));
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+}
+#properties-table-tools .table-group-body input[type="checkbox"] {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--primary);
+}
+#properties-table-tools [data-table-group="danger"] .property-heading > svg:first-child,
+#properties-table-tools [data-table-group="danger"] .table-group-body button:hover { color: var(--destructive); }
+@media (pointer: coarse) {
+  #properties-table-tools .table-group-body :where(button, input[type="number"]) { min-height: 44px; }
+}
 #board-properties .property-body :where(button, label, p, span, div, input, select):is(.text-\[9px\], .text-\[10px\]) {
   font-size: 0.71rem;
 }

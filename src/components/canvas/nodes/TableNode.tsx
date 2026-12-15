@@ -2,18 +2,17 @@
 import { resolveSurfaceStyle } from "@/lib/style-utils";
 import { objectTextDefaults, OBJECT_TEXT_DEFAULTS_CLASS } from "@/lib/canvas/object-text-style";
 
-import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ComponentProps, type TextareaHTMLAttributes } from "react";
+import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type TextareaHTMLAttributes } from "react";
 import { toast } from "sonner";
 import { advanceSutraTableCell } from "@/lib/canvas/sutra-next-cell";
 import { tableTextTemplate } from "@/lib/canvas/table-text-format";
-import { moveTableRow, readTable } from "@/lib/canvas/table";
+import { moveTableRow, readTable, insertTableColumn, setTableRowLabels } from "@/lib/canvas/table";
 import { resizeTableGrid } from "@/lib/canvas/table-resize";
 import { TableGridResizeHandles } from "./TableGridResizeHandles";
-import { TableOrderControls } from "../TableOrderControls";
-import { PropertyGroup } from "../PropertyGroup";
+import { TableProperties, type TableGroup, type TableSelection } from "../TableProperties";
 import { createPortal } from "react-dom";
 import { NodeResizeControl, type NodeProps } from "@xyflow/react";
-import { AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowLeftRight, ChevronDown, GripVertical, PanelTop, Plus, Rows3, Scan, Trash2 } from "lucide-react";
+import { ArrowLeftRight, ChevronDown, GripVertical, Trash2 } from "lucide-react";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
 import { NodeHandles } from "./NodeHandles";
@@ -54,11 +53,6 @@ function TableInput(props: TextareaHTMLAttributes<HTMLTextAreaElement> & { "data
   </div>;
 }
 
-// The floating toolbar shares the actions, but does not need sidebar sections.
-function TableToolGroup({ docked, ...props }: ComponentProps<typeof PropertyGroup> & { docked: boolean }) {
-  return docked ? <PropertyGroup defaultOpen {...props}
-    bodyClassName="[&_button]:flex [&_button]:min-h-8 [&_button]:min-w-0 [&_button]:items-center [&_button]:justify-center [&_button]:gap-1 [&_button]:rounded-md [&_button]:border [&_button]:px-2 [&_button]:py-1 [&_button]:font-medium [&_button:enabled:hover]:bg-muted [&_button:disabled]:opacity-40 [&_button[aria-pressed=true]]:border-primary [&_button[aria-pressed=true]]:bg-primary/10 [&_button[aria-pressed=true]]:text-primary" /> : <>{props.children}</>;
-}
 
 function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps) {
   const resizeControls = useNodeManualResize(id);
@@ -82,11 +76,24 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
   const [reshapeColumns, setReshapeColumns] = useState("1");
   const [reshapeOrder, setReshapeOrder] = useState<"rows" | "columns">("rows");
   const [conversionError, setConversionError] = useState("");
-  const [selection, setSelection] = useState<{ start: TableAddress; end: TableAddress } | null>(null);
+  const [selectedRange, setSelection] = useState<TableSelection | null>(() => {
+    // A switch to the phone layout may remount the canvas while the selected
+    // cell still belongs to the current table.
+    const cell = useUIStore.getState().selectedTableCell;
+    return selected && cell?.nodeId === id ? { start: cell, end: cell } : null;
+  });
+  const [activeGroup, setActiveGroup] = useState<TableGroup | null>(selectedRange ? "cell" : "whole");
+  const [pickingRange, setPickingRange] = useState(false);
+  const changeGroup = (next: TableGroup | null) => {
+    setActiveGroup(next);
+    setPickingRange(false);
+  };
   const [toolbarOffset, setToolbarOffset] = useState({ x: 0, y: 0 });
   const [editingCell, setEditingCell] = useState<string | null>(null);
   const [editFocusPoint, setEditFocusPoint] = useState<TextEntryTarget | null>(null);
-  const range = selection ? tableRange(table, selection.start, selection.end, "select") : undefined;
+  const range = selectedRange ? tableRange(table, selectedRange.start, selectedRange.end, "select") : undefined;
+  // Undo can remove the row or column we just inserted.
+  const selection = range ? selectedRange : null;
   const multipleCells = !!range && range.rowIds.length * range.columnIds.length > 1;
   const selectedAddresses = selected && range ? range.rowIds.flatMap(rowId => range.columnIds.map(columnId => {
     const merge = tableMergeAt(table, { rowId, columnId });
@@ -99,7 +106,6 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     if (cells.length || useUIStore.getState().selectedTableCells[0]?.nodeId === id) useUIStore.setState({ selectedTableCells: cells });
     return () => { if (useUIStore.getState().selectedTableCells[0]?.nodeId === id) useUIStore.setState({ selectedTableCells: [] }); };
   }, [id, selectionKey]);
-  const activeRow = table.rows.find(row => row.id === selection?.start.rowId);
   const settings = useCanvasStore(state => state.settings);
   const zoom = useCanvasStore(state => selected ? state.viewport.zoom : 1);
   const viewer = useCanvasStore(state => state.board?.accessRole === "viewer");
@@ -107,6 +113,9 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
   const presentation = useUIStore(state => state.presentationMode);
   const propertiesTab = useUIStore(state => state.propertiesTab);
   const wholeTable = useUIStore(state => state.wholeTableNodeId === id);
+  const panelVisible = useUIStore(state => !!state.boardPanel && !state.layoutPanelOpen && !state.layersPanelOpen);
+  const showPanel = !!dockedTools && selected && panelVisible && propertiesTab === "specific";
+  const pickEnd = showPanel && pickingRange && !!selection;
   useEffect(() => {
     if (!selected && useUIStore.getState().wholeTableNodeId === id) useUIStore.setState({ wholeTableNodeId: null });
   }, [selected, id]);
@@ -157,8 +166,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     if (!result.table) return;
     const next = result.table;
     write(next);
-    setSelection(null); setEditingCell(null); useUIStore.setState({ selectedTableCell: null });
-    if (useUIStore.getState().fillingTableColumn?.nodeId === id) useUIStore.setState({ fillingTableColumn: null });
+    clearSelection();
     const state = useCanvasStore.getState();
     state.setNodes(nodes => nodes.map(node => node.id === id ? { ...node, data: { ...node.data, tableMinHeight: 0 }, style: { ...node.style, width: Math.max(240, tableMinimumWidth(next, Number(data.fontSize) || settings.defaultFontSize)), height: 80 } } : node));
   };
@@ -172,28 +180,32 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     const clamped = height === undefined ? undefined : Math.max(0, Math.min(10000, height));
     // Freeze other rendered rows before removing the outer minimum, so resizing
     // one row does not redistribute spare height throughout the whole table.
-    next.headerMinHeight = rowId === TABLE_HEADER ? clamped : heights[TABLE_HEADER];
+    next.headerMinHeight = rowId === TABLE_HEADER ? clamped : heights[TABLE_HEADER] ?? next.headerMinHeight;
     next.rows = next.rows.map(row => ({ ...row, minHeight: row.id === rowId ? clamped : heights[row.id] ?? row.minHeight }));
     write(next, history);
     useCanvasStore.getState().updateNodeData(id, { tableMinHeight: 0 });
   };
   const fitRow = (rowId: string) => resizeRow(rowId, undefined, renderedRowHeights());
-  const resizeColumn = (columnId: string, width: number, history = true) => {
-    if (!Number.isFinite(width)) return;
+  const applyWidths = (widths: Map<string, number>, history: boolean) => {
     const next = current();
-    next.columns = next.columns.map(column => ({ ...column, width: column.id === columnId ? Math.max(60, Math.min(4000, width)) : columnWidth(column.id) }));
-    if (next.showRowLabels) next.labelWidth = columnId === TABLE_LABEL ? Math.max(60, Math.min(4000, width)) : columnWidth(TABLE_LABEL);
+    next.columns = next.columns.map(column => ({ ...column, width: widths.get(column.id) ?? columnWidth(column.id) }));
+    if (next.showRowLabels) next.labelWidth = widths.get(TABLE_LABEL) ?? columnWidth(TABLE_LABEL);
     write(next, history);
     const total = next.columns.reduce((sum, column) => sum + column.width!, next.showRowLabels ? next.labelWidth! : 0);
     useCanvasStore.getState().setNodes(nodes => nodes.map(node => node.id === id ? { ...node, style: { ...node.style, width: total + tableBorderWidth * 2 } } : node));
   };
-  const fitColumn = (columnId: string, history = true) => {
+  const resizeColumn = (columnId: string, width: number, history = true) => {
+    if (Number.isFinite(width)) applyWidths(new Map([[columnId, Math.max(60, Math.min(4000, width))]]), history);
+  };
+  // Fitting every column scans the grid once and commits one undo step.
+  const fitColumn = (columnId?: string, history = true) => {
     const measurement = document.createElement("div");
     Object.assign(measurement.style, { position: "fixed", left: "-10000px", width: "max-content", whiteSpace: "pre" });
     document.body.append(measurement);
-    let width = 60;
+    const widths = new Map<string, number>();
     for (const cell of Array.from(tableElement.current?.querySelectorAll<HTMLElement>("[data-cell-column]") ?? [])) {
-      if (cell.dataset.cellColumn !== columnId || Number(cell.getAttribute("colspan")) > 1) continue;
+      const key = cell.dataset.cellColumn;
+      if (!key || (columnId && key !== columnId) || Number(cell.getAttribute("colspan")) > 1) continue;
       measurement.style.font = getComputedStyle(cell).font;
       const input = cell.querySelector("textarea");
       measurement.replaceChildren();
@@ -207,9 +219,11 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
           measurement.append(clone);
         } else measurement.textContent = cell.textContent;
       }
-      width = Math.max(width, measurement.getBoundingClientRect().width + 24);
+      const measured = Math.ceil(measurement.getBoundingClientRect().width + 24);
+      widths.set(key, Math.max(widths.get(key) ?? 60, Math.min(1600, measured)));
     }
-    measurement.remove(); resizeColumn(columnId, Math.min(1600, Math.ceil(width)), history);
+    measurement.remove();
+    if (widths.size) applyWidths(widths, history);
   };
   const fitToggledColumn = useEffectEvent((columnId: string) => {
     useCanvasStore.getState().updateNodeData(id, { tableMinHeight: 0 });
@@ -244,7 +258,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     if (source.aboveHeader) { inserted.aboveHeader = true; inserted.header = true; }
     if (source.footer) inserted.footer = true;
     write(next);
-    selectCell({ rowId: inserted.id, columnId: selection?.start.columnId ?? next.columns[0].id });
+    selectCell({ rowId: inserted.id, columnId: selection?.start.columnId ?? next.columns[0].id }, false, false, "row");
   };
   const color = typeof data.borderColor === "string" ? data.borderColor : "#94a3b8";
   const defaultFont = FONT_OPTIONS.find(font => font.label === settings.defaultFont)?.value ?? `${settings.defaultFont}, system-ui, sans-serif`;
@@ -286,10 +300,21 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     fit();
     return () => { cancelAnimationFrame(frame); observer.disconnect(); };
   }, [id, minimumWidth, nodeWidth, data.tableMinHeight, tableBorderWidth]);
-  const selectCell = (address: TableAddress, extend = false, openTemplate = true) => {
+  const clearSelection = () => {
+    setSelection(null);
+    setEditingCell(null);
+    setEditFocusPoint(null);
+    changeGroup("whole");
+    useUIStore.setState({ wholeTableNodeId: null, tableTextCell: null, selectedTableCell: null, fillingTableColumn: null });
+  };
+  const selectCell = (address: TableAddress, extend = false, openTemplate = true, keepGroup?: TableGroup) => {
+    const columnHeading = address.rowId === TABLE_HEADER;
+    const rowLabel = address.columnId === TABLE_LABEL;
+    const bodyLabel = rowLabel && table.rows.some(row => row.id === address.rowId && !row.aboveHeader && !row.footer);
+    changeGroup(keepGroup ?? (extend ? "cell" : columnHeading ? (rowLabel ? "whole" : "column") : bodyLabel ? "row" : "cell"));
     if (extend) { setEditingCell(null); setEditFocusPoint(null); }
     useUIStore.setState({ wholeTableNodeId: null });
-    setSelection(previous => ({ start: extend && previous ? previous.start : address, end: address }));
+    setSelection({ start: extend && selection ? selection.start : address, end: address });
     const target = !extend ? { nodeId: id, ...address } : null;
     // Keep the form's target in step even when navigating in Text mode or
     // focusing a cell's extra text without opening its template form.
@@ -298,6 +323,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     if (openTemplate && !extend) openCell(address.columnId, address.rowId);
   };
   const selectWholeTable = () => {
+    changeGroup("whole");
     (document.activeElement as HTMLElement | null)?.blur();
     const rows = tableRowOrder(current());
     const columns = [...(current().showRowLabels ? [TABLE_LABEL] : []), ...current().columns.map(column => column.id)];
@@ -306,16 +332,31 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     setEditFocusPoint(null);
     useUIStore.setState({ wholeTableNodeId: id, activeTextSelection: null, tableTextCell: null, selectedTableCell: null, fillingTableColumn: null });
   };
-  const selectColumn = () => {
+  const selectAxis = (axis: "row" | "column") => {
     if (!selection) return;
-    const rows = current().rows.filter(row => !row.aboveHeader && !row.footer);
-    if (!rows.length) return;
+    const source = current();
+    const rows = source.rows.filter(row => !row.aboveHeader && !row.footer);
+    if (axis === "column" && !rows.length) return;
     (document.activeElement as HTMLElement | null)?.blur();
-    const columnId = selection.start.columnId;
-    setSelection({ start: { rowId: rows[0].id, columnId }, end: { rowId: rows.at(-1)!.id, columnId } });
+    const { rowId, columnId } = selection.start;
+    setSelection(axis === "row" ? {
+      start: { rowId, columnId: source.columns[0].id }, end: { rowId, columnId: source.columns.at(-1)!.id },
+    } : {
+      start: { rowId: rows[0].id, columnId }, end: { rowId: rows.at(-1)!.id, columnId },
+    });
     setEditingCell(null);
     setEditFocusPoint(null);
+    changeGroup("cell");
     useUIStore.setState({ wholeTableNodeId: null, activeTextSelection: null, tableTextCell: null, selectedTableCell: null, fillingTableColumn: null });
+  };
+  const addColumn = (side?: "left" | "right") => {
+    const before = current();
+    const next = side && selection ? insertTableColumn(before, selection.start.columnId, side) : addTableColumn(before);
+    const inserted = next.columns.find(col => !before.columns.some(item => item.id === col.id));
+    if (!inserted) return;
+    write(next);
+    const rowId = selection?.start.rowId ?? next.rows.find(row => !row.aboveHeader && !row.footer)?.id ?? tableRowOrder(next)[0];
+    selectCell({ rowId, columnId: inserted.id }, false, false, "column");
   };
   const deleteRow = (rowId: string) => {
     if (!editable) return;
@@ -379,7 +420,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
       (document.activeElement as HTMLElement | null)?.blur();
       const table = current();
       const next = detail.axis === "row" ? moveTableRow(table, detail.cell.rowId, detail.direction, detail.cell.columnId) : moveTableColumn(table, detail.cell.columnId, detail.direction);
-      if (next !== table) { write(next); selectCell(detail.cell, false, false); }
+      if (next !== table) { write(next); selectCell(detail.cell, false, false, detail.axis); }
       return;
     }
     if (event.type === "vidya:select-sutra-table-cell") {
@@ -430,14 +471,28 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     const Cell = header ? "th" : "td";
     const addresses = (merge?.rowIds ?? [rowId]).flatMap(r => (merge?.columnIds ?? [columnId]).map(c => ({ rowId: r, columnId: c })));
     const highlighted = selected && range && range.rowIds.includes(rowId) && range.columnIds.includes(columnId);
+    // Preview a command's scope without expanding the actual editable selection.
+    const targeted = showPanel && editable && (
+      activeGroup === "whole" ||
+      (activeGroup === "row" && !!selectedRow && addresses.some(item => item.rowId === selectedRow)) ||
+      (activeGroup === "column" && !!selectedColumn && !row?.aboveHeader && !row?.footer && addresses.some(item => item.columnId === selectedColumn))
+    );
     // The outer rounded frame owns the bottom edge, including cells spanning
     // the final row. Only interior row boundaries need a cell border.
     const reachesBottom = (merge?.rowIds.at(-1) ?? rowId) === rowOrder.at(-1);
     return <Cell key={columnId} data-cell-row={rowId} data-cell-column={columnId} data-cell-selected={highlighted ? "true" : undefined} scope={header ? rowId === TABLE_HEADER ? "col" : "row" : undefined} rowSpan={merge?.rowIds.length} colSpan={merge?.columnIds.length}
       className={`nodrag nopan relative ${reachesBottom ? "" : "border-b"} border-r align-top text-left last:border-r-0 ${header ? "bg-muted/50 font-semibold" : ""} ${highlighted ? "ring-2 ring-inset ring-primary" : ""}`}
       style={{ borderColor: color, fontWeight: data.fontWeight === "bold" ? 700 : data.fontWeight === "normal" ? 400 : undefined, textAlign: (data.textAlign as React.CSSProperties["textAlign"]) || "left", verticalAlign: table.cellVerticalAlign?.[rowId]?.[columnId] ?? (data.textVerticalAlign === "middle" ? "middle" : data.textVerticalAlign === "bottom" ? "bottom" : "top") }}
-      onPointerDownCapture={event => { if (editable && event.shiftKey && !(event.target as HTMLElement).closest("[contenteditable=true], [data-inline-template], [data-inline-template-popup]")) { event.preventDefault(); event.stopPropagation(); selectCell(address, true); } }}
-      onClickCapture={event => { if (editable && event.shiftKey && !(event.target as HTMLElement).closest("[contenteditable=true], [data-inline-template], [data-inline-template-popup]")) { event.preventDefault(); event.stopPropagation(); selectCell(address, true); } }}
+      onPointerDownCapture={event => {
+        if (pickEnd || (editable && event.shiftKey && !(event.target as HTMLElement).closest("[contenteditable=true], [data-inline-template], [data-inline-template-popup]"))) {
+          event.preventDefault(); event.stopPropagation();
+        }
+      }}
+      onClickCapture={event => {
+        if (pickEnd || (editable && event.shiftKey && !(event.target as HTMLElement).closest("[contenteditable=true], [data-inline-template], [data-inline-template-popup]"))) {
+          event.preventDefault(); event.stopPropagation(); selectCell(address, true);
+        }
+      }}
       onClick={event => {
         // Selection can reveal controls and move the cell between pointerdown
         // and click. Keep the textarea that received focus active in that case.
@@ -448,6 +503,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
         const editor = event.currentTarget.querySelector<HTMLElement>('[role="group"][data-row]');
         if (editor) { setEditFocusPoint(null); setEditingCell(`${editor.dataset.row}:${editor.dataset.column}`); }
       }}>
+      {targeted && <span data-export-ignore data-table-target={activeGroup} aria-hidden className="pointer-events-none absolute inset-0 bg-primary/10" />}
       {addresses.map((source, index) => {
         const sourceRow = table.rows.find(row => row.id === source.rowId);
         const columnIndex = table.columns.findIndex(column => column.id === source.columnId);
@@ -457,7 +513,12 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
         const rich = source.rowId === TABLE_HEADER ? source.columnId === TABLE_LABEL ? table.labelHeaderRichText : sourceColumn?.richText : source.columnId === TABLE_LABEL ? sourceRow?.labelRichText : sourceRow?.richCells?.[source.columnId];
         const activeTextCell = selected && !multipleCells && propertiesTab === "text" && selection?.start.rowId === source.rowId && selection?.start.columnId === source.columnId;
         const cellEditing = !wholeTable && ((!card && activeTextCell) || editingCell === `${source.rowId}:${source.columnId}`);
-        if (index && !text && !card) return null;
+        if (!text && !card && (index || (merge && addresses.slice(1).some(item => {
+          const source = table.rows.find(row => row.id === item.rowId);
+          const offset = table.columns.findIndex(column => column.id === item.columnId);
+          return !!getCellTemplate(table, item.columnId, item.rowId) || (item.rowId === TABLE_HEADER
+            ? !!table.columns[offset]?.name : !!source?.cells[offset]);
+        })))) return null;
         const label = source.rowId === TABLE_HEADER ? source.columnId === TABLE_LABEL ? "Row label heading" : `Column ${columnIndex + 1} name` : sourceRow?.footer ? `Footer ${table.rows.filter(row => row.footer).findIndex(row => row.id === source.rowId) + 1}` : sourceRow?.aboveHeader ? `Heading ${table.rows.filter(row => row.aboveHeader).findIndex(row => row.id === source.rowId) + 1}${index ? ` part ${index + 1}` : ""}` : source.columnId === TABLE_LABEL ? `Row ${table.rows.filter(row => !row.aboveHeader).findIndex(row => row.id === source.rowId) + 1} label` : `Row ${table.rows.filter(row => !row.aboveHeader).findIndex(row => row.id === source.rowId) + 1}, ${sourceColumn.name || `column ${columnIndex + 1}`}`;
         return <div key={`${source.rowId}:${source.columnId}`}>
           {card && (() => {
@@ -526,9 +587,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     </td>}
   </tr>;
   const docked = !!dockedTools;
-  const pair = docked ? "grid grid-cols-2 gap-1.5" : "contents";
-  const sizeLine = docked ? "grid grid-cols-[minmax(0,1fr)_minmax(5.5rem,0.65fr)] items-center gap-2" : "contents";
-  const tableTools = selected && editable ? <div ref={toolbar} data-universal-text-tools data-export-ignore role="toolbar" aria-label="Table tools"
+  const tableTools = selected && editable && (!docked || showPanel) ? <div ref={toolbar} data-universal-text-tools data-export-ignore role="toolbar" aria-label="Table tools"
     className={docked
       ? "nodrag nopan nowheel w-full min-w-0 text-xs"
       : `nodrag nopan nowheel absolute ${toolbarBelow ? "top-full mt-3" : "bottom-full mb-3"} left-0 z-30 flex w-max max-w-[900px] flex-wrap items-center gap-3 rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-xl`}
@@ -541,71 +600,52 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
       const end = () => { target.removeEventListener("pointermove", move); target.removeEventListener("pointerup", end); target.removeEventListener("pointercancel", end); };
       target.addEventListener("pointermove", move); target.addEventListener("pointerup", end); target.addEventListener("pointercancel", end);
     }}><GripVertical size={16} /></button>
-    <TableToolGroup docked={docked} label="Cells" icon={Scan} description="Select, merge, split and align" rememberKey="table-cells">
-      {docked && <div className="space-y-1">
-        <p className="font-medium">{wholeTable ? "Whole table selected" : uniqueCells.length === 1 ? "1 cell selected" : uniqueCells.length ? `${uniqueCells.length} cells selected` : "Click a cell to select it"}</p>
-        <p className="text-muted-foreground">Shift-click another cell to select a range.</p>
-      </div>}
-      <div className={pair}>
-        <button type="button" aria-pressed={wholeTable} onClick={selectWholeTable}>Select whole table</button>
-        <button type="button" disabled={!selection} title="Select this column across all body rows, including merged cells" onClick={selectColumn}>Select column</button>
-        <button type="button" disabled={!multipleCells} className="hover:text-foreground disabled:opacity-30" onClick={() => { if (selection) write(mergeTableCells(current(), selection.start, selection.end)); }}>Merge cells</button>
-        <button type="button" disabled={!selection || !tableMergeAt(table, selection.start)} className="hover:text-foreground disabled:opacity-30" onClick={() => { if (selection) write(splitTableCells(current(), selection.start)); }}>Split cells</button>
-      </div>
-      {selection && <div className={docked ? "flex flex-wrap items-center justify-between gap-2" : "flex flex-wrap items-center gap-1"} role="group" aria-label="Align selected cells">
-        <span>{docked ? "Text alignment" : "Selected cells"}</span>
-        <div className={docked ? "grid grid-cols-4 gap-1" : "contents"}>
-          {([["left", AlignLeft], ["center", AlignCenter], ["right", AlignRight], ["justify", AlignJustify]] as const).map(([align, Icon]) =>
-            <button key={align} type="button" aria-label={"Align selected cells " + align} title={align === "justify" ? "Justify" : "Align " + align}
-              onClick={() => window.dispatchEvent(new CustomEvent("vidya:align-table-cells", { detail: { nodeIds: [id], value: align } }))}>
-              {docked ? <Icon size={15} aria-hidden="true" /> : align}
-            </button>)}
-        </div>
-      </div>}
-    </TableToolGroup>
-    <TableToolGroup docked={docked} label="Rows & columns" icon={Rows3} description="Add, resize and move" rememberKey="table-dimensions">
-      <div className={pair}>
-        <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} className="flex items-center gap-1 hover:text-foreground disabled:opacity-30" onClick={() => addRow()}><Plus size={14} />Add row</button>
-        <button type="button" disabled={table.columns.length >= MAX_TABLE_COLUMNS} className="flex items-center gap-1 hover:text-foreground disabled:opacity-30" onClick={() => write(addTableColumn(current()))}><Plus size={14} />Add column</button>
-      </div>
-      {docked && !selection && <p className="text-muted-foreground">Select a cell to resize or move its row and column.</p>}
-      {activeRow && <div className={docked ? "space-y-1.5 border-t pt-2" : "contents"} role="group" aria-label="Row sizing and order">
-        <div className={sizeLine}>
-          <label className="flex items-center justify-between gap-1">{docked ? "Min. height (px)" : "Row minimum height"}
-            <input aria-label="Row minimum height" type="number" min={0} max={10000}
-              className={docked ? "h-8 w-16 min-w-0 rounded-md border bg-background px-1.5" : "w-20 rounded border bg-background p-1"}
-              value={activeRow.minHeight ?? 0} onChange={event => write({ ...current(), rows: current().rows.map(row => row.id === activeRow.id ? { ...row, minHeight: Math.max(0, Math.min(10000, Number(event.target.value))) } : row) })} />
-          </label>
-          <button type="button" onClick={() => fitRow(activeRow.id)}>Auto-fit row</button>
-        </div>
-        <div className={pair}>
-          <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} onClick={() => insertRow(activeRow.id, "above")}>Insert row above</button>
-          <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} onClick={() => insertRow(activeRow.id, "below")}>Insert row below</button>
-        </div>
-        <TableOrderControls nodeId={id} axis="row" docked={docked} />
-      </div>}
-      {selection && <div className={docked ? "space-y-1.5 border-t pt-2" : "flex flex-wrap items-center gap-2"} role="group" aria-label="Column sizing and order">
-        <div className={sizeLine}>
-          <label className="flex items-center justify-between gap-1">{docked ? "Width (px)" : "Width"}
-            <input key={`${selection.start.columnId}:${selectedWidth}`} aria-label="Column width" type="number" min={60} max={4000}
-              className={docked ? "h-8 w-16 min-w-0 rounded-md border bg-background px-1.5" : "w-16 rounded border bg-background px-1"} defaultValue={selectedWidth}
-              onBlur={event => { if (event.target.value) resizeColumn(selection.start.columnId, Number(event.target.value)); }}
-              onKeyDown={event => { event.stopPropagation(); if (event.key === "Enter") event.currentTarget.blur(); }} />
-          </label>
-          <button type="button" onClick={() => fitColumn(selection.start.columnId)}>Fit content</button>
-        </div>
-        <TableOrderControls nodeId={id} axis="column" docked={docked} />
-      </div>}
-    </TableToolGroup>
-    <TableToolGroup docked={docked} label="Table structure" icon={PanelTop} description="Headings, labels, footer and layout" rememberKey="table-structure">
-      <div className={pair}>
-        <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} className="hover:text-foreground disabled:opacity-30" onClick={() => { const next = addTableHeading(current()); write(next); const heading = next.rows.filter(row => row.aboveHeader).at(-1)!; focus(heading.id, next.showRowLabels ? TABLE_LABEL : next.columns[0].id); }}>Add heading</button>
-        <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} onClick={() => { const next = addTableFooter(current()); write(next); const footer = next.rows.at(-1)!; focus(footer.id, next.showRowLabels ? TABLE_LABEL : next.columns[0].id); }}>Add footer</button>
-      </div>
-      <div className={pair}>
-        <label className="flex items-center gap-2"><input type="checkbox" aria-label="Row labels" checked={!!table.showRowLabels} onChange={event => write({ ...current(), showRowLabels: event.target.checked })} />Row labels</label>
-        {activeRow && <label className="flex items-center gap-2"><input type="checkbox" aria-label="Header row" checked={!!activeRow.header} onChange={event => write({ ...current(), rows: current().rows.map(row => row.id === activeRow.id ? { ...row, header: event.target.checked, cellHeaders: undefined } : row) })} />Header row</label>}
-      </div>
+    <TableProperties
+      nodeId={id} table={table} current={current} write={write}
+      panel={docked ? { active: activeGroup, change: changeGroup } : undefined}
+      selection={selection} selectedCount={uniqueCells.length} wholeTable={wholeTable}
+      pickingRange={pickEnd} setPickingRange={setPickingRange}
+      selectSingle={() => { if (selection) selectCell(selection.start, false, false, "cell"); }}
+      selectAxis={selectAxis} selectWholeTable={selectWholeTable}
+      merge={split => {
+        if (!selection) return;
+        const source = current();
+        const next = split ? splitTableCells(source, selection.start) : mergeTableCells(source, selection.start, selection.end);
+        if (next === source) return;
+        write(next);
+        const anchor = tableMergeAt(next, selection.start);
+        selectCell(anchor ? { rowId: anchor.rowIds[0], columnId: anchor.columnIds[0] } : selection.start, false, false, "cell");
+      }}
+      addRow={() => addRow()} insertRow={insertRow} addColumn={addColumn}
+      setHeight={(rowId, height) => height === undefined ? fitRow(rowId) : resizeRow(rowId, height, renderedRowHeights())}
+      selectedWidth={selectedWidth}
+      fitAllColumns={() => fitColumn()}
+      setWidth={(columnId, width) => width === undefined ? fitColumn(columnId) : resizeColumn(columnId, width)}
+      addBand={band => {
+        const next = band === "heading" ? addTableHeading(current()) : addTableFooter(current());
+        const row = band === "heading" ? next.rows.filter(row => row.aboveHeader).at(-1)! : next.rows.at(-1)!;
+        write(next);
+        focus(row.id, next.showRowLabels ? TABLE_LABEL : next.columns[0].id);
+      }}
+      setVisibility={(axis, visible) => {
+        const source = current();
+        write(axis === "header" ? { ...source, showHeaderRow: visible } : setTableRowLabels(source, visible));
+        if (wholeTable || (!visible && (axis === "header" ? range?.rowIds.includes(TABLE_HEADER) : range?.columnIds.includes(TABLE_LABEL)))) clearSelection();
+      }}
+      remove={action => {
+        if (action === "table") {
+          const source = current();
+          selectWholeTable();
+          write(clearTableCells(source, { rowIds: tableRowOrder(source), columnIds: columns }));
+        } else if (selection && range) {
+          if (action === "row") deleteRow(selection.start.rowId);
+          if (action === "column") deleteColumn(selection.start.columnId);
+          // Never widen a confirmed text deletion to an entire cell if focus moves.
+          if (action === "text") window.dispatchEvent(new CustomEvent("vidya:clear-selected-text", { cancelable: true, detail: { nodeIds: [id] } }));
+          if (action === "cells") write(clearTableCells(current(), range));
+        }
+      }}
+    >
       <details className="group/convert relative">
         <summary className={docked ? "flex cursor-pointer items-center gap-2 border-t pt-2 font-medium hover:text-primary" : "cursor-pointer font-medium"}>
           {docked && <ArrowLeftRight size={14} aria-hidden="true" />}Convert layout
@@ -621,19 +661,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
           {conversionError && <p role="alert" className="text-destructive">{conversionError}</p>}
         </div>
       </details>
-    </TableToolGroup>
-    <TableToolGroup docked={docked} label="Clear or delete" icon={Trash2} description="Clear contents or remove a row or column" rememberKey="table-clear">
-      <div className={docked ? "grid grid-cols-2 gap-1.5 [&_button:hover]:text-destructive" : "contents"}>
-        {selection && <button type="button" onClick={() => useCanvasStore.getState().clearSelectedContent()}>Clear selected content</button>}
-        <button type="button" className={!selection ? "col-span-2" : undefined} onClick={() => {
-          selectWholeTable();
-          const next = current();
-          write(clearTableCells(next, { rowIds: tableRowOrder(next), columnIds: [...(next.showRowLabels ? [TABLE_LABEL] : []), ...next.columns.map(column => column.id)] }));
-        }}>Clear table contents</button>
-        {activeRow && <button type="button" disabled={table.rows.length <= 1} className="hover:text-destructive disabled:opacity-30" onClick={() => deleteRow(activeRow.id)}>Delete row</button>}
-        <button type="button" disabled={!selection || selection.start.columnId === TABLE_LABEL || table.columns.length <= 1} title={!selection ? "Select a cell in the column to delete" : table.columns.length <= 1 ? "Keep at least one column" : "Delete the selected cell's column"} className={activeRow ? "hover:text-destructive disabled:opacity-30" : "col-span-2 hover:text-destructive disabled:opacity-30"} onClick={() => { if (selection) deleteColumn(selection.start.columnId); }}>Delete column</button>
-      </div>
-    </TableToolGroup>
+    </TableProperties>
     {!docked && <span>Shift-click cells to select a range · Tab / arrows → navigate · Enter → new line</span>}
   </div> : null;
   // Modified clicks select whole objects before cell editors can take focus.
@@ -744,7 +772,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
           const widths = columns.map(id => id === TABLE_LABEL ? table.labelWidth ?? 120 : table.columns.find(column => column.id === id)?.width ?? 120);
           return <col key={columnId} data-grid-column={columnId} style={{ width: `${widths[columns.indexOf(columnId)] / widths.reduce((sum, width) => sum + width, 0) * 100}%` }} />;
         })}</colgroup>
-        <thead>{table.rows.filter(row => row.aboveHeader).map(row => renderRow(row.id))}{renderRow(TABLE_HEADER)}</thead>
+        <thead>{table.rows.filter(row => row.aboveHeader).map(row => renderRow(row.id))}{table.showHeaderRow !== false && renderRow(TABLE_HEADER)}</thead>
         <tbody>{table.rows.filter(row => !row.aboveHeader && !row.footer).map(row => renderRow(row.id))}</tbody>
         {!!table.rows.some(row => row.footer) && <tfoot>{table.rows.filter(row => row.footer).map(row => renderRow(row.id))}</tfoot>}
       </table>

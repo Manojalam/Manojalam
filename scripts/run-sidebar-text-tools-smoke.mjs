@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer-core';
+import { openTableGroup } from './table-properties.mjs';
 const base=process.env.BOARD_TEST_URL??'http://localhost:3093';
 const browser=await puppeteer.launch({executablePath:process.env.BOARD_TEST_BROWSER??'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
 const page=await browser.newPage();page.on('dialog',d=>d.accept());const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -31,7 +32,9 @@ try{
  assert.equal(await page.$$eval('#board-properties [aria-label="Object properties tabs"]',els=>els.filter(el=>el.getBoundingClientRect().height).length),0);
  await page.screenshot({path:'.tmp/properties-template-tabs.png'});
  assert.deepEqual(await page.$$eval('[data-properties-header] [role=tab]',els=>els.map(el=>el.textContent)),['Style','Text','Template','Sūtra lookup','Table','Arrange','Actions']);
- await tab('Table');assert.ok(await page.$('#board-properties [aria-label="Selected item width"]'));await page.waitForSelector('#properties-table-tools [aria-label="Table tools"]');
+ await tab('Table');await openTableGroup(page,'whole');
+ await page.waitForSelector('#board-properties [aria-label="Selected item width"]',{visible:true});
+ await page.waitForSelector('#properties-table-tools [aria-label="Table tools"]',{visible:true});
  assert.ok(await page.$eval('#properties-table-tools',el=>el.getBoundingClientRect().height>100));
  assert.ok(await page.$eval('#properties-table-tools',el=>el.scrollWidth<=el.clientWidth+1),'Table controls fit the sidebar');
  assert.equal(await page.$$eval('.react-flow__node [aria-label="Table tools"]',els=>els.length),0,'Table controls leave the canvas');

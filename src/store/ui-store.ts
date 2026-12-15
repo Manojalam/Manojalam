@@ -13,6 +13,7 @@ import type {
 import { DEFAULT_APP_SETTINGS } from "@/lib/types";
 import { normalizeAppSettings } from "@/lib/app-settings";
 import type { ShapeFormatSnapshot } from "@/lib/canvas/shape-format";
+import type { CopiedTableCell } from "@/lib/canvas/table-cell-clipboard";
 import type { ExportFormat } from "@/lib/export/types";
 import type { PresentationOrder } from "@/lib/canvas/presentation";
 
@@ -40,6 +41,7 @@ export interface BoardExportRequest {
 
 interface UIState {
   wholeTableNodeId: string | null;
+  copiedTableCell: CopiedTableCell | null;
   tableTextCell: { nodeId: string; rowId: string; columnId: string } | null;
   selectedObjectField: { nodeId: string; field: string } | null;
   templateTextTarget: { nodeId: string; sectionId: string; repeatId: string; fieldId: string; columnId?: string; rowId?: string } | null;
@@ -221,6 +223,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   tableTextCell: null,
   selectedObjectField: null,
   wholeTableNodeId: null,
+  copiedTableCell: null,
   fillingTableColumn: null,
   templateTextTarget: null,
   pinnedCardNodeId: null,

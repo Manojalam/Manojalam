@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import puppeteer from "puppeteer-core";
+import { openTableGroup } from "./table-properties.mjs";
 
 const base = process.env.BOARD_TEST_URL ?? "http://localhost:3095";
 const boardId = "guest-remove-table-templates";
@@ -97,8 +98,8 @@ try {
   await page.goto(`${base}/app/boards/${boardId}`, { waitUntil: "networkidle0" });
   await checkTable(true);
   await page.locator('[data-id="table"] [aria-label="Move table"]').click();
-  await page.locator('[role="tab"][aria-controls="properties-specific"]').click();
-  await page.waitForSelector("#properties-specific button::-p-text(Remove templates and contents from entire table)", { visible: true });
+  await openTableGroup(page, 'danger');
+  await page.waitForSelector('#properties-specific button::-p-text(Remove all table templates)', { visible: true });
   await page.locator('[role="tab"][aria-controls="properties-template"]').click();
   assert.equal(await page.$('[data-id="table"] [data-cell-selected="true"]'), null);
   await removeTemplates("Cancel");

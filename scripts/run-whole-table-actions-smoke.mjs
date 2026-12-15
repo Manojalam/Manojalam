@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer-core';
+import { confirmTableAction, tableAction } from './table-properties.mjs';
 const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
 const page = await browser.newPage();
 const base = process.env.BOARD_TEST_URL ?? 'http://localhost:3096';
@@ -21,10 +22,8 @@ try {
     await new Promise(resolve => { const tx = db.transaction('boards', 'readwrite'); tx.oncomplete = resolve; tx.objectStore('boards').put({ id: 'guest-whole-table', title: 'Row delete regression', storageMode: 'local', accessRole: 'owner', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), content: { nodes, edges: [], settings: {}, viewport: { x: 0, y: 0, zoom: 1 } } }); }); db.close();
   });
   await page.goto(base + '/app/boards/guest-whole-table', { waitUntil: 'networkidle0' });
-  const table = '[data-id="table"] table';
   await page.click('[data-id="table"] [data-cell-row="r2"][data-cell-column="b"]');
-  await page.locator('[role="tab"]::-p-text(Table)').click();
-  await page.locator('button::-p-text(Select whole table)').click();
+  await tableAction(page, 'whole', 'Select whole table');
   await page.locator('[role="tab"]::-p-text(Text)').click();
   await page.waitForFunction(() => document.querySelector('[aria-label="Text formatting scope"]')?.textContent.includes('Whole table'));
   assert.equal(await page.$('[data-id="table"] [contenteditable="true"]'), null, 'no cell editor takes over whole-table selection');
@@ -32,7 +31,13 @@ try {
   const allTextStyle = async (property, value) => page.waitForFunction((property, value) => {
     const text = []; const walker = document.createTreeWalker(document.querySelector('[data-id="table"] table'), NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) if (walker.currentNode.textContent.trim() && walker.currentNode.parentElement.closest('.ProseMirror')) text.push(walker.currentNode.parentElement);
-    return text.length > 0 && text.every(e => getComputedStyle(e)[property] === value);
+    // The template's explicit 10 px field size wins over a table default.
+    // It still inherits bold and the same 1.5 line-height multiplier.
+    return text.some(e => e.textContent === 'Second B') && text.every(e => {
+      const expected = e.textContent !== 'Second B' ? value :
+        property === 'fontSize' ? '10px' : property === 'lineHeight' ? '15px' : value;
+      return getComputedStyle(e)[property] === expected;
+    });
   }, {}, property, value);
   await allTextStyle('fontWeight', '700');
   assert.ok(await page.$('[data-id="table"] a[href*="ashtadhyayi.com"]'));
@@ -41,6 +46,8 @@ try {
   await page.focus(size); await page.keyboard.press('Enter');
   await allTextStyle('fontSize', '24px');
   const spacing = '#properties-text input[aria-label="Line spacing"]';
+  const paragraph = '#properties-text button[aria-label="Paragraph & lists"]';
+  if (await page.$(paragraph + '[aria-expanded="false"]')) await page.click(paragraph);
   await page.locator(spacing).fill('1.5');
   await page.focus(spacing); await page.keyboard.press('Enter');
   await allTextStyle('lineHeight', '36px');
@@ -49,8 +56,7 @@ try {
   await page.locator('button[aria-label="Align text middle"]').click();
   await page.waitForFunction(() => [...document.querySelectorAll('[data-id="table"] [data-cell-row]')].every(e => getComputedStyle(e).verticalAlign === 'middle'));
   console.log('PASS whole-table selection, bold, font size, line spacing, alignment and links');
-  await page.locator('[role="tab"]::-p-text(Table)').click();
-  await page.locator('button::-p-text(Clear table contents)').click();
+  await confirmTableAction(page, 'Clear table contents');
   await page.waitForFunction(() => [...document.querySelectorAll('[data-id="table"] .ProseMirror')].every(e => !e.textContent.trim()));
   assert.equal(await page.$$eval('[data-delete-row-id]', elements => elements.length), 4);
   assert.ok(await page.$('[data-id="table"] [rowspan="2"]'));
