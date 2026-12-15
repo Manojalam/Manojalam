@@ -13,7 +13,6 @@ import type { RadialChartData } from "@/lib/types";
 import { CardTemplatesPanel } from "./CardTemplatesPanel";
 import { ContentCollapseControls } from "./ContentCollapseControls";
 import { CrossBoardTemplateLibrary } from "./CrossBoardTemplateLibrary";
-import { LiveTemplateSyncSwitch } from "./LiveTemplateSyncSwitch";
 import { RemoveAppliedTemplate } from "./RemoveAppliedTemplate";
 import { RemoveTableTemplates } from "./RemoveTableTemplates";
 import { TemplateContentActions } from "./TemplateContentActions";
@@ -34,11 +33,12 @@ function PanelSection({ name, icon: Icon, label, children }: {
 
 const shortcuts = [
   ["Next field or repeat row", "Tab"],
+  ["Undo a row repeat", "Ctrl+Z"],
   ["Previous field", "Shift+Tab"],
   ["Next template row", "Ctrl+Enter"],
   ["Repeat field", "Alt+Enter"],
   ["Repeat group", "Alt+Shift+Enter"],
-  ["Cycle sūtra results", "Tab"],
+  ["Cycle sūtra results", "Tab or ↑/↓"],
   ["Choose sūtra", "Enter"],
   ["Finish editing", "Esc"],
 ];
@@ -133,7 +133,6 @@ export function TemplateLauncher() {
           </div>)}
         </dl>
       </PanelSection>
-      <LiveTemplateSyncSwitch compact />
     </div>
     {selected && (applied || table || cardId) && <div className="space-y-1 p-3">
       {(applied || cardId) && <RemoveAppliedTemplate key={contextKey} nodeId={selected.id} cell={cell} field={field} compact

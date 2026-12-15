@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useId, useRef, useState, useCallback, useMemo, type CSSProperties } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useId, useRef, useState, useCallback, useMemo, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useEditor, EditorContent } from "@tiptap/react";
 import { sutraMeaningFontSize } from "@/lib/canvas/sutra-meaning-size";
@@ -664,9 +664,7 @@ export function RichTextEditor({
   const sampleTagOpen = useRef(false);
   const nodeLinkColor = normalizeHexColor(fieldData?.linkColor);
   const isFillableCard = templateText || !!fieldData?.cardTemplateId || !!fieldData?.sampleTemplateId;
-  const deferTemplateEdits = useUIStore(state =>
-    editable && !managesOwnDraft && (templateText || (!!fieldData?.cardTemplateId && !fieldData.freeCardLayout))
-      && state.appSettings.liveTemplateSync === false);
+  const deferTemplateEdits = editable && !managesOwnDraft && (templateText || (!!fieldData?.cardTemplateId && !fieldData.freeCardLayout));
   const boardLinkColor = isFillableCard ? undefined : activeStyleTemplate?.roles.find(role => role.id === "reference")?.color ?? nodeLinkColor ?? defaultBoardLinkColor;
   const customTextColors = useCanvasStore((state) => state.settings.customTextColors ?? []);
   const customHighlightColors = useCanvasStore((state) => state.settings.customHighlightColors ?? []);
@@ -1472,6 +1470,18 @@ export function RichTextEditor({
     };
   }, [editor]);
 
+  // Use the current field's callbacks without reattaching pointer and keyboard
+  // listeners whenever the parent passes a new onBlur function.
+  const exitToObject = useEffectEvent((owner: HTMLElement, id: string) => {
+    hideToolbar();
+    clearOwnedTextSelection();
+    onBlur?.();
+    useCanvasStore.setState(state => ({ nodes: state.nodes.map(node => ({ ...node, selected: node.id === id })), selectedNodeIds: [id], selectedEdgeIds: [] }));
+    // Text-tab table selection otherwise immediately re-enters the editor.
+    if (tableCellText) useUIStore.setState({ tableTextCell: null, activeTextSelection: null, propertiesTab: "specific" });
+    owner.focus({ preventScroll: true });
+  });
+
   useEffect(() => {
     const element = editor?.view.dom as HTMLElement | undefined;
     if (!editor || !element) return;
@@ -1656,13 +1666,7 @@ export function RichTextEditor({
           const id = owner.dataset.id;
           pendingTemplateEdits.flush(contentSyncRef.current);
           editor.commands.blur();
-          hideToolbar();
-          clearOwnedTextSelection();
-          onBlur?.();
-          useCanvasStore.setState(state => ({ nodes: state.nodes.map(node => ({ ...node, selected: node.id === id })), selectedNodeIds: [id], selectedEdgeIds: [] }));
-          // Text-tab table selection otherwise immediately re-enters the editor.
-          if (tableCellText) useUIStore.setState({ tableTextCell: null, activeTextSelection: null, propertiesTab: "specific" });
-          owner.focus({ preventScroll: true });
+          exitToObject(owner, id);
         }
         return;
       }
@@ -3143,6 +3147,9 @@ export function RichTextEditor({
             "[&_.ProseMirror_p]:m-0",
             shapeTextFlow && "h-full w-full [&_.ProseMirror]:h-full [&_.ProseMirror]:min-h-full [&_.ProseMirror]:overflow-hidden",
             !editable && "pointer-events-none select-none [&_.ProseMirror_a]:pointer-events-auto [&_.ProseMirror_a]:select-auto",
+            // The inline template editor needs the clicked field's identity,
+            // even while the surrounding rich text is read-only.
+            !editable && templateText && "[&_[data-field-instance]]:pointer-events-auto",
             className
           )}
         />

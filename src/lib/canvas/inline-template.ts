@@ -19,6 +19,50 @@ export function inlineRows(template: BoardCardTemplate, sections: CardSection[])
 export type InlineRow = ReturnType<typeof inlineRows>[number];
 export type RowFocus = { key: string; fieldId?: string };
 
+type HistoryPosition = { history: readonly unknown[]; historyIndex: number };
+
+/** The board owns undo data. Keep only focus destinations and verify that
+ * the current history branch still belongs to this editor's row repeats. */
+export class InlineRepeatHistory {
+  private position?: HistoryPosition;
+  private steps: { source: RowFocus; copy: RowFocus }[] = [];
+  private cursor = 0;
+
+  clear() {
+    this.position = undefined;
+    this.steps.length = 0;
+    this.cursor = 0;
+  }
+
+  private matches(state: HistoryPosition) {
+    return this.position?.history === state.history && this.position.historyIndex === state.historyIndex;
+  }
+
+  record(before: HistoryPosition, after: HistoryPosition, source: RowFocus, copy: RowFocus) {
+    if (!this.matches(before)) this.clear();
+    // A rejected write must never give us permission to undo a previous edit.
+    if (before.history === after.history || after.historyIndex < 0) return this.clear();
+    this.steps.length = this.cursor;
+    this.steps.push({ source, copy });
+    if (this.steps.length > after.history.length) this.steps.shift();
+    this.cursor = this.steps.length;
+    this.position = { history: after.history, historyIndex: after.historyIndex };
+  }
+
+  restore(command: "undo" | "redo", rowKey: string, getState: () => HistoryPosition & { undo(): void; redo(): void }) {
+    const before = getState();
+    const undo = command === "undo";
+    const step = this.steps[undo ? this.cursor - 1 : this.cursor];
+    if (!step || !this.matches(before) || rowKey !== (undo ? step.copy.key : step.source.key)) return;
+    before[command]();
+    const { history, historyIndex } = getState();
+    if (this.matches({ history, historyIndex })) return this.clear();
+    this.position = { history, historyIndex };
+    this.cursor += undo ? -1 : 1;
+    return undo ? step.source : step.copy;
+  }
+}
+
 export function rowFocus(row: InlineRow, field?: CardTemplateField): RowFocus {
   return { key: row.key, fieldId: field?.id ?? row.inputs[0]?.id };
 }

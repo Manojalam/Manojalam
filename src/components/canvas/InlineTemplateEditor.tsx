@@ -1,15 +1,14 @@
 "use client";
 
-import { startTransition, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { CopyPlus, Plus, X } from "lucide-react";
 import type { BoardCardTemplate, CardFieldValues, CardSection, CardTemplateField } from "@/lib/types";
 import { syncCardSectionLinks } from "@/lib/canvas/card-templates";
 import { inlineValueHtml } from "@/lib/canvas/template-value-html";
-import { changeField, copyInlineRow, editOccurrence, entryFocus, inlineRows, moveField, occurrenceFocus, occurrenceTarget, removeInlineRow, rowFocus, type InlineRow, type RowFocus } from "@/lib/canvas/inline-template";
+import { changeField, copyInlineRow, editOccurrence, entryFocus, InlineRepeatHistory, inlineRows, moveField, occurrenceFocus, occurrenceTarget, removeInlineRow, rowFocus, type InlineRow, type RowFocus } from "@/lib/canvas/inline-template";
 import { canRepeatField, targetCount, type OccurrenceTarget } from "@/lib/canvas/field-occurrences";
 import { pendingTemplateEdits, textEditingSessions } from "@/lib/canvas/text-editing-session";
 import { useCanvasStore } from "@/store/canvas-store";
-import { useUIStore } from "@/store/ui-store";
 import { InlineSutraField } from "./InlineSutraField";
 
 type Props = {
@@ -64,10 +63,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
   const composing = useRef(false);
   const pending = useRef(false);
   const draft = useRef(sections);
-  const live = useUIStore(state => state.appSettings.liveTemplateSync);
-  const [preview, setPreview] = useState<CardSection[] | null>(null);
-  const visibleSections = live && preview ? preview : sections;
-  const rows = useMemo(() => inlineRows(template, visibleSections), [template, visibleSections]);
+  const rows = useMemo(() => inlineRows(template, sections), [template, sections]);
   const [focus, setFocus] = useState(() => entryFocus(rows, initialFocusPoint?.fieldInstance));
   const active = rows.find(row => row.key === focus.key) ?? rows[0];
   // After a removal a neighbour can take over the base ID. Remount native
@@ -79,27 +75,25 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
   // A draft is local to this object. Delay serialization, history and board layout
   // until a pause or departure. Never write an unmounted editor into another board.
   const save = (final: boolean) => {
+    if (!pending.current && !template.fieldLinks?.some(link => link.mode === "once")) return;
     const store = useCanvasStore.getState();
     if (store.board?.id !== boardId || !store.hasHydratedBoard) return;
     const next = draft.current.map(section => syncCardSectionLinks(template, section, final));
     if (!pending.current && next.every((section, i) => section === draft.current[i])) return;
     draft.current = next;
     pending.current = false;
-    setPreview(null);
     onChange(next);
   };
   const flush = () => {
-    if (pending.current) save(true);
-    pendingTemplateEdits.flush(owner);
     save(true);
+    pendingTemplateEdits.flush(owner);
   };
   const edit = (sectionId: string, change: (section: CardSection) => CardSection, immediate = false) => {
     draft.current = draft.current.map(section => section.id === sectionId ? change(section) : section);
     pending.current = true;
     if (immediate) return flush();
-    // Only this editor needs a preview of linked answers and conditional literals.
-    // Keep both modes on the same batched board save path.
-    if (live) startTransition(() => setPreview(draft.current));
+    // The native input already displays each keystroke. Rebuild the surrounding
+    // rows, links and separators only at a save boundary.
     pendingTemplateEdits.schedule(owner, () => { if (pending.current) save(false); }, () => composing.current);
     const state = useCanvasStore.getState();
     if (state.saveStatus !== "unsaved" || !state.hasUserChangedBoard) state.setSaveStatus("unsaved");
@@ -129,6 +123,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
   }, [focus, focusAvailable, active?.key, inputKeys]);
 
   const navigate = (to: RowFocus) => { flush(); setFocus(to); };
+  const [repeats] = useState(() => new InlineRepeatHistory());
   const editPart = (target: OccurrenceTarget, remove: boolean) => {
     if (!active) return;
     const count = targetCount(active.values, target);
@@ -141,11 +136,16 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
   };
   const repeat = (copy = true) => {
     if (!active) return;
+    // Commit the last typed answer before the repeat gets its own undo entry.
     flush();
+    const before = useCanvasStore.getState();
     const id = crypto.randomUUID();
     edit(active.sectionId, section => copyInlineRow(template, section, active, id, copy), true);
     const next = inlineRows(template, draft.current).find(row => row.repeatId === id);
-    if (next) setFocus(rowFocus(next));
+    if (!next) return;
+    const to = rowFocus(next);
+    repeats.record(before, useCanvasStore.getState(), rowFocus(active, active.inputs.at(-1)), to);
+    setFocus(to);
   };
   const remove = () => {
     if (!active) return;
@@ -164,6 +164,22 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     } else if (next) navigate(next);
     else if (direction !== "back" && direction !== "up") { flush(); onBlur?.(); }
   };
+  // A copy can start with a lookup, which handles its own keys in a portal.
+  // Only intercept history until the first input in that row or its popup.
+  const repeatHistoryKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || !active || event.defaultPrevented
+      || composing.current || event.nativeEvent.isComposing || pending.current || pendingTemplateEdits.hasPending) return;
+    const key = event.key.toLowerCase();
+    const command = key === "z" ? event.shiftKey ? "redo" : "undo" : key === "y" && !event.shiftKey ? "redo" : undefined;
+    if (!command) return;
+    const state = useCanvasStore.getState();
+    if (!state.hasHydratedBoard || state.board?.id !== boardId || state.board?.accessRole === "viewer") return;
+    const to = repeats.restore(command, active.key, useCanvasStore.getState);
+    if (!to) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setFocus(to);
+  };
   const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     event.stopPropagation();
     if (event.defaultPrevented || composing.current || event.nativeEvent.isComposing) return;
@@ -180,7 +196,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     }
     if (element.closest("[data-inline-template-popup]")) return;
     if (event.key === "Escape") { event.preventDefault(); flush(); onBlur?.(); return; }
-    if (!fieldId || (element.closest("button") && !element.closest("[data-inline-sutra-add], [data-edit-sutra]"))) return;
+    if (!fieldId || (element.closest("button") && !element.closest("[data-add-sutra], [data-edit-sutra]"))) return;
     if (event.key === "Tab") {
       const nextInLink = event.shiftKey ? element.previousElementSibling : element.nextElementSibling;
       if (nextInLink instanceof HTMLInputElement || nextInLink instanceof HTMLTextAreaElement) {
@@ -230,6 +246,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     className={"nodrag nopan nowheel w-full min-w-0 cursor-text whitespace-pre-wrap break-words outline-none " + className}
     style={{ fontSize: template.style.fontSize, lineHeight: template.style.lineSpacing, color: template.style.textColor || undefined, fontFamily: template.style.fontFamily || undefined }}
     onKeyDown={keyDown} onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
+    onKeyDownCapture={repeatHistoryKey} onInputCapture={() => repeats.clear()}
     onPointerDown={event => event.stopPropagation()}
     onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
     onBlur={event => {

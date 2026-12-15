@@ -3,7 +3,7 @@ import { RemoveAppliedTemplate } from "./RemoveAppliedTemplate";
 import { TemplateRowPanel } from "./TemplateRowPanel";
 import { appendSutra } from "@/lib/canvas/append-sutra";
 
-import { useId, useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
+import { useId, useCallback, useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
 import { pendingTemplateEdits } from "@/lib/canvas/text-editing-session";
 import { toast } from "sonner";
 import { useUIStore } from "@/store/ui-store";
@@ -23,11 +23,10 @@ import { TEMPLATE_FIELD_ASSIGN_EVENT, type TemplateFieldAssignDetail } from "@/l
 function TemplatePlainInput({ label, value, multiline, onCommit }: {
   label: string; value: string; multiline?: boolean; onCommit: (text: string) => void;
 }) {
-  const live = useUIStore(state => state.appSettings.liveTemplateSync);
   const [draft, setDraft] = useState<string | null>(null);
   const composing = useRef(false);
   const [owner] = useState(() => ({}));
-  useLayoutEffect(() => () => pendingTemplateEdits.flush(owner), [live, owner]);
+  useLayoutEffect(() => () => pendingTemplateEdits.flush(owner), [owner]);
   const props = {
     "aria-label": label,
     value: draft ?? value,
@@ -36,7 +35,6 @@ function TemplatePlainInput({ label, value, multiline, onCommit }: {
     onBlur: () => { composing.current = false; pendingTemplateEdits.flush(owner); },
     onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       const text = event.currentTarget.value;
-      if (live) return onCommit(text);
       setDraft(text);
       const state = useCanvasStore.getState();
       const boardId = state.board?.id;
@@ -89,13 +87,19 @@ export function CardForm({ columnId, cellRowId, initialSectionId, nodeId, templa
     } else state.updateCardSections(nodeId, next, history);
     lastEdit.current = editKey ? { key: editKey, at: now, sections: useCanvasStore.getState().nodes.find(item => item.id === nodeId)?.data[columnId ? "table" : "cardSections"] } : null;
   }, [nodeId, columnId, cellRowId, template]);
-  const [activeId, setActiveId] = useState(initialSectionId ?? sections[0].id);
-  const textTarget = useUIStore(state => state.templateTextTarget);
+  const reveal = useUIStore(state => {
+    const target = state.templateTextTarget;
+    return target?.nodeId === nodeId && target.columnId === columnId && target.rowId === cellRowId ? target : null;
+  });
   const activeTextSelection = useUIStore(state => state.activeTextSelection);
-  const reveal = textTarget?.nodeId === nodeId && textTarget.columnId === columnId && textTarget.rowId === cellRowId ? textTarget : null;
-  useEffect(() => {
+  const [activeId, setActiveId] = useState(reveal?.sectionId ?? initialSectionId ?? sections[0].id);
+  const [lastReveal, setLastReveal] = useState(reveal);
+  // Switch before mounting the previous section's editors. Once focus returns
+  // to the form, keep the section the canvas revealed.
+  if (reveal !== lastReveal) {
+    setLastReveal(reveal);
     if (reveal) { setActiveId(reveal.sectionId); setFocusRow(null); }
-  }, [reveal]);
+  }
   const section = sections.find(item => item.id === activeId) ?? sections[0];
   const sectionIndex = sections.findIndex(item => item.id === section.id);
   const assignObjectText = (fieldId: string, fieldName: string, repeatId: string) => {

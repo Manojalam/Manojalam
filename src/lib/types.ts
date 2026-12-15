@@ -1198,7 +1198,6 @@ export interface AppSettings {
   defaultDevanagariFont: string;
   defaultIastFont: string;
   autosaveEnabled: boolean;
-  liveTemplateSync: boolean;
   defaultGrid: boolean;
   /** Custom colors shared by every board and every general color control. */
   customColors: string[];
@@ -1256,7 +1255,6 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   defaultDevanagariFont: "Noto Sans Devanagari",
   defaultIastFont: "Georgia",
   autosaveEnabled: true,
-  liveTemplateSync: true,
   defaultGrid: true,
   customColors: [],
 };
