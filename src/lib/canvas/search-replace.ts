@@ -3,8 +3,90 @@ import { NODE_TEXT_FIELDS, nodeRichTextPlainText } from "./node-text";
 import { normalizeTable, tableRowOrder, tableMergeAt, tablePlainText, TABLE_HEADER, TABLE_LABEL } from "./table";
 import { cardSectionsFromText, renderCardSections } from "./card-templates";
 
-/** Edit only text nodes: never interpret replacement text as HTML or change link URLs. */
-export function replaceSearchText(value: string, query: string, replacement: string, occurrence?: number, rich = false) {
+import { isSafeLinkHref } from "./rich-text-link";
+import { plainTextToRichText } from "./rich-text-paste";
+
+type LinkSpan = { start: number; end: number; href: string };
+export type LinkedReplacement = { text: string; links: LinkSpan[] };
+
+/** Keep only visible text and safe destinations, never clipboard markup. */
+export function readLinkedReplacement(html: string, plain: string): LinkedReplacement | null {
+  if (!html) return null;
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const root = template.content;
+  root.querySelectorAll("script, style, svg, math, iframe, [hidden]").forEach(el => el.remove());
+  const links: LinkSpan[] = [];
+  let text = "";
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    const href = node.parentElement?.closest("a")?.getAttribute("href")?.trim();
+    const start = text.length;
+    text += node.data.replace(/[\r\n]+/g, " ");
+    if (href && isSafeLinkHref(href) && text.length > start) {
+      const last = links.at(-1);
+      if (last?.href === href && last.end === start) last.end = text.length;
+      else links.push({ start, end: text.length, href });
+    }
+  }
+  if (!links.length) return null;
+  // Browser clipboard fragments can contain extra whitespace around the selection.
+  const visible = plain.replace(/[\r\n]+/g, " ") || text;
+  const offset = text.replace(/\u00a0/g, " ").indexOf(visible.replace(/\u00a0/g, " "));
+  if (offset < 0) return null;
+  const spans = links.map(({ start, end, href }) => ({
+    start: Math.max(0, start - offset), end: Math.min(visible.length, end - offset), href,
+  })).filter(link => link.end > link.start);
+  return spans.length ? { text: visible, links: spans } : null;
+}
+
+function insertLinkedText(node: Text, at: number, replacement: LinkedReplacement) {
+  const doc = node.ownerDocument;
+  const fragment = doc.createDocumentFragment();
+  let cursor = 0;
+  for (const { start, end, href } of replacement.links) {
+    fragment.append(replacement.text.slice(cursor, start));
+    const anchor = doc.createElement("a");
+    anchor.setAttribute("href", href);
+    anchor.textContent = replacement.text.slice(start, end);
+    fragment.append(anchor);
+    cursor = end;
+  }
+  fragment.append(replacement.text.slice(cursor));
+
+  // Keep the original text node on the left for earlier matches in Replace all.
+  const tail = doc.createTextNode(node.data.slice(at));
+  node.deleteData(at, node.length - at);
+  node.after(tail);
+  const oldLink = node.parentElement?.closest("a");
+  if (!oldLink) {
+    node.after(fragment);
+    return;
+  }
+  // Split the old link around the insertion, carrying inline marks to both sides.
+  let left: Node = node;
+  let middle: Node = fragment;
+  while (left.parentElement) {
+    const parent: HTMLElement = left.parentElement;
+    const right = parent.cloneNode(false) as HTMLElement;
+    while (left.nextSibling) right.append(left.nextSibling);
+    parent.after(right);
+    if (parent === oldLink) {
+      parent.after(middle);
+      if (!parent.hasChildNodes() || !parent.textContent && !parent.querySelector("br,img")) parent.remove();
+      if (!right.textContent && !right.querySelector("br,img")) right.remove();
+      break;
+    }
+    const mark = parent.cloneNode(false);
+    mark.appendChild(middle);
+    middle = mark;
+    left = parent;
+  }
+}
+
+export function replaceSearchText(value: string, query: string, replacement: string | LinkedReplacement, occurrence?: number, rich = false) {
+  const label = typeof replacement === "string" ? replacement : replacement.text;
   const root = rich ? new DOMParser().parseFromString(value, "text/html").body : null;
   const parts: { node: Text; start: number; end: number }[] = [];
   let text = root ? "" : value;
@@ -19,26 +101,30 @@ export function replaceSearchText(value: string, query: string, replacement: str
   const matches = searchTextOffsets(text, query);
   const selected = occurrence === undefined ? matches : occurrence < 0 ? [] : matches.slice(occurrence, occurrence + 1);
   for (const [start, end] of [...selected].reverse()) {
-    if (!root) { text = text.slice(0, start) + replacement + text.slice(end); continue; }
+    if (!root) { text = text.slice(0, start) + label + text.slice(end); continue; }
     const affected = parts.filter(part => part.end > start && part.start < end);
     affected.forEach((part, index) => {
       const from = Math.max(0, start - part.start), to = Math.min(part.node.length, end - part.start);
-      part.node.replaceData(from, to - from, index === 0 ? replacement : "");
+      part.node.replaceData(from, to - from, index === 0 && typeof replacement === "string" ? replacement : "");
     });
+    if (typeof replacement !== "string") {
+      insertLinkedText(affected[0].node, start - affected[0].start, replacement);
+    }
   }
   return { value: root ? root.innerHTML : text, count: selected.length, total: matches.length };
 }
 
 /** Build a data patch in rendered reading order, keeping plain-text caches synchronized. */
-export function replaceNodeSearch(data: Record<string, unknown>, query: string, replacement: string, occurrence?: number) {
+export function replaceNodeSearch(data: Record<string, unknown>, query: string, replacement: string | LinkedReplacement, occurrence?: number) {
   let remaining = occurrence, count = 0;
-  const edit = (plain: string, rich?: string) => {
+  const edit = (plain: string, rich?: string, supportsLinks = true) => {
     if (remaining !== undefined && remaining < 0) return { plain, rich };
-    const result = replaceSearchText(rich ?? plain, query, replacement, remaining, rich !== undefined);
+    const html = rich || (supportsLinks && typeof replacement !== "string" ? plainTextToRichText(plain) : undefined);
+    const result = replaceSearchText(html ?? plain, query, replacement, remaining, html !== undefined);
     if (remaining !== undefined) remaining -= result.total;
     if (!result.count) return { plain, rich };
     count += result.count;
-    return rich !== undefined ? { plain: nodeRichTextPlainText(result.value), rich: result.value } : { plain: result.value, rich };
+    return html !== undefined ? { plain: nodeRichTextPlainText(result.value), rich: result.value } : { plain: result.value, rich };
   };
   if (data.table) {
     const table = normalizeTable(data.table);
@@ -84,7 +170,8 @@ export function replaceNodeSearch(data: Record<string, unknown>, query: string, 
     const value = data[field] as string;
     const key = value.normalize("NFC").replace(/\s+/gu, " ").trim();
     if (seen.has(key)) { patch[field] = seen.get(key); continue; }
-    const result = edit(value);
+    const result = edit(value, undefined, field === "text");
+    if (result.rich) patch.richText = result.rich;
     patch[field] = result.plain;
     seen.set(key, result.plain);
   }

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { searchTextOffsets } from "@/lib/canvas/search-highlight";
-import { replaceNodeSearch, replaceSearchText } from "@/lib/canvas/search-replace";
+import { readLinkedReplacement, type LinkedReplacement, replaceNodeSearch, replaceSearchText } from "@/lib/canvas/search-replace";
 import { boardSearchText } from "@/lib/canvas/board-search";
 import { nextSearchIndex, searchOccurrenceText, orderSearchResults, searchScopeIds } from "@/lib/canvas/search-navigation";
 import { Input } from "@/components/ui/input";
@@ -21,6 +21,7 @@ export function SearchPanel() {
   const [composing, setComposing] = useState(false);
   const [showReplace, setShowReplace] = useState(false);
   const [replacement, setReplacement] = useState("");
+  const [linked, setLinked] = useState<LinkedReplacement | null>(null);
   const [replaceMessage, setReplaceMessage] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const lastAutomatic = useRef("");
@@ -102,7 +103,7 @@ export function SearchPanel() {
       if (data.locked || store.layers.some(layer => layer.id === data.layerId && layer.locked)
         || data.sampleDesignId) { skipped++; continue; }
       if (node) {
-        const result = replaceNodeSearch(node.data, searchQuery, replacement, target.occurrence);
+        const result = replaceNodeSearch(node.data, searchQuery, linked ?? replacement, target.occurrence);
         if (result.count) { patches.push({ id: node.id, patch: result.patch }); changed += result.count; }
         else skipped++;
       } else if (edge) {
@@ -190,8 +191,25 @@ export function SearchPanel() {
     {board?.accessRole !== "viewer" && <button className="rounded border px-2 py-1" aria-expanded={showReplace} onClick={() => setShowReplace(value => !value)}>Replace…</button>}
     <button className="px-2 py-1" aria-label="Close search" title="Close search (Escape)" onClick={close}>×</button>
     {showReplace && board?.accessRole !== "viewer" && <div className="flex w-full flex-wrap items-center gap-2 border-t border-border pt-2">
-      <Input className="mr-8 w-52" placeholder="Replace with (empty deletes)" aria-label="Replace with" value={replacement} onChange={event => setReplacement(event.target.value)}
+      <Input className="mr-8 w-52" placeholder="Replace with (empty deletes)" aria-label="Replace with" value={replacement} onChange={event => { setReplacement(event.target.value); setLinked(null); }}
+        onPaste={event => {
+          const pasted = readLinkedReplacement(event.clipboardData.getData("text/html"), event.clipboardData.getData("text/plain"));
+          if (!pasted) return;
+          event.preventDefault();
+          const field = event.currentTarget;
+          const start = field.selectionStart ?? 0;
+          const end = field.selectionEnd ?? start;
+          const text = replacement.slice(0, start) + pasted.text + replacement.slice(end);
+          setReplacement(text);
+          setLinked({ text, links: pasted.links.map(link => ({ ...link, start: start + link.start, end: start + link.end })) });
+          const caret = start + pasted.text.length;
+          requestAnimationFrame(() => field.setSelectionRange(caret, caret));
+        }}
         onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); replace(false); } }} />
+      {linked && <button type="button" className="max-w-56 truncate text-xs text-blue-600 underline"
+        title={linked.links.map(link => link.href).join(", ")} onClick={() => setLinked(null)}>
+        Remove {linked.links.length === 1 ? "link" : "links"} · {linked.links.map(link => link.href).join(", ")}
+      </button>}
       <button disabled={!active || !matches.length} className="rounded border px-2 py-1 disabled:opacity-40" onClick={() => replace(false)}>Replace</button>
       <button disabled={!matches.length} className="rounded border px-2 py-1 disabled:opacity-40" onClick={() => replace(true)}>Replace all</button>
       <span aria-live="polite" className="text-xs text-muted-foreground">{replaceMessage || "Uses the search scope above. Tab / Shift+Tab navigate matches."}</span>
