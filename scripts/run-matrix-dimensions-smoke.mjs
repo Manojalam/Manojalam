@@ -11,6 +11,8 @@ try {
     const nodes = ['a','b'].flatMap((prefix,k)=>Array.from({length:10},(_,i)=>({
       id:prefix+i,type:'shape',position:{x:80+k*650,y:100+i*40},style:{width:160,height:60},
       data:{text:i?'Cell':'Header',shapeType:'rectangle',fontSize:k?18:28,
+        // Copy a deliberate row height. Auto may be taller than an initial font estimate.
+        ...(!k && i ? {matrixHeightOverride:104} : {}),
         ...(i?{parentId:prefix+'0',matrixRootId:prefix+'0'}:{layoutMode:'matrix',layoutFoldCount:3,childOrder:Array.from({length:9},(_,j)=>prefix+(j+1))})}
     })));
     const req=indexedDB.open('manojalam-guest-boards',1);
@@ -22,15 +24,19 @@ try {
   const sizes=prefix=>page.evaluate(p=>Array.from({length:10},(_,i)=>{const el=document.querySelector(`[data-id="${p}${i}"]`);return [parseFloat(el.style.width),parseFloat(el.style.height)]}),prefix);
   await page.click('[data-id="a0"]');
   await page.click('[role="tab"]::-p-text(Matrix)');
+  await page.locator('button[aria-label="Matrix table size"][aria-expanded="false"]').click();
   await page.locator('button::-p-text(Copy dimensions)').click();
   const source=await sizes('a');
+  assert.equal(source[1][1],104,'source has the explicit row height');
   await page.mouse.click(650,850);
   await page.click('[data-id="b0"]');
   await page.click('[role="tab"]::-p-text(Matrix)');
+  await page.waitForSelector('button[aria-label="Matrix table size"][aria-expanded="true"]');
   await page.locator('button::-p-text(Apply dimensions)').click();
   await page.waitForFunction(expected=>expected.every(([w,h],i)=>{const el=document.querySelector(`[data-id="b${i}"]`);return Math.abs(parseFloat(el.style.width)-w)<2&&Math.abs(parseFloat(el.style.height)-h)<2}),{},source);
   assert.deepEqual(await sizes('a'),source,'source unaffected');
   await page.locator('button::-p-text(Auto Matrix widths)').click();
+  await page.waitForFunction(old=>parseFloat(document.querySelector('[data-id="b1"]').style.width)<old[1][0], {}, source);
   await page.locator('button::-p-text(Auto Matrix heights)').click();
   await page.waitForFunction(old=>{const el=document.querySelector('[data-id="b1"]');return parseFloat(el.style.height)<old[1][1]}, {}, source);
   await page.screenshot({path:'.tmp/matrix-dimensions.png'});

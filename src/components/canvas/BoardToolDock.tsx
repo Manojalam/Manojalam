@@ -2,10 +2,9 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, LayoutTemplate } from "lucide-react";
+import { ChevronDown, LayoutTemplate, Layers, Network, Download, Copy } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
-import { objectPropertiesLabel } from "@/lib/canvas/property-tabs";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
 import { SaveBoxTemplateButton } from "./SaveBoxTemplateButton";
@@ -31,7 +30,15 @@ export function BoardToolMenu({ label, children }: { label: string; children: Re
   const tab = useUIStore(state => state.propertiesTab);
   const category = useContext(BoardToolCategoryContext);
   if (category === "all" && tab !== (label === "Arrange" ? "layout" : "data")) return null;
-  if (category === "all") return <section className="w-full space-y-1" aria-label={label}><h4 className="text-[10px] font-medium text-muted-foreground">{label === "Add & connect" ? "Connections & notes" : label === "Arrange" ? "Position, rotation & stacking" : label}</h4><div className="board-quick-actions flex flex-wrap items-center gap-1">{children}</div></section>;
+  if (category === "all") {
+    const [title, Icon] = label === "Add & connect" ? ["Notes & connections", Network] as const
+      : label === "Arrange" ? ["Layers & alignment", Layers] as const
+      : label === "Edit" ? ["Edit & copy", Copy] as const : ["Export selection", Download] as const;
+    return <section className="property-actions min-w-0 border-b border-foreground/10 p-3" aria-label={label}>
+      <h4 className="mb-2 flex items-center gap-2.5 text-[13px] font-semibold"><Icon size={16} aria-hidden className="text-primary" />{title}</h4>
+      <div className="board-quick-actions flex min-w-0 flex-wrap items-center gap-1">{children}</div>
+    </section>;
+  }
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -49,18 +56,15 @@ export function BoardToolMenu({ label, children }: { label: string; children: Re
 
 
 export function BoardToolGroup({ label, children }: { label: string; children: ReactNode }) {
-  const context = useCanvasStore(state => {
-    const node = state.selectedNodeIds.length === 1 ? state.nodes.find(item => item.id === state.selectedNodeIds[0]) : undefined;
-    return objectPropertiesLabel(node, state.nodes, state.edges);
-  });
   const tab = useUIStore(state => state.propertiesTab);
   const category = useContext(BoardToolCategoryContext);
   const categories: Record<string, BoardToolCategory[]> = { Create: ["create"], Format: ["text", "appearance"], Organize: ["create", "arrange", "connections"], Templates: ["templates"], "Edit & share": ["create", "arrange"] };
   if (category !== "all" && categories[label] && !categories[label].includes(category)) return null;
   if (category === "all") {
-    const homes: Record<string, string[]> = { Create: [context && context !== "Table" ? "specific" : "data"], Format: ["style"], Text: ["text"], Organize: ["layout", "data"], "Edit & share": ["data"] };
+    const homes: Record<string, string[]> = { Format: ["style"], Text: ["text"], Organize: ["layout", "data"], "Edit & share": ["data"] };
     if (homes[label] && !homes[label].includes(tab)) return null;
-    return <section className="border-b p-2" aria-label={label}><div className="board-quick-actions flex flex-wrap items-center gap-1">{children}</div></section>;
+    if (label === "Organize" || label === "Edit & share") return <section aria-label={label}>{children}</section>;
+    return <section className="board-quick-actions flex flex-wrap items-center gap-1 border-b border-foreground/10 p-2 empty:hidden" aria-label={label}>{children}</section>;
   }
 
   return <div className="board-tool-group flex shrink-0 flex-col border-r px-1.5" role="group" aria-label={label}>

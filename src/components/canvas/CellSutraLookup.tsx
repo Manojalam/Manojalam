@@ -1,31 +1,66 @@
 "use client";
 
+import { MousePointerClick, SlidersHorizontal } from "lucide-react";
 import { toast } from "sonner";
+import { Input } from "@/components/ui/input";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
 import { supportsContentTemplate } from "@/lib/canvas/apply-content-template";
 import { TEXT_TOOL_EVENT, type TextToolAction } from "@/lib/text-tools";
 import { SutraLookup } from "./SutraLookup";
 import { ExistingSutraMeanings } from "./ExistingSutraMeanings";
+import { PropertyGroup } from "./PropertyGroup";
 import { nextSutraMatrixCell, type SutraAdvance } from "@/lib/canvas/sutra-next-cell";
+
+function InsertionOptions({ destination }: { destination: "table" | "matrix" | "object" }) {
+  const delimiter = useUIStore(state => state.appSettings.sutraDelimiter);
+  const advance = useUIStore(state => state.appSettings.sutraAdvance);
+  const hasCells = destination !== "object";
+  return <PropertyGroup label="Insertion options" icon={SlidersHorizontal} defaultOpen rememberKey="sutra-insertion"
+    description={hasCells ? "Separator and next cell" : "Separator between sūtras"}>
+    <label className="flex items-center justify-between gap-2 text-xs font-medium">
+      Separator between sūtras
+      <Input aria-label="Separator between sūtras for selected cell or object" value={delimiter} maxLength={80}
+        placeholder="None" className="h-8 w-20 bg-background text-center"
+        onChange={event => useUIStore.getState().updateAppSettings({ sutraDelimiter: event.target.value })} />
+    </label>
+    {hasCells && <label className="block text-xs font-medium">
+      After inserting a sūtra
+      <select aria-label="After inserting a sūtra" className="mt-1.5 block h-8 w-full rounded-md border border-input bg-background px-2 font-normal" value={advance}
+        onChange={event => useUIStore.getState().updateAppSettings({ sutraAdvance: event.target.value as SutraAdvance })}>
+        <option value="stay">Stay in this cell</option>
+        <option value="across">Move right, then to the next row</option>
+        <option value="down">Move down</option>
+      </select>
+      {advance !== "stay" && <span className="mt-1.5 block font-normal leading-relaxed text-foreground/75">
+        {destination === "table" ? "Adds a row if needed. Focus stays in search." : "Stays within this group. Focus stays in search."}
+      </span>}
+    </label>}
+  </PropertyGroup>;
+}
 
 /** The same entry point for selected objects and table cells, even before editing. */
 export function CellSutraLookup() {
-  const nodes = useCanvasStore(state => state.nodes);
-  const ids = useCanvasStore(state => state.selectedNodeIds);
-  const layers = useCanvasStore(state => state.layers);
+  const node = useCanvasStore(state => state.selectedNodeIds.length === 1
+    ? state.nodes.find(item => item.id === state.selectedNodeIds[0]) : undefined);
+  const layerLocked = useCanvasStore(state => state.layers.some(layer => layer.id === node?.data.layerId && layer.locked));
   const viewer = useCanvasStore(state => state.board?.accessRole === "viewer");
   const cell = useUIStore(state => state.tableTextCell);
   const advance = useUIStore(state => state.appSettings.sutraAdvance);
-  const node = ids.length === 1 ? nodes.find(item => item.id === ids[0]) : undefined;
-  if (!node || !supportsContentTemplate(node)) return null;
-  const target = node.type === "table" ? cell?.nodeId === node.id ? cell : null : undefined;
-  const disabled = viewer || node.data.locked || layers.some(layer => layer.id === node.data.layerId && layer.locked);
-  return <section data-universal-text-tools="sutra-lookup" aria-label="Sūtra lookup" className="border-b p-3">
-    <h3 className="mb-2 text-sm font-semibold">Sūtra lookup</h3>
-    {disabled ? <p className="text-xs text-muted-foreground">Select an editable cell or object to insert a sūtra.</p>
-      : target === null ? <p className="text-xs text-muted-foreground">Select a table cell, including an empty cell, to insert a sūtra.</p>
-      : <SutraLookup label="selected cell or object" insertion onChoose={({ text, href, delimiter, meaning, meaningPosition, meaningScale }) => {
+  const target = node?.type === "table" ? cell?.nodeId === node.id ? cell : null : undefined;
+  if (!node || !supportsContentTemplate(node) || viewer || layerLocked || node.data.locked || target === null) {
+    const hint = viewer ? "You need edit access to insert sūtras."
+      : layerLocked ? "Unlock the layer to insert a sūtra."
+      : node?.data.locked ? "Unlock this object to insert a sūtra."
+      : target === null ? "Choose a table cell to insert a sūtra or edit a meaning."
+      : "Select one text object or cell to insert a sūtra or edit a meaning.";
+    return <section data-universal-text-tools="sutra-lookup" aria-label="Sūtra lookup" className="flex items-start gap-2.5 border-b border-foreground/10 p-3">
+      <MousePointerClick size={16} aria-hidden className="mt-0.5 shrink-0 text-primary" />
+      <p className="text-xs leading-relaxed text-foreground/80">{hint}</p>
+    </section>;
+  }
+  return <section data-universal-text-tools="sutra-lookup" aria-label="Sūtra lookup">
+    <SutraLookup label="selected cell or object" insertion panel onChoose={({ text, href, delimiter, meaning, meaningPosition, meaningScale }) => {
         const state = useCanvasStore.getState();
         const current = state.nodes.find(item => item.id === node.id);
         if (!current || state.selectedNodeIds.length !== 1 || state.selectedNodeIds[0] !== node.id || current.data.locked || state.board?.accessRole === "viewer" || state.layers.some(layer => layer.id === current.data.layerId && layer.locked)) return;
@@ -51,16 +86,8 @@ export function CellSutraLookup() {
             window.dispatchEvent(new CustomEvent("vidya:fitview", { detail: { nodeIds: [next.id], forceFit: true } }));
           }
         }
-      }} />}
-    {!disabled && target !== null && <ExistingSutraMeanings key={`${node.id}:${target?.rowId ?? ""}:${target?.columnId ?? ""}`} nodeId={node.id} rowId={target?.rowId} columnId={target?.columnId} />}
-    {!disabled && !!(target || node.data.matrixCell) && <label className="mt-2 block text-xs text-muted-foreground">After inserting a sūtra
-      <select aria-label="After inserting a sūtra" className="mt-1 block w-full rounded-md border bg-background p-2 text-foreground" value={advance}
-        onChange={event => useUIStore.getState().updateAppSettings({ sutraAdvance: event.target.value as SutraAdvance })}>
-        <option value="stay">Stay in this cell</option>
-        <option value="across">Next cell across (then next row)</option>
-        <option value="down">Next cell down</option>
-      </select>
-      <span className="mt-1 block">Keeps focus in lookup. Tables add a row when needed. Matrix cells stay within the same parent’s children. Existing text is kept.</span>
-    </label>}
+      }} />
+    <InsertionOptions destination={target ? "table" : node.data.matrixCell ? "matrix" : "object"} />
+    <ExistingSutraMeanings key={`${node.id}:${target?.rowId ?? ""}:${target?.columnId ?? ""}`} nodeId={node.id} rowId={target?.rowId} columnId={target?.columnId} />
   </section>;
 }

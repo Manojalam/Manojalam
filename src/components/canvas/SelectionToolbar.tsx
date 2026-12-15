@@ -90,12 +90,14 @@ import {
 
 function ActionButton({
   label,
+  caption = label,
   onClick,
   disabled,
   active,
   children,
 }: {
   label: string;
+  caption?: string;
   onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
   disabled?: boolean;
   active?: boolean;
@@ -119,7 +121,7 @@ function ActionButton({
       )}
     >
       {children}
-      <span className="board-action-label hidden">{label}</span>
+      <span className="board-action-label hidden">{caption}</span>
     </button>
   );
 }
@@ -808,12 +810,12 @@ export function SelectionToolbar() {
     <>
     <DockedSelectionTools><div data-export-ignore role="group" aria-label="Selected object tools" className="selection-toolbar nodrag nopan flex min-w-max items-center gap-1 px-2 py-1">
 
-      <BoardToolGroup label="Create">
+      {!docked && <BoardToolGroup label="Create">
       {singleId && !singleIsRelationshipDiagram && !singleIsSunburst && !singleIsJunction && !singleIsExternalNote && <>
           <ActionButton label="Add child" onClick={() => createChildNode(singleId)}><Plus className="h-4 w-4" /></ActionButton>
           <ActionButton label="Add sibling" onClick={() => createSiblingNode(singleId)}><Rows3 className="h-4 w-4" /></ActionButton>
       </>}
-      </BoardToolGroup>
+      </BoardToolGroup>}
       <BoardToolGroup label="Format">
           {!docked && singleId && singleShapeData && (
             <ShapeChanger
@@ -1030,18 +1032,15 @@ export function SelectionToolbar() {
       </BoardToolMenu>
       </BoardToolGroup>
       <BoardToolGroup label="Edit & share">
-      <ActionButton
-        label="Duplicate"
-        disabled={singleIsSunburst}
-        onClick={duplicateSelected}
-      >
+      {!docked && <ActionButton label="Duplicate" disabled={singleIsSunburst} onClick={duplicateSelected}>
         <Copy className="h-4 w-4" />
-      </ActionButton>
+      </ActionButton>}
       {!singleIsExternalNote && <BoardToolMenu label="Export">
       {!singleIsExternalNote && (
         <>
           <ActionButton
             label="Export PNG"
+            caption="PNG"
             onClick={() => openBoardExport({
               scope: requestedExportScope,
               nodeIds: selected.map((node) => node.id),
@@ -1053,6 +1052,7 @@ export function SelectionToolbar() {
           </ActionButton>
           <ActionButton
             label="Export SVG"
+            caption="SVG"
             onClick={() => openBoardExport({
               scope: requestedExportScope,
               nodeIds: selected.map((node) => node.id),
@@ -1064,6 +1064,7 @@ export function SelectionToolbar() {
           </ActionButton>
           <ActionButton
             label="Export PDF"
+            caption="PDF"
             onClick={() => openBoardExport({
               scope: requestedExportScope,
               nodeIds: selected.map((node) => node.id),
@@ -1079,6 +1080,9 @@ export function SelectionToolbar() {
 
       </BoardToolMenu>}
       <BoardToolMenu label="Edit">
+      {docked && <ActionButton label="Duplicate" disabled={singleIsSunburst} onClick={duplicateSelected}>
+        <Copy className="h-4 w-4" />
+      </ActionButton>}
       <ObjectClipboardMenu />
       <ActionButton
         label="Copy diagram to another board"
@@ -1089,6 +1093,7 @@ export function SelectionToolbar() {
       </ActionButton>
       <ActionButton
         label="Trim leading and trailing spaces from every line inside selected objects"
+        caption="Trim spaces on each line"
         onClick={() => {
           const count = trimSelectedContent();
           if (!count) {

@@ -14,6 +14,10 @@ try {
    for(const type of types)tx.objectStore('boards').put({id:'guest-audit-'+type,title:type,storageMode:'local',accessRole:'owner',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),content:{nodes:[{id:'object',type,position:{x:160,y:180},style:{width:360,height:250},data:{text:'Audit text',label:'Audit',title:'Audit',devanagari:'\u092d\u0935\u0924\u093f',shloka:'\u092d\u0935\u0924\u093f',translation:'Test',shapeType:'rounded',table:{columns:[{id:'a',name:'A'},{id:'b',name:'B'}],rows:[{id:'row',cells:['one','two']}]}}}],edges:[],settings:{},viewport:{x:0,y:0,zoom:1}}});
   });db.close();
  },types);
+ const expandGroups=async()=>{
+  await page.$$eval('#board-properties .property-heading[aria-expanded="false"]',buttons=>buttons.filter(el=>el.getBoundingClientRect().height).forEach(el=>el.click()));
+  await page.$$eval('#board-properties details',els=>els.forEach(el=>el.open=true));
+ };
  for(const type of process.env.AUDIT_STATES_ONLY ? [] : types){
   await page.goto(base+'/app/boards/guest-audit-'+type,{waitUntil:'networkidle0'});
   await page.waitForSelector('.react-flow__node[data-id="object"]');
@@ -24,13 +28,14 @@ try {
   inventories[type]={tabs,controls:{}};
   for(const tab of tabs){
    await page.$$eval('[data-properties-header] [role=tab]',(els,tab)=>els.find(el=>el.textContent===tab).click(),tab);
-   await new Promise(r=>setTimeout(r,80));
-   await page.$$eval('#board-properties details',els=>els.forEach(el=>el.open=true));
+   await page.waitForFunction(tab=>document.querySelector('[data-properties-header] [role=tab][aria-selected=true]')?.textContent===tab,{},tab);
+   await expandGroups();
    inventories[type].controls[tab]=await page.$$eval('#board-properties button,#board-properties input,#board-properties select,#board-properties summary',els=>els.filter(el=>el.getBoundingClientRect().height>0).map(el=>el.getAttribute('aria-label')||el.getAttribute('title')||el.textContent.trim()).filter(Boolean));
   }
-  assert.ok(tabs.includes('Arrange')&&tabs.includes('More'),type);
+  assert.deepEqual(tabs.slice(-2),['Arrange','Actions'],type);
+  assert.equal(await page.$('[data-properties-header] :is([aria-label="Add child"],[aria-label="Add sibling"])'),null,type);
   if(!['audio','junction'].includes(type))assert.ok(tabs.includes('Style')&&tabs.includes('Text'),type+' common text/style');
-  assert.ok(inventories[type].controls.More.includes('Clear content'),type+' clear');
+  assert.ok(inventories[type].controls.Actions.includes('Clear content'),type+' clear');
   console.log('Audited '+type+': '+tabs.join(', '));
  }
  // Selection states which previously lost contextual/shared controls.
@@ -61,7 +66,7 @@ try {
  await page.keyboard.down('Shift');await page.$eval('.react-flow__node[data-id="matrixB"]',el=>el.dispatchEvent(new MouseEvent('click',{bubbles:true,shiftKey:true})));await page.keyboard.up('Shift');
  await choose('Matrix');assert.match(await page.$eval('#board-properties',el=>el.innerText),/Matrix cell minimum size/i);
  await page.$eval('.react-flow__node[data-id="parent"]',el=>el.click());await choose('Style');
- await page.$$eval('#board-properties details',els=>els.forEach(el=>el.open=true));
+ await expandGroups();
  await page.waitForFunction(()=>document.querySelector('#board-properties').textContent.includes('Imported appearance')&&document.querySelector('#board-properties').textContent.includes('Imported shared style'));
  await page.setViewport({width:600,height:750});
  assert.equal(await page.$eval('#board-properties .canvas-inspector-panel',el=>getComputedStyle(el).maxHeight),'none');

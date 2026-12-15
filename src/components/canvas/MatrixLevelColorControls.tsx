@@ -33,16 +33,16 @@ export function MatrixLevelColorControls({ rootId }: { rootId: string }) {
   };
 
   return <div className="space-y-2" data-matrix-level-color-controls>
-    <p className="text-[10px] text-muted-foreground">Set the fill for every cell at a level, including new cells. Other levels keep their colors.</p>
+    <p className="text-xs text-muted-foreground">Replace the fill for all current and new cells at one level.</p>
     <div className="space-y-1">
       {depths.map(depth => {
         const name = levelLabel(depth);
         const color = colors[String(depth)];
         return <div key={depth} className={`flex items-center gap-2 rounded p-1 ${selectedDepth === depth ? "bg-primary/10" : ""}`} data-color-level={depth}>
-          <span className="min-w-0 flex-1 text-[10px] font-medium">{name}</span>
+          <span className="min-w-0 flex-1 text-xs font-medium [overflow-wrap:anywhere]">{name}</span>
           <Popover>
             <PopoverTrigger asChild>
-              <button type="button" aria-label={`${name} fill color`} className="flex h-8 min-w-24 items-center gap-2 rounded border border-border bg-background px-2 text-[10px]">
+              <button type="button" aria-label={`${name} fill color`} className="flex h-8 min-w-24 items-center gap-2 rounded-md border bg-background px-2 text-xs hover:bg-muted">
                 <span className="h-4 w-4 rounded-sm border border-border" style={{ background: color ?? "linear-gradient(135deg, #fda4af, #86efac, #93c5fd)" }} />
                 <span>{color === "transparent" ? "Clear" : color ? "Custom" : "Auto"}</span>
               </button>
@@ -55,10 +55,10 @@ export function MatrixLevelColorControls({ rootId }: { rootId: string }) {
             </PopoverContent>
           </Popover>
           <button type="button" aria-label={`${name} automatic fill`} disabled={!color} onClick={() => apply(depth)}
-            className="h-8 rounded border border-border px-2 text-[10px] disabled:opacity-40">Auto</button>
+            className="h-8 rounded-md border px-2 text-xs hover:bg-muted disabled:opacity-40">Reset</button>
         </div>;
       })}
     </div>
-    <p className="text-[9px] text-muted-foreground">Choosing a level color replaces existing cell fills at that level. You can still change one cell afterward in Fill.</p>
+    <p className="text-xs text-muted-foreground">For one cell, select it and use Fill.</p>
   </div>;
 }

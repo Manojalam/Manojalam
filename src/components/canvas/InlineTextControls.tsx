@@ -8,5 +8,5 @@ export function InlineTextControls({ nodeId }: { nodeId: string }) {
     if (element) useUIStore.setState({ inlineTextToolbarHost: { nodeId, element } });
     else if (current?.nodeId === nodeId) useUIStore.setState({ inlineTextToolbarHost: null });
   }, [nodeId]);
-  return <div ref={attach} data-universal-text-tools="inspector" aria-label="Selected text controls" className="p-2" />;
+  return <div ref={attach} data-universal-text-tools="inspector" aria-label="Selected text controls" />;
 }

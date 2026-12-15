@@ -21,7 +21,7 @@ try {
   await page.click('.react-flow__node[data-id="root"]');
   const properties = await page.$('[aria-label="Object properties"]'); if (properties) await properties.click();
   await page.click('[role="tab"]::-p-text(Style)');
-  await page.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Fill')?.click());
+  await page.locator('#properties-style [aria-label="Choose fill color"]').click();
   const hasColor = async (id, rgb) => page.waitForFunction((id, rgb) => [...document.querySelectorAll(`.react-flow__node[data-id="${id}"] *`)].some(el => getComputedStyle(el).backgroundColor === rgb), {}, id, rgb);
   await hasColor('one', 'rgb(255, 191, 191)');
   await hasColor('two', 'rgb(255, 255, 0)');
@@ -37,7 +37,7 @@ try {
   await hasColor('two', 'rgb(255, 255, 0)');
   await page.click('.react-flow__node[data-id="root"]');
   await page.click('[role="tab"]::-p-text(Style)');
-  await page.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Fill')?.click());
+  await page.locator('#properties-style [aria-label="Choose fill color"]').click();
   await page.evaluate(() => [...document.querySelectorAll('[data-app-color-picker] button')].find(b => b.textContent.trim() === 'Clear').click());
   const hasGradient = () => page.waitForFunction(() => [...document.querySelectorAll('.react-flow__node[data-id="root"] *')].some(el => getComputedStyle(el).backgroundImage.includes('linear-gradient')));
   await hasGradient();

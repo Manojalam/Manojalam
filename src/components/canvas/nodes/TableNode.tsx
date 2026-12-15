@@ -2,7 +2,7 @@
 import { resolveSurfaceStyle } from "@/lib/style-utils";
 import { objectTextDefaults, OBJECT_TEXT_DEFAULTS_CLASS } from "@/lib/canvas/object-text-style";
 
-import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type TextareaHTMLAttributes } from "react";
+import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ComponentProps, type TextareaHTMLAttributes } from "react";
 import { toast } from "sonner";
 import { advanceSutraTableCell } from "@/lib/canvas/sutra-next-cell";
 import { tableTextTemplate } from "@/lib/canvas/table-text-format";
@@ -10,9 +10,10 @@ import { moveTableRow, readTable } from "@/lib/canvas/table";
 import { resizeTableGrid } from "@/lib/canvas/table-resize";
 import { TableGridResizeHandles } from "./TableGridResizeHandles";
 import { TableOrderControls } from "../TableOrderControls";
+import { PropertyGroup } from "../PropertyGroup";
 import { createPortal } from "react-dom";
 import { NodeResizeControl, type NodeProps } from "@xyflow/react";
-import { GripVertical, Plus, Trash2 } from "lucide-react";
+import { AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowLeftRight, ChevronDown, GripVertical, PanelTop, Plus, Rows3, Scan, Trash2 } from "lucide-react";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
 import { NodeHandles } from "./NodeHandles";
@@ -53,6 +54,12 @@ function TableInput(props: TextareaHTMLAttributes<HTMLTextAreaElement> & { "data
   </div>;
 }
 
+// The floating toolbar shares the actions, but does not need sidebar sections.
+function TableToolGroup({ docked, ...props }: ComponentProps<typeof PropertyGroup> & { docked: boolean }) {
+  return docked ? <PropertyGroup defaultOpen {...props}
+    bodyClassName="[&_button]:flex [&_button]:min-h-8 [&_button]:min-w-0 [&_button]:items-center [&_button]:justify-center [&_button]:gap-1 [&_button]:rounded-md [&_button]:border [&_button]:px-2 [&_button]:py-1 [&_button]:font-medium [&_button:enabled:hover]:bg-muted [&_button:disabled]:opacity-40 [&_button[aria-pressed=true]]:border-primary [&_button[aria-pressed=true]]:bg-primary/10 [&_button[aria-pressed=true]]:text-primary" /> : <>{props.children}</>;
+}
+
 function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps) {
   const resizeControls = useNodeManualResize(id);
   const resizeStart = useRef<{ table: CanvasTable; height: number } | null>(null);
@@ -63,14 +70,14 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
   const dockedTools = toolsHost?.nodeId === id ? toolsHost.element : null;
   const [toolbarBelow, setToolbarBelow] = useState(false);
   useLayoutEffect(() => {
-    if (!selected) return;
+    if (!selected || dockedTools) return;
     const update = () => setToolbarBelow((root.current?.getBoundingClientRect().top ?? 0) < 100 + (toolbar.current?.getBoundingClientRect().height ?? 100));
     update();
     const observer = new ResizeObserver(update);
     if (toolbar.current) observer.observe(toolbar.current);
     window.addEventListener("resize", update);
     return () => { observer.disconnect(); window.removeEventListener("resize", update); };
-  }, [selected]);
+  }, [selected, dockedTools]);
   const table = readTable(data.table);
   const [reshapeColumns, setReshapeColumns] = useState("1");
   const [reshapeOrder, setReshapeOrder] = useState<"rows" | "columns">("rows");
@@ -85,7 +92,8 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     const merge = tableMergeAt(table, { rowId, columnId });
     return { nodeId: id, rowId: merge?.rowIds[0] ?? rowId, columnId: merge?.columnIds[0] ?? columnId };
   })) : [];
-  const selectionKey = JSON.stringify([...new Map(selectedAddresses.map(cell => [`${cell.rowId}:${cell.columnId}`, cell])).values()]);
+  const uniqueCells = [...new Map(selectedAddresses.map(cell => [`${cell.rowId}:${cell.columnId}`, cell])).values()];
+  const selectionKey = JSON.stringify(uniqueCells);
   useEffect(() => {
     const cells = JSON.parse(selectionKey) as { nodeId: string; rowId: string; columnId: string }[];
     if (cells.length || useUIStore.getState().selectedTableCells[0]?.nodeId === id) useUIStore.setState({ selectedTableCells: cells });
@@ -517,55 +525,117 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
         onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); deleteRow(rowId); }}><Trash2 size={14} /></button>
     </td>}
   </tr>;
-  const tableTools = selected && editable ? <div ref={toolbar} data-universal-text-tools data-export-ignore role="toolbar" aria-label="Table tools" className={dockedTools ? "nodrag nopan nowheel flex w-full min-w-0 flex-wrap items-center gap-3 p-3 text-xs [&_button]:rounded [&_button]:border [&_button]:px-2 [&_button]:py-1" : `nodrag nopan nowheel absolute ${toolbarBelow ? "top-full mt-3" : "bottom-full mb-3"} left-0 z-30 flex w-max max-w-[900px] flex-wrap items-center gap-3 rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-xl`} style={dockedTools ? undefined : { transform: `translate(${toolbarOffset.x}px, ${toolbarOffset.y}px)` }} onPointerDown={event => event.stopPropagation()}>
+  const docked = !!dockedTools;
+  const pair = docked ? "grid grid-cols-2 gap-1.5" : "contents";
+  const sizeLine = docked ? "grid grid-cols-[minmax(0,1fr)_minmax(5.5rem,0.65fr)] items-center gap-2" : "contents";
+  const tableTools = selected && editable ? <div ref={toolbar} data-universal-text-tools data-export-ignore role="toolbar" aria-label="Table tools"
+    className={docked
+      ? "nodrag nopan nowheel w-full min-w-0 text-xs"
+      : `nodrag nopan nowheel absolute ${toolbarBelow ? "top-full mt-3" : "bottom-full mb-3"} left-0 z-30 flex w-max max-w-[900px] flex-wrap items-center gap-3 rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-xl`}
+    style={docked ? undefined : { transform: `translate(${toolbarOffset.x}px, ${toolbarOffset.y}px)` }}
+    onPointerDown={event => event.stopPropagation()}>
+    <button hidden={docked} type="button" aria-label="Move table toolbar" title="Drag toolbar" className="cursor-grab" onPointerDown={event => {
+      event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId);
+      const start = { x: event.clientX, y: event.clientY }, origin = toolbarOffset, target = event.currentTarget, zoom = useCanvasStore.getState().viewport.zoom;
+      const move = (e: PointerEvent) => setToolbarOffset({ x: origin.x + (e.clientX - start.x) / zoom, y: origin.y + (e.clientY - start.y) / zoom });
+      const end = () => { target.removeEventListener("pointermove", move); target.removeEventListener("pointerup", end); target.removeEventListener("pointercancel", end); };
+      target.addEventListener("pointermove", move); target.addEventListener("pointerup", end); target.addEventListener("pointercancel", end);
+    }}><GripVertical size={16} /></button>
+    <TableToolGroup docked={docked} label="Cells" icon={Scan} description="Select, merge, split and align" rememberKey="table-cells">
+      {docked && <div className="space-y-1">
+        <p className="font-medium">{wholeTable ? "Whole table selected" : uniqueCells.length === 1 ? "1 cell selected" : uniqueCells.length ? `${uniqueCells.length} cells selected` : "Click a cell to select it"}</p>
+        <p className="text-muted-foreground">Shift-click another cell to select a range.</p>
+      </div>}
+      <div className={pair}>
         <button type="button" aria-pressed={wholeTable} onClick={selectWholeTable}>Select whole table</button>
         <button type="button" disabled={!selection} title="Select this column across all body rows, including merged cells" onClick={selectColumn}>Select column</button>
-        <button type="button" onClick={() => {
+        <button type="button" disabled={!multipleCells} className="hover:text-foreground disabled:opacity-30" onClick={() => { if (selection) write(mergeTableCells(current(), selection.start, selection.end)); }}>Merge cells</button>
+        <button type="button" disabled={!selection || !tableMergeAt(table, selection.start)} className="hover:text-foreground disabled:opacity-30" onClick={() => { if (selection) write(splitTableCells(current(), selection.start)); }}>Split cells</button>
+      </div>
+      {selection && <div className={docked ? "flex flex-wrap items-center justify-between gap-2" : "flex flex-wrap items-center gap-1"} role="group" aria-label="Align selected cells">
+        <span>{docked ? "Text alignment" : "Selected cells"}</span>
+        <div className={docked ? "grid grid-cols-4 gap-1" : "contents"}>
+          {([["left", AlignLeft], ["center", AlignCenter], ["right", AlignRight], ["justify", AlignJustify]] as const).map(([align, Icon]) =>
+            <button key={align} type="button" aria-label={"Align selected cells " + align} title={align === "justify" ? "Justify" : "Align " + align}
+              onClick={() => window.dispatchEvent(new CustomEvent("vidya:align-table-cells", { detail: { nodeIds: [id], value: align } }))}>
+              {docked ? <Icon size={15} aria-hidden="true" /> : align}
+            </button>)}
+        </div>
+      </div>}
+    </TableToolGroup>
+    <TableToolGroup docked={docked} label="Rows & columns" icon={Rows3} description="Add, resize and move" rememberKey="table-dimensions">
+      <div className={pair}>
+        <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} className="flex items-center gap-1 hover:text-foreground disabled:opacity-30" onClick={() => addRow()}><Plus size={14} />Add row</button>
+        <button type="button" disabled={table.columns.length >= MAX_TABLE_COLUMNS} className="flex items-center gap-1 hover:text-foreground disabled:opacity-30" onClick={() => write(addTableColumn(current()))}><Plus size={14} />Add column</button>
+      </div>
+      {docked && !selection && <p className="text-muted-foreground">Select a cell to resize or move its row and column.</p>}
+      {activeRow && <div className={docked ? "space-y-1.5 border-t pt-2" : "contents"} role="group" aria-label="Row sizing and order">
+        <div className={sizeLine}>
+          <label className="flex items-center justify-between gap-1">{docked ? "Min. height (px)" : "Row minimum height"}
+            <input aria-label="Row minimum height" type="number" min={0} max={10000}
+              className={docked ? "h-8 w-16 min-w-0 rounded-md border bg-background px-1.5" : "w-20 rounded border bg-background p-1"}
+              value={activeRow.minHeight ?? 0} onChange={event => write({ ...current(), rows: current().rows.map(row => row.id === activeRow.id ? { ...row, minHeight: Math.max(0, Math.min(10000, Number(event.target.value))) } : row) })} />
+          </label>
+          <button type="button" onClick={() => fitRow(activeRow.id)}>Auto-fit row</button>
+        </div>
+        <div className={pair}>
+          <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} onClick={() => insertRow(activeRow.id, "above")}>Insert row above</button>
+          <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} onClick={() => insertRow(activeRow.id, "below")}>Insert row below</button>
+        </div>
+        <TableOrderControls nodeId={id} axis="row" docked={docked} />
+      </div>}
+      {selection && <div className={docked ? "space-y-1.5 border-t pt-2" : "flex flex-wrap items-center gap-2"} role="group" aria-label="Column sizing and order">
+        <div className={sizeLine}>
+          <label className="flex items-center justify-between gap-1">{docked ? "Width (px)" : "Width"}
+            <input key={`${selection.start.columnId}:${selectedWidth}`} aria-label="Column width" type="number" min={60} max={4000}
+              className={docked ? "h-8 w-16 min-w-0 rounded-md border bg-background px-1.5" : "w-16 rounded border bg-background px-1"} defaultValue={selectedWidth}
+              onBlur={event => { if (event.target.value) resizeColumn(selection.start.columnId, Number(event.target.value)); }}
+              onKeyDown={event => { event.stopPropagation(); if (event.key === "Enter") event.currentTarget.blur(); }} />
+          </label>
+          <button type="button" onClick={() => fitColumn(selection.start.columnId)}>Fit content</button>
+        </div>
+        <TableOrderControls nodeId={id} axis="column" docked={docked} />
+      </div>}
+    </TableToolGroup>
+    <TableToolGroup docked={docked} label="Table structure" icon={PanelTop} description="Headings, labels, footer and layout" rememberKey="table-structure">
+      <div className={pair}>
+        <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} className="hover:text-foreground disabled:opacity-30" onClick={() => { const next = addTableHeading(current()); write(next); const heading = next.rows.filter(row => row.aboveHeader).at(-1)!; focus(heading.id, next.showRowLabels ? TABLE_LABEL : next.columns[0].id); }}>Add heading</button>
+        <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} onClick={() => { const next = addTableFooter(current()); write(next); const footer = next.rows.at(-1)!; focus(footer.id, next.showRowLabels ? TABLE_LABEL : next.columns[0].id); }}>Add footer</button>
+      </div>
+      <div className={pair}>
+        <label className="flex items-center gap-2"><input type="checkbox" aria-label="Row labels" checked={!!table.showRowLabels} onChange={event => write({ ...current(), showRowLabels: event.target.checked })} />Row labels</label>
+        {activeRow && <label className="flex items-center gap-2"><input type="checkbox" aria-label="Header row" checked={!!activeRow.header} onChange={event => write({ ...current(), rows: current().rows.map(row => row.id === activeRow.id ? { ...row, header: event.target.checked, cellHeaders: undefined } : row) })} />Header row</label>}
+      </div>
+      <details className="group/convert relative">
+        <summary className={docked ? "flex cursor-pointer items-center gap-2 border-t pt-2 font-medium hover:text-primary" : "cursor-pointer font-medium"}>
+          {docked && <ArrowLeftRight size={14} aria-hidden="true" />}Convert layout
+          {docked && <ChevronDown size={14} className="ml-auto group-open/convert:rotate-180" aria-hidden="true" />}
+        </summary>
+        <div className={docked ? "mt-2 space-y-2 [&>button]:w-full" : "absolute left-0 top-full z-40 mt-2 w-80 space-y-3 rounded-lg border bg-popover p-3 shadow-xl"} onKeyDown={event => event.stopPropagation()}>
+          <button type="button" className="rounded border px-2 py-1" onClick={() => convert({ kind: "transpose" })}>Transpose rows / columns</button>
+          <p className="text-muted-foreground">Transpose swaps row labels and column headings.</p>
+          <label className="block border-t pt-2">Reading order<select aria-label="Reshape reading order" className="mt-1 h-8 w-full min-w-0 rounded border bg-background p-1" value={reshapeOrder} onChange={event => setReshapeOrder(event.target.value as "rows" | "columns")}><option value="rows">Across each row, then next row</option><option value="columns">Down each column, then next column</option></select></label>
+          <div className="flex flex-wrap items-center justify-between gap-2"><label>Columns <input aria-label="Reshape column count" className="w-14 rounded border bg-background p-1" type="number" min={1} max={MAX_TABLE_COLUMNS} value={reshapeColumns} onChange={event => setReshapeColumns(event.target.value)} /></label><button type="button" className="rounded border px-2 py-1" onClick={() => convert({ kind: "reshape", columns: Number(reshapeColumns), order: reshapeOrder })}>Reshape</button></div>
+          <button type="button" className="rounded border px-2 py-1" onClick={() => { setReshapeColumns("1"); convert({ kind: "reshape", columns: 1, order: reshapeOrder }); }}>Stack into one column</button>
+          <p className="text-muted-foreground">Reshaping combines headings and keeps empty cells. Merged cells split, while headings and footers stay separate. Values and templates are kept. Undo restores the layout.</p>
+          {conversionError && <p role="alert" className="text-destructive">{conversionError}</p>}
+        </div>
+      </details>
+    </TableToolGroup>
+    <TableToolGroup docked={docked} label="Clear or delete" icon={Trash2} description="Clear contents or remove a row or column" rememberKey="table-clear">
+      <div className={docked ? "grid grid-cols-2 gap-1.5 [&_button:hover]:text-destructive" : "contents"}>
+        {selection && <button type="button" onClick={() => useCanvasStore.getState().clearSelectedContent()}>Clear selected content</button>}
+        <button type="button" className={!selection ? "col-span-2" : undefined} onClick={() => {
           selectWholeTable();
           const next = current();
           write(clearTableCells(next, { rowIds: tableRowOrder(next), columnIds: [...(next.showRowLabels ? [TABLE_LABEL] : []), ...next.columns.map(column => column.id)] }));
         }}>Clear table contents</button>
-        <button hidden={!!dockedTools} type="button" aria-label="Move table toolbar" title="Drag toolbar" className="cursor-grab" onPointerDown={event => {
-          event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId);
-          const start = { x: event.clientX, y: event.clientY }, origin = toolbarOffset, target = event.currentTarget, zoom = useCanvasStore.getState().viewport.zoom;
-          const move = (e: PointerEvent) => setToolbarOffset({ x: origin.x + (e.clientX - start.x) / zoom, y: origin.y + (e.clientY - start.y) / zoom });
-          const end = () => { target.removeEventListener("pointermove", move); target.removeEventListener("pointerup", end); target.removeEventListener("pointercancel", end); };
-          target.addEventListener("pointermove", move); target.addEventListener("pointerup", end); target.addEventListener("pointercancel", end);
-        }}><GripVertical size={16} /></button>
-        {selection && <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Column sizing and order">
-          <label>Width <input key={`${selection.start.columnId}:${selectedWidth}`} aria-label="Column width" type="number" min={60} max={4000} className="w-16 rounded border bg-background px-1" defaultValue={selectedWidth} onBlur={event => { if (event.target.value) resizeColumn(selection.start.columnId, Number(event.target.value)); }} onKeyDown={event => { event.stopPropagation(); if (event.key === "Enter") event.currentTarget.blur(); }} /></label>
-          <button type="button" onClick={() => fitColumn(selection.start.columnId)}>Fit content</button>
-          <TableOrderControls nodeId={id} axis="column" />
-        </div>}
-        <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} className="hover:text-foreground disabled:opacity-30" onClick={() => { const next = addTableHeading(current()); write(next); const heading = next.rows.filter(row => row.aboveHeader).at(-1)!; focus(heading.id, next.showRowLabels ? TABLE_LABEL : next.columns[0].id); }}>Add heading</button>
-        <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} onClick={() => { const next = addTableFooter(current()); write(next); const footer = next.rows.at(-1)!; focus(footer.id, next.showRowLabels ? TABLE_LABEL : next.columns[0].id); }}>Add footer</button>
-        <button type="button" disabled={!range || range.rowIds.length * range.columnIds.length < 2} className="hover:text-foreground disabled:opacity-30" onClick={() => { if (selection) write(mergeTableCells(current(), selection.start, selection.end)); }}>Merge cells</button>
-        <button type="button" disabled={!selection || !tableMergeAt(table, selection.start)} className="hover:text-foreground disabled:opacity-30" onClick={() => { if (selection) write(splitTableCells(current(), selection.start)); }}>Split cells</button>
-        {selection && <div className="flex flex-wrap items-center gap-1"><span>Selected cells</span>{(["left", "center", "right", "justify"] as const).map(align => <button key={align} type="button" aria-label={"Align selected cells " + align} onClick={() => window.dispatchEvent(new CustomEvent("vidya:align-table-cells", { detail: { nodeIds: [id], value: align } }))}>{align}</button>)}<button type="button" onClick={() => useCanvasStore.getState().clearSelectedContent()}>Clear selected content</button></div>}
-        {activeRow && <><label className="flex items-center gap-1">Row minimum height<input aria-label="Row minimum height" type="number" min={0} max={10000} className="w-20 rounded border bg-background p-1" value={activeRow.minHeight ?? 0} onChange={event => write({ ...current(), rows: current().rows.map(row => row.id === activeRow.id ? { ...row, minHeight: Math.max(0, Math.min(10000, Number(event.target.value))) } : row) })} /></label><button type="button" onClick={() => fitRow(activeRow.id)}>Auto-fit row</button></>}
-        {activeRow && <><label className="flex items-center gap-1"><input type="checkbox" aria-label="Header row" checked={!!activeRow.header} onChange={event => write({ ...current(), rows: current().rows.map(row => row.id === activeRow.id ? { ...row, header: event.target.checked, cellHeaders: undefined } : row) })} />Header row</label>
-          <TableOrderControls nodeId={id} axis="row" />
-          <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} onClick={() => insertRow(activeRow.id, "above")}>Insert row above</button>
-          <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} onClick={() => insertRow(activeRow.id, "below")}>Insert row below</button>
-          <button type="button" disabled={table.rows.length <= 1} className="hover:text-destructive disabled:opacity-30" onClick={() => deleteRow(activeRow.id)}>Delete row</button></>}
-        <button type="button" disabled={table.rows.length >= MAX_TABLE_ROWS} className="flex items-center gap-1 hover:text-foreground disabled:opacity-30" onClick={() => addRow()}><Plus size={14} />Add row</button>
-        <button type="button" disabled={!selection || selection.start.columnId === TABLE_LABEL || table.columns.length <= 1} title={!selection ? "Select a cell in the column to delete" : table.columns.length <= 1 ? "Keep at least one column" : "Delete the selected cell's column"} className="hover:text-destructive disabled:opacity-30" onClick={() => { if (selection) deleteColumn(selection.start.columnId); }}>Delete column</button>
-        <button type="button" disabled={table.columns.length >= MAX_TABLE_COLUMNS} className="flex items-center gap-1 hover:text-foreground disabled:opacity-30" onClick={() => write(addTableColumn(current()))}><Plus size={14} />Add column</button>
-        <label className="flex items-center gap-1"><input type="checkbox" aria-label="Row labels" checked={!!table.showRowLabels} onChange={event => write({ ...current(), showRowLabels: event.target.checked })} />Row labels</label>
-        <details className="relative">
-          <summary className="cursor-pointer font-medium">Convert layout</summary>
-          <div className="absolute left-0 top-full z-40 mt-2 w-80 space-y-3 rounded-lg border bg-popover p-3 shadow-xl" onKeyDown={event => event.stopPropagation()}>
-            <button type="button" className="rounded border px-2 py-1" onClick={() => convert({ kind: "transpose" })}>Transpose rows / columns</button>
-            <p className="text-muted-foreground">Transpose swaps row labels and column headings.</p>
-            <label className="block">Reading order<select aria-label="Reshape reading order" className="mt-1 w-full rounded border bg-background p-1" value={reshapeOrder} onChange={event => setReshapeOrder(event.target.value as "rows" | "columns")}><option value="rows">Across each row, then next row</option><option value="columns">Down each column, then next column</option></select></label>
-            <div className="flex items-center gap-2"><label>Columns <input aria-label="Reshape column count" className="w-14 rounded border bg-background p-1" type="number" min={1} max={MAX_TABLE_COLUMNS} value={reshapeColumns} onChange={event => setReshapeColumns(event.target.value)} /></label><button type="button" className="rounded border px-2 py-1" onClick={() => convert({ kind: "reshape", columns: Number(reshapeColumns), order: reshapeOrder })}>Reshape</button></div>
-            <button type="button" className="rounded border px-2 py-1" onClick={() => { setReshapeColumns("1"); convert({ kind: "reshape", columns: 1, order: reshapeOrder }); }}>Stack into one column</button>
-            <p className="text-muted-foreground">Cells keep their templates and values, including empty cells. Reshaping combines column headings. Merged cells are split; heading and footer content stays separate. Undo restores the original layout.</p>
-            {conversionError && <p role="alert" className="text-destructive">{conversionError}</p>}
-          </div>
-        </details>
-        <span>Shift-click cells to select a range · Tab / arrows → navigate · Enter → new line</span>
-      </div> : null;
+        {activeRow && <button type="button" disabled={table.rows.length <= 1} className="hover:text-destructive disabled:opacity-30" onClick={() => deleteRow(activeRow.id)}>Delete row</button>}
+        <button type="button" disabled={!selection || selection.start.columnId === TABLE_LABEL || table.columns.length <= 1} title={!selection ? "Select a cell in the column to delete" : table.columns.length <= 1 ? "Keep at least one column" : "Delete the selected cell's column"} className={activeRow ? "hover:text-destructive disabled:opacity-30" : "col-span-2 hover:text-destructive disabled:opacity-30"} onClick={() => { if (selection) deleteColumn(selection.start.columnId); }}>Delete column</button>
+      </div>
+    </TableToolGroup>
+    {!docked && <span>Shift-click cells to select a range · Tab / arrows → navigate · Enter → new line</span>}
+  </div> : null;
   // Modified clicks select whole objects before cell editors can take focus.
   // Shift within an already selected table still extends its cell range.
   const selectsWholeTable = (event: React.MouseEvent | React.PointerEvent) => !(event.target as HTMLElement).closest("a[href]") && (event.ctrlKey || event.metaKey || (event.shiftKey && (!selected || !!(event.target as HTMLElement).closest('[aria-label="Move table"]'))));

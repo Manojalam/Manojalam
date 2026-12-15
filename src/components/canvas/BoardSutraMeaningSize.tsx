@@ -1,10 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { Scaling } from "lucide-react";
 import { toast } from "sonner";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
 import { normalizeBoardSutraMeanings } from "@/lib/canvas/normalize-sutra-meanings";
+import { PropertyGroup } from "./PropertyGroup";
 
 /** One undoable update of stored board content, including off-screen cells. */
 export function BoardSutraMeaningSize() {
@@ -30,14 +32,14 @@ export function BoardSutraMeaningSize() {
       action: { label: "Undo", onClick: () => useCanvasStore.getState().undo() },
     });
   };
-  return <section aria-label="Board sūtrārtha size" className="space-y-2 border-b p-3 text-xs">
-    <h3 className="text-sm font-semibold">Sūtrārtha size — whole board</h3>
-    <p className="text-muted-foreground">Set every meaning to 80% of its own sūtra’s size. Includes existing meanings in Matrix cells, tables, and cards.</p>
-    <button type="button" disabled={viewer || presentation} onClick={apply}
-      className="w-full rounded border border-primary bg-primary/10 px-3 py-2 font-medium text-primary disabled:opacity-50">
-      Apply 80% to all meanings on this board
-    </button>
-    <p className="text-muted-foreground">Keeps sūtra sizes and meaning positions. Also sets 80% for new meanings. Locked objects are skipped.</p>
-    {message && <p role="status">{message}</p>}
-  </section>;
+  return <PropertyGroup label="Board-wide sūtrārtha size" icon={Scaling} description="Set all meanings to 80% of the sūtra size">
+    <section aria-label="Board sūtrārtha size" className="space-y-2 text-xs leading-relaxed">
+      <p className="text-foreground/75">Set existing and new meanings to 80% of each sūtra’s size. Positions stay the same. Locked objects are skipped.</p>
+      <button type="button" disabled={viewer || presentation} onClick={apply}
+        className="w-full rounded-md border border-primary/40 bg-primary/10 px-3 py-2 font-medium hover:bg-primary/15 disabled:opacity-50">
+        Apply 80% to all meanings on this board
+      </button>
+      {message && <p role="status">{message}</p>}
+    </section>
+  </PropertyGroup>;
 }

@@ -6,8 +6,12 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 
 export function TextToolGroup({ docked, label, children, first = false }: { docked: boolean; label: string; children: ReactNode; first?: boolean }) {
   if (!docked) return <>{children}</>;
-  return <section aria-label={label} style={first ? { order: -1 } : undefined} className="w-full min-w-0 border-b border-border/60 pb-3 last:border-0">
-    <h3 className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</h3>
+  const titles: Record<string, string> = {
+    Character: "Character style", Colour: "Text color & highlight",
+    Paragraph: "Alignment & spacing", Tools: "Formatting, symbols & links",
+  };
+  return <section aria-label={label} style={first ? { order: -1 } : undefined} className="w-full min-w-0 border-b border-border/60 pb-2 last:border-0">
+    <h3 className="mb-1 text-[13px] font-semibold">{titles[label] ?? label}</h3>
     <div className="flex min-w-0 flex-wrap items-center gap-1">{children}</div>
   </section>;
 }

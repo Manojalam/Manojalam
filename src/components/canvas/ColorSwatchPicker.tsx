@@ -1,8 +1,8 @@
 "use client";
 
 import { GeneralColorGrid } from "./GeneralColorGrid";
-import { useMemo } from "react";
-import { Check, X } from "lucide-react";
+import { useId, useMemo, useState } from "react";
+import { Check, ChevronDown, X } from "lucide-react";
 
 import { AppColorPicker } from "@/components/canvas/AppColorPicker";
 import { CollapsibleColorSection } from "@/components/canvas/CollapsibleColorSection";
@@ -77,7 +77,7 @@ function DirectColorOption({
   return (
     <span
       className={cn(
-        "group relative inline-flex",
+        "group color-swatch relative inline-flex",
         compact ? "h-5 w-5" : "h-6 w-6",
       )}
     >
@@ -198,6 +198,35 @@ function PaletteSection({
       </div>
     </CollapsibleColorSection>
   );
+}
+
+const quickColors = ["#ffffff", "#bfc4cf", "#252731", "#f87171", "#fbbf24", "#4ade80", "#22d3ee", "#6385ff", "#a78bfa", "#f9a8d4"];
+
+/** Leave board-wide palette collection and the full grid unmounted until requested. */
+export function InspectorColors({ label, ...props }: ColorSwatchPickerProps & { label: string }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const color = colorSwatchHex(props.value);
+  return <div className="space-y-1.5">
+    <div className="flex items-center justify-between gap-2 text-xs">
+      <button type="button" aria-expanded={open} aria-controls={id} aria-label={`Choose ${label.toLowerCase()}`}
+        onMouseDown={event => event.preventDefault()} onClick={() => setOpen(!open)}
+        className="flex min-h-7 grow items-center gap-2 rounded-md text-left hover:bg-foreground/5">
+        <span className="size-5 shrink-0 rounded-md border border-foreground/15" style={{ backgroundColor: color ?? "transparent" }} />
+        <span className="font-medium">{label}</span>
+        <span className="ml-auto text-foreground/70">{open ? "Less" : "More colors"}</span>
+        <ChevronDown size={14} className={cn(open && "rotate-180")} />
+      </button>
+      {!open && <button type="button" title="Clear color" aria-label={`Clear ${label.toLowerCase()}`}
+        className="rounded-md px-1.5 py-1 text-foreground/70 hover:bg-foreground/5 hover:text-foreground"
+        onMouseDown={event => event.preventDefault()} onClick={props.onClear ?? (() => props.onChange(""))}>Clear</button>}
+    </div>
+    <div id={id} hidden={!open}>{open && <ColorSwatchPicker {...props} />}</div>
+    {!open && <div className="flex justify-between gap-1 [&>span]:min-w-0 [&>span]:flex-1" role="group" aria-label={label}>
+      {quickColors.map(value => <DirectColorOption key={value} color={value} value={props.value} mixed={!!props.mixed}
+        compact={false} selectionSafe={!!props.selectionSafe} onSelect={() => props.onChange(value)} />)}
+    </div>}
+  </div>;
 }
 
 export function ColorSwatchPicker({

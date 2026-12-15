@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer-core';
-const browser=await puppeteer.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
+const browser=await puppeteer.launch({executablePath:process.env.BOARD_TEST_BROWSER??'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
 const page=await browser.newPage(); page.on("pageerror",e=>console.log("PAGE ERROR",e.message)); page.on("console",m=>{if(m.type()==="error")console.log(m.text())});
 const base=process.env.BOARD_TEST_URL??'http://localhost:3095';
 const id='guest-matrix-reparent';
@@ -66,12 +66,18 @@ try{
  await page.mouse.click(1200,850);await page.keyboard.down('Control');await page.keyboard.press('z');await page.keyboard.up('Control');
  await until(b=>copiedRoots.every(id=>!b.nodes.find(n=>n.id===id).data.parentId));
  await page.click('[data-id="root"]');
- const controls='[aria-label="Matrix creation"]';
- await page.waitForSelector(controls);
+ const controls='#properties-specific [aria-label="Matrix creation"]';
+ const openMatrix=async()=>{
+  await page.locator('[data-properties-header] [role="tab"]::-p-text(Matrix)').click();
+  await page.waitForSelector(controls,{visible:true});
+ };
+ await openMatrix();
  assert.equal(await page.$eval(controls+' [aria-label="Add sibling"]',el=>el.disabled),true);
  await page.click('[data-id="child"]');
  await page.click('[role="tab"]::-p-text(Style)');
- assert.ok(await page.$eval(controls,el=>el.getBoundingClientRect().height>0),'creation stays visible on Style tab');
+ assert.equal(await page.$('[data-properties-header] [aria-label="Add child"]'),null);
+ await page.waitForSelector('#board-properties [aria-label="Matrix creation"]',{hidden:true});
+ await openMatrix();
  const beforeIds=new Set((await read()).nodes.map(n=>n.id));
  await page.click(controls+' [aria-label="Add sibling"]');
  board=await until(b=>b.nodes.some(n=>!beforeIds.has(n.id)&&n.data.parentId==='a'));
@@ -79,6 +85,7 @@ try{
  assert.ok(board.edges.some(e=>e.source==='a'&&e.target===sibling.id));
  await page.click('[data-id="child"]');
  const siblingIds=new Set(board.nodes.map(n=>n.id));
+ await openMatrix();
  await page.click(controls+' [aria-label="Add child"]');
  board=await until(b=>b.nodes.some(n=>!siblingIds.has(n.id)&&n.data.parentId==='child'));
  assert.ok(board.edges.some(e=>e.source==='child'&&!siblingIds.has(e.target)));
