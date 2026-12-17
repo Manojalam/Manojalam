@@ -240,7 +240,7 @@ export default function BoardEditorPage() {
       {canEdit && !presentationMode && activeTool !== "select" && <p role="status" className="shrink-0 border-b bg-primary/5 px-3 py-1 text-xs">{activeTool === "pan" ? "Hand tool: drag to pan the board." : activeTool === "connector" ? "Connect: click or drag from one shape’s edge to another shape’s edge." : `Place ${activeTool}: click an empty area of the board.`} Press Esc to return to Select.</p>}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {canEdit && !presentationMode && !isPhone && !relationshipSelection && <aside aria-label="Create and navigate" className="shrink-0 overflow-y-auto border-r bg-background px-1 py-2"><CanvasToolbar /></aside>}
-      <div className="relative min-w-0 flex-1 overflow-hidden">
+      <div className="@container/canvas relative min-w-0 flex-1 overflow-hidden">
         {/* Canvas fills entire space */}
         <VidyaCanvas boardId={boardId} canEdit={canEdit} />
 
@@ -252,20 +252,18 @@ export default function BoardEditorPage() {
           </div>
         )}
 
-        {/* Status bar inside canvas area */}
+        {/* Reserve the zoom controls and minimap corners even with Properties open. */}
         {!presentationMode && <div
           className={cn(
-            "pointer-events-none absolute inset-x-0 flex justify-center",
-            isPhone ? "bottom-[calc(env(safe-area-inset-bottom)+0.5rem)]" : "bottom-0 pb-3"
+            "@container pointer-events-none absolute bottom-3 left-[172px] flex justify-center",
+            isPhone ? "right-3" : "right-[228px]"
           )}
         >
-          <div className="pointer-events-auto">
-            <CanvasStatusBar />
-          </div>
+          <CanvasStatusBar />
         </div>}
       </div>
 
-      {canEdit && !presentationMode && <aside id="board-properties" aria-label="Editing panel" hidden={!panel} className={cn("min-h-0 shrink-0 flex-col border-l bg-background", panel && "flex", isPhone ? "absolute inset-x-3 bottom-20 z-40 h-[55dvh] rounded-xl border shadow-lg" : "w-80")}>
+      {canEdit && !presentationMode && <aside id="board-properties" aria-label="Editing panel" hidden={!panel} className={cn("min-h-0 shrink-0 flex-col border-l bg-background", panel && "flex", isPhone ? "absolute inset-x-3 bottom-[calc(7rem+env(safe-area-inset-bottom))] z-40 h-[55dvh] rounded-xl border shadow-lg" : "w-80")}>
         <BoardEditingPanel key={boardId} setToolbarHost={setToolbarHost} />
       </aside>}
       </div>

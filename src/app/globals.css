@@ -702,8 +702,8 @@ mark { border-radius: 2px; padding: 0 2px; }
   bottom: calc(env(safe-area-inset-bottom) + 6.5rem) !important;
 }
 
-[data-device-kind="phone"] .canvas-zoom-panel {
-  bottom: calc(env(safe-area-inset-bottom) + 6rem) !important;
+@container canvas (width < 400px) {
+  .react-flow__minimap { display: none; }
 }
 
 [data-device-kind="tablet"] .canvas-inspector-panel,
