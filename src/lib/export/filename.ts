@@ -2,6 +2,12 @@ import type { ExportFormat } from "./types";
 
 type Extension = ExportFormat | "vidyamap.json" | "md" | "txt" | "html" | "pptx";
 
+/** The editable suggestion still uses each format's original naming rules until changed. */
+export function exportNameOverride(value: string | undefined, suggestion: string | undefined) {
+  const name = value?.trim();
+  return name && name !== suggestion?.trim() ? name : undefined;
+}
+
 /** Leave each format's existing automatic naming rule in charge when blank. */
 export function customExportStem(value?: string): string | undefined {
   const stem = value?.trim()
