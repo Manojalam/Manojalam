@@ -128,6 +128,8 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
   const selectedNodeIds = useCanvasStore((state) => state.selectedNodeIds);
   const selectedEdgeIds = useCanvasStore((state) => state.selectedEdgeIds);
   const boardTitle = useCanvasStore((state) => state.board?.title ?? "board");
+  const exportTitle = request.title || boardTitle;
+  const exportName = useRef<HTMLInputElement>(null);
   const canvasTexture = useCanvasStore((state) => state.settings.canvasTexture);
   const viewportTransform = useViewport();
   const requestedNodeIds = request.nodeIds?.length ? request.nodeIds : selectedNodeIds;
@@ -522,8 +524,8 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
           sections: outputPages,
           format,
           requestedScale,
-          filename: request.title || boardTitle,
-          title: request.title || boardTitle,
+          filename: exportName.current?.value,
+          title: exportTitle,
           background: exportBackground,
           backgroundTexture: includeBackground ? boardTextureStyle(canvasTexture) : null,
           appearanceBackground: boardBackground.appearanceBackground,
@@ -561,8 +563,8 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
         scopeKind: resolved.value.target.scopeKind,
         format,
         requestedScale,
-        filename: request.title || boardTitle,
-        title: request.title || boardTitle,
+        filename: exportName.current?.value,
+        title: exportTitle,
         background: exportBackground,
         backgroundTexture: includeBackground ? boardTextureStyle(canvasTexture) : null,
         appearanceBackground: boardBackground.appearanceBackground,
@@ -608,7 +610,8 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
       await downloadBoardPdf({
         viewport: root, bounds: target.bounds,
         nodeIds: target.nodeIds, edgeIds: target.edgeIds,
-        title: request.title || boardTitle, background: exportBackground,
+        filename: exportName.current?.value,
+        title: exportTitle, background: exportBackground,
         backgroundTexture: includeBackground ? boardTextureStyle(canvasTexture) : null,
         appearanceBackground: boardBackground.appearanceBackground,
         pages: objectMode ? outputPages : undefined,
@@ -776,6 +779,17 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
               </p>
             )}
           </section>
+
+          <label className="block space-y-1.5 text-xs font-medium">
+            File name <span className="font-normal text-muted-foreground">(optional)</span>
+            <Input ref={exportName} aria-label="File name" defaultValue={request.filename}
+              autoComplete="off" placeholder={exportTitle || "Use default name"} disabled={exporting} />
+            <span className="block text-[11px] font-normal text-muted-foreground">
+              {sectionMode && format !== "pdf"
+                ? "Each file gets its section number, label and extension automatically."
+                : "Leave blank for the default name. The file extension is added automatically."}
+            </span>
+          </label>
 
           {hierarchySectionPlan && (scopeKind === "subtree" || scopeKind === "board") && (format !== "pdf" || sectionMode) && (
             <section className="space-y-2.5">

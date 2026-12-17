@@ -1,0 +1,136 @@
+// All data lives in a temporary Chrome profile. Capture downloads before they reach disk.
+import assert from "node:assert/strict";
+import puppeteer from "puppeteer-core";
+import { PDFDocument } from "pdf-lib";
+
+const base = process.env.BOARD_TEST_URL ?? "http://127.0.0.1:3281";
+const id = "guest-export-filename";
+const title = "Original board";
+const browser = await puppeteer.launch({
+  executablePath: process.env.BOARD_TEST_BROWSER ?? "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  headless: true,
+});
+try {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.setViewport({ width: 1500, height: 960 });
+  // Only exercise download naming and page composition. No account or PDF service needed.
+  const fixture = await PDFDocument.create();
+  fixture.addPage([842, 595]).drawText("Example"); // A4 landscape for the wide test object
+  const pdf = Buffer.from(await fixture.save());
+  let renderCount = 0;
+  await page.setRequestInterception(true);
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/export-pdf") {
+      renderCount++;
+      return void request.respond({ status: 200, contentType: "application/pdf", body: pdf });
+    }
+    if (url.origin === new URL(base).origin || ["data:", "blob:"].includes(url.protocol)) void request.continue();
+    else void request.abort();
+  });
+  await page.goto(base, { waitUntil: "domcontentloaded" });
+  await page.evaluate(async ({ id, title }) => {
+    const open = indexedDB.open("manojalam-guest-boards", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("boards", { keyPath: "id" });
+    const db = await new Promise((resolve, reject) => {
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    const now = new Date().toISOString();
+    const node = { id: "example", type: "shape", position: { x: 100, y: 120 }, style: { width: 280, height: 90 },
+      data: { text: "पठति", shapeType: "rectangle", fontFamily: "Noto Serif Devanagari", fontSize: 22 } };
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("boards", "readwrite");
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+      tx.objectStore("boards").add({ id, title, createdAt: now, updatedAt: now, storageMode: "local", accessRole: "owner",
+        content: { nodes: [node], edges: [], settings: {}, viewport: { x: 0, y: 0, zoom: 1 } } });
+    });
+    db.close();
+  }, { id, title });
+  await page.goto(`${base}/app/boards/${id}`, { waitUntil: "networkidle0" });
+  await page.waitForSelector('[data-id="example"]');
+  await page.evaluate(() => {
+    window.downloads = [];
+    HTMLAnchorElement.prototype.click = function () {
+      window.downloads.push(this.download);
+      if (this.download.endsWith(".json")) window.backup = fetch(this.href).then(response => response.json());
+    };
+  });
+
+  const fileName = 'input[aria-label="File name"]';
+  const dialogName = '[role="dialog"] ' + fileName;
+  const menu = async (item, name = "") => {
+    await page.locator('header button::-p-text(Export)').click();
+    await page.waitForSelector(fileName, { visible: true });
+    assert.equal(await page.$eval(fileName, el => el.value), "", "Each export starts with automatic naming");
+    if (name) {
+      await page.click(fileName);
+      await page.keyboard.type(name);
+      assert.equal(await page.$eval(fileName, el => el.value), name);
+    }
+    await page.locator(`[role="menuitem"]::-p-text(${item})`).click();
+  };
+  const downloaded = async expected => {
+    await page.waitForFunction(() => window.downloads.length > 0 || document.querySelector('[data-sonner-toast][data-type="error"]'));
+    const message = await page.evaluate(() => document.querySelector('[data-sonner-toast][data-type="error"]')?.textContent);
+    assert.ok(!message, expected + " — " + message);
+    assert.deepEqual(await page.evaluate(() => window.downloads.splice(0)), [expected]);
+    assert.equal(await page.$eval('[aria-label="Board title"]', el => el.value), title);
+    console.log("PASS", expected);
+  };
+  const visual = async (format, name = "") => {
+    await menu("Visual board or selection", name);
+    await page.waitForSelector(dialogName, { visible: true });
+    assert.equal(await page.$eval(dialogName, el => el.value), name);
+    await page.locator(`[aria-label="Export file format"] button::-p-text(${format})`).click();
+  };
+
+  await menu("JSON backup", "अभ्यास १.vidyamap.json");
+  await downloaded("अभ्यास १.vidyamap.json");
+  assert.equal(await page.evaluate(async () => (await window.backup).board.title), title);
+  await menu("Markdown", "  ");
+  await downloaded("Original-board.md");
+  await menu("Plain text", "Notes २");
+  await downloaded("Notes २.txt");
+  await menu("Web page", "व्याकरण.html");
+  await downloaded("व्याकरण.html");
+  await menu("Document", "My outline");
+  await downloaded("My outline.pdf");
+  await menu("Editable PowerPoint", "My slides.pptx");
+  await downloaded("My slides.pptx");
+
+  await visual("SVG", "Draft");
+  await page.locator(dialogName).fill("प्रक्रिया ३.svg");
+  await page.locator('button::-p-text(Export SVG)').click();
+  await downloaded("प्रक्रिया ३.svg");
+  await page.waitForSelector('[role="dialog"]', { hidden: true });
+  await visual("SVG");
+  await page.locator('button::-p-text(Export SVG)').click();
+  await downloaded("Original-board.svg");
+  await page.waitForSelector('[role="dialog"]', { hidden: true });
+
+  for (const format of ["PNG", "JPG"]) {
+    await visual(format, "My chart.pdf");
+    await page.locator(`button::-p-text(Export ${format})`).click();
+    await downloaded("My chart." + format.toLowerCase());
+    await page.waitForSelector('[role="dialog"]', { hidden: true });
+  }
+  await visual("PDF", "Practice ४.pdf");
+  await page.locator('button::-p-text(Export 1 page)').click();
+  await downloaded("Practice ४.pdf");
+  await page.locator(dialogName).fill("");
+  await page.locator('button::-p-text(Export 1 page)').click();
+  await downloaded("Original board.pdf");
+  await page.locator(dialogName).fill("Image ५");
+  await page.locator('[aria-label="Selectable PDF"] input[type=checkbox]').click();
+  await page.locator('button::-p-text(Export 1 page)').click();
+  await downloaded("Image ५.pdf");
+  assert.equal(renderCount, 2);
+  assert.deepEqual(errors, []);
+  console.log("PASS custom and default export names, Devanagari, extension handling, dialog overrides and unchanged board title");
+} finally {
+  await browser.close();
+}

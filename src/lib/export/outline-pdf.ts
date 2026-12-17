@@ -13,6 +13,7 @@ import {
 import { createMultiPageBoardPdf } from "./pdf";
 import type { PdfSourceWord } from "./pdf-source-text";
 import { initiateBlobDownload } from "./pipeline";
+import { customExportFilename } from "./filename";
 
 const PAGE_WIDTH = 816;
 const PAGE_HEIGHT = 1_056;
@@ -354,7 +355,7 @@ export interface DownloadedOutlinePdf {
   filename: string;
 }
 
-export async function downloadPdfOutline(board: VidyaBoard): Promise<DownloadedOutlinePdf> {
+export async function downloadPdfOutline(board: VidyaBoard, customName?: string): Promise<DownloadedOutlinePdf> {
   if (typeof document === "undefined" || typeof window === "undefined") {
     throw new Error("PDF outline export requires a browser.");
   }
@@ -407,7 +408,7 @@ export async function downloadPdfOutline(board: VidyaBoard): Promise<DownloadedO
       namespaceUri: OUTLINE_PDF_METADATA_NAMESPACE,
     },
   });
-  const filename = outlineFilename(outline.title, "pdf");
+  const filename = customExportFilename(customName, "pdf") ?? outlineFilename(outline.title, "pdf");
   initiateBlobDownload(pdf.blob, filename);
   return { pageCount: pdf.pageCount, filename };
 }

@@ -1,4 +1,5 @@
 import type { ExportViewportTransform } from "./bounds";
+import { customExportFilename, customExportStem } from "./filename";
 import type { ExportBackgroundTexture } from "./dom-renderer";
 import type { HierarchySectionExport } from "./hierarchy-sections";
 import {
@@ -20,8 +21,8 @@ export interface ExportHierarchySectionsOptions {
   sections: readonly HierarchySectionExport[];
   format: ExportFormat;
   requestedScale: number;
-  filename: string;
-  title?: string;
+  filename?: string;
+  title: string;
   background?: string | null;
   backgroundTexture?: ExportBackgroundTexture | null;
   appearanceBackground?: string | null;
@@ -59,13 +60,14 @@ export function hierarchySectionDownloadFilename(
   base: string,
   section: Pick<HierarchySectionExport, "index" | "label">,
   total: number,
-  format: ExportFormat
+  format: ExportFormat,
+  filename?: string
 ): string {
   const numberWidth = Math.max(2, String(Math.max(1, total)).length);
   const number = String(section.index + 1).padStart(numberWidth, "0");
   const label = safeFilenameStem(section.label).slice(0, 80) || `section-${number}`;
-  const extension = format === "jpg" ? "jpg" : format;
-  return `${safeFilenameStem(base)}-${number}-${label}.${extension}`;
+  const stem = customExportStem(filename) ?? safeFilenameStem(base);
+  return `${stem}-${number}-${label}.${format}`;
 }
 
 export async function exportHierarchySections(
@@ -90,13 +92,7 @@ export async function exportHierarchySections(
       format: rasterFormat,
       capturePdfText: options.format === "pdf",
       requestedScale: options.requestedScale,
-      filename: hierarchySectionDownloadFilename(
-        options.filename,
-        section,
-        options.sections.length,
-        rasterFormat
-      ),
-      title: `${options.title || options.filename} — ${section.label}`,
+      title: `${options.title} — ${section.label}`,
       background: options.background,
       backgroundTexture: options.backgroundTexture,
       headerOverlay: section.headerOverlay,
@@ -134,7 +130,7 @@ export async function exportHierarchySections(
       paperSize: options.pdfPaperSize ?? "letter",
       orientation: options.pdfOrientation ?? "auto",
       margin: 24,
-      title: options.title || options.filename,
+      title: options.title,
     });
     let blob = pdf.blob;
     width = Math.round(pdf.pageWidth);
@@ -147,7 +143,7 @@ export async function exportHierarchySections(
       const layoutOptions = { ...options.pdfLayout, paperSize: options.pdfPaperSize, orientation: options.pdfOrientation };
       const { arrangeBoardPdfObjects } = await import("./pdf-object-composition");
       const bytes = await arrangeBoardPdfObjects(new Uint8Array(await blob.arrayBuffer()), sizes, {
-        ...layoutOptions, title: options.title || options.filename, signal: options.signal,
+        ...layoutOptions, title: options.title, signal: options.signal,
       });
       blob = new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
       const layouts = resolvePdfObjectPageLayouts(sizes, layoutOptions);
@@ -157,7 +153,7 @@ export async function exportHierarchySections(
     }
     initiateBlobDownload(
       blob,
-      `${safeFilenameStem(options.filename)}.pdf`,
+      customExportFilename(options.filename, "pdf") ?? `${safeFilenameStem(options.title)}.pdf`,
       options.signal
     );
   } else {
@@ -168,10 +164,11 @@ export async function exportHierarchySections(
       initiateBlobDownload(
         result.blob,
         hierarchySectionDownloadFilename(
-          options.filename,
+          options.title,
           section,
           options.sections.length,
-          options.format
+          options.format,
+          options.filename
         ),
         options.signal
       );
