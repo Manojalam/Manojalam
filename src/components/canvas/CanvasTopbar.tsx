@@ -335,7 +335,6 @@ export function CanvasTopbar() {
                   || useCanvasStore.getState().selectedEdgeIds.length
                   ? undefined
                   : "board",
-                title: board?.title,
                 filename: readExportName(),
               })}
             >

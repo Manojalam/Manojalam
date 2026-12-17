@@ -6,6 +6,7 @@ import { PDFDocument } from "pdf-lib";
 const base = process.env.BOARD_TEST_URL ?? "http://127.0.0.1:3281";
 const id = "guest-export-filename";
 const title = "प्रक्रिया मूल ४";
+const heading = "लिट् अभ्यासः";
 const browser = await puppeteer.launch({
   executablePath: process.env.BOARD_TEST_BROWSER ?? "C:/Program Files/Google/Chrome/Application/chrome.exe",
   headless: true,
@@ -31,7 +32,7 @@ try {
     else void request.abort();
   });
   await page.goto(base, { waitUntil: "domcontentloaded" });
-  await page.evaluate(async ({ id, title }) => {
+  await page.evaluate(async ({ id, title, heading }) => {
     const open = indexedDB.open("manojalam-guest-boards", 1);
     open.onupgradeneeded = () => open.result.createObjectStore("boards", { keyPath: "id" });
     const db = await new Promise((resolve, reject) => {
@@ -40,25 +41,39 @@ try {
     });
     const now = new Date().toISOString();
     const node = { id: "example", type: "shape", position: { x: 100, y: 120 }, style: { width: 280, height: 90 },
-      data: { text: "पठति", title: "कौमुदी ४६४\nअभ्यास रूपाणि", shapeType: "rectangle", fontFamily: "Noto Serif Devanagari", fontSize: 22 } };
+      data: { text: "पठति", title: "कौमुदी ४६४ अभ्यास रूपाणि", shapeType: "rectangle", fontFamily: "Noto Serif Devanagari", fontSize: 22 } };
+    const table = { id: "practice", type: "table", position: { x: 100, y: 290 }, style: { width: 600, height: 240 },
+      data: { text: heading + "\nपुरुषः\tएकवचनम्\tद्विवचनम्\nप्रथमः\tपपाठ\tपेठतुः\nसमाप्तम्",
+        fontFamily: "Noto Serif Devanagari", fontSize: 22, table: {
+          showRowLabels: true, labelHeader: "पुरुषः",
+          columns: [{ id: "one", name: "एकवचनम्" }, { id: "two", name: "द्विवचनम्" }],
+          rows: [
+            { id: "heading", aboveHeader: true, header: true, label: heading, cells: ["", ""] },
+            { id: "body", label: "प्रथमः", cells: ["पपाठ", "पेठतुः"] },
+            { id: "footer", footer: true, label: "समाप्तम्", cells: ["", ""] },
+          ],
+          merges: ["heading", "footer"].map(row => ({ rowIds: [row], columnIds: ["$row-label", "one", "two"] })),
+        } } };
     await new Promise((resolve, reject) => {
       const tx = db.transaction("boards", "readwrite");
       tx.oncomplete = resolve;
       tx.onabort = () => reject(tx.error);
-      tx.objectStore("boards").add({ id, title, createdAt: now, updatedAt: now, storageMode: "local", accessRole: "owner",
-        content: { nodes: [node], edges: [], settings: {}, viewport: { x: 0, y: 0, zoom: 1 } } });
+      for (const [boardId, nodes] of [[id, [node]], [id + "-table", [node, table]]]) {
+        tx.objectStore("boards").add({ id: boardId, title, createdAt: now, updatedAt: now, storageMode: "local", accessRole: "owner",
+          content: { nodes, edges: [], settings: {}, viewport: { x: 0, y: 0, zoom: 1 } } });
+      }
     });
     db.close();
-  }, { id, title });
-  await page.goto(`${base}/app/boards/${id}`, { waitUntil: "networkidle0" });
-  await page.waitForSelector('[data-id="example"]');
-  await page.evaluate(() => {
+  }, { id, title, heading });
+  await page.evaluateOnNewDocument(() => {
     window.downloads = [];
     HTMLAnchorElement.prototype.click = function () {
       window.downloads.push(this.download);
       if (this.download.endsWith(".json")) window.backup = fetch(this.href).then(response => response.json());
     };
   });
+  await page.goto(`${base}/app/boards/${id}`, { waitUntil: "networkidle0" });
+  await page.waitForSelector('[data-id="example"]');
 
   const fileName = 'input[aria-label="File name"]';
   const dialogName = '[role="dialog"] ' + fileName;
@@ -150,11 +165,14 @@ try {
   await page.locator('button::-p-text(Export 1 page)').click();
   await downloaded("Image ५.pdf");
   await page.waitForSelector('[role="dialog"]', { hidden: true });
-  await page.click('[data-id="example"]');
-  await page.locator('#board-properties [role="tab"]::-p-text(Actions)').click();
-  await page.locator('#board-properties button[aria-label="Export PDF"]').click();
-  await page.waitForSelector(dialogName, { visible: true });
-  assert.equal(await page.$eval(dialogName, el => el.value), "कौमुदी ४६४ अभ्यास रूपाणि");
+  const selectedPdf = async (selector, expected) => {
+    await page.locator(selector).click();
+    await page.locator('#board-properties [role="tab"]::-p-text(Actions)').click();
+    await page.locator('#board-properties button[aria-label="Export PDF"]').click();
+    await page.waitForSelector(dialogName, { visible: true });
+    assert.equal(await page.$eval(dialogName, el => el.value), expected);
+  };
+  await selectedPdf('[data-id="example"]', "कौमुदी ४६४ अभ्यास रूपाणि");
   await page.click(dialogName);
   await page.$eval(dialogName, input => {
     const start = input.value.indexOf("अभ्यास ");
@@ -163,7 +181,20 @@ try {
   await page.keyboard.press("Delete");
   await page.locator('button::-p-text(Export 1 page)').click();
   await downloaded("कौमुदी ४६४ रूपाणि.pdf");
-  assert.equal(renderCount, 4);
+  await page.goto(`${base}/app/boards/${id}-table`, { waitUntil: "networkidle0" });
+  await selectedPdf('[data-id="practice"] [data-cell-row="body"][data-cell-column="one"]', heading);
+  const scope = async (label, expected) => {
+    await page.locator(`[aria-label="Export content scope"] button::-p-text(${label})`).click();
+    assert.equal(await page.$eval(dialogName, el => el.value), expected);
+  };
+  await scope("Whole board", title);
+  await scope("Selection", heading);
+  await page.locator('button::-p-text(Export 1 page)').click();
+  await downloaded(heading + ".pdf");
+  await page.locator(dialogName).fill("My table");
+  await scope("Whole board", "My table");
+  await scope("Selection", "My table");
+  assert.equal(renderCount, 5);
   assert.deepEqual(errors, []);
   console.log("PASS editable board title, partial deletion, automatic and custom filenames, extensions and unchanged board title");
 } finally {

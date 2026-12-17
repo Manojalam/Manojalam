@@ -766,13 +766,6 @@ export function SelectionToolbar() {
     && !singleLocked
     && ((selected[0]?.data ?? {}) as Record<string, unknown>).matrixCell !== true
     && ((selected[0]?.data ?? {}) as Record<string, unknown>).layoutMode !== "list";
-  const exportTitle = selected.length === 1
-    ? String(
-        ((selected[0].data ?? {}) as Record<string, unknown>).title
-        ?? ((selected[0].data ?? {}) as Record<string, unknown>).text
-        ?? "canvas-object"
-      )
-    : "canvas-selection";
   const requestedExportScope = selected.length === 1
     ? singleHasChildren ? "subtree" : "node"
     : "selection";
@@ -1045,7 +1038,6 @@ export function SelectionToolbar() {
               scope: requestedExportScope,
               nodeIds: selected.map((node) => node.id),
               format: "png",
-              title: exportTitle,
             })}
           >
             <FileImage className="h-4 w-4" />
@@ -1057,7 +1049,6 @@ export function SelectionToolbar() {
               scope: requestedExportScope,
               nodeIds: selected.map((node) => node.id),
               format: "svg",
-              title: exportTitle,
             })}
           >
             <FileType2 className="h-4 w-4" />
@@ -1069,7 +1060,6 @@ export function SelectionToolbar() {
               scope: requestedExportScope,
               nodeIds: selected.map((node) => node.id),
               format: "pdf",
-              title: exportTitle,
             })}
           >
             <FileText className="h-4 w-4" />

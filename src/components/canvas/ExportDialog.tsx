@@ -22,6 +22,7 @@ import {
 } from "@/lib/export/bounds";
 import { ExportError } from "@/lib/export/errors";
 import { exportNameOverride } from "@/lib/export/filename";
+import { visualExportTitle } from "@/lib/export/selection-title";
 import { createPngExportPlan } from "@/lib/export/limits";
 import { exportBoardVisual } from "@/lib/export/pipeline";
 import { downloadBoardPdf } from "@/lib/export/browser-pdf";
@@ -129,9 +130,6 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
   const selectedNodeIds = useCanvasStore((state) => state.selectedNodeIds);
   const selectedEdgeIds = useCanvasStore((state) => state.selectedEdgeIds);
   const boardTitle = useCanvasStore((state) => state.board?.title ?? "board");
-  const exportTitle = request.title || boardTitle;
-  // A selection can supply several lines of text. Keep the words separate in a single-line input.
-  const suggestedName = exportTitle.replace(/[\r\n]+/g, " ");
   const exportName = useRef<HTMLInputElement>(null);
   const canvasTexture = useCanvasStore((state) => state.settings.canvasTexture);
   const viewportTransform = useViewport();
@@ -243,6 +241,17 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
       edgeIds: requestedEdgeIds,
     };
   }, [requestedEdgeIds, requestedNodeIds, scopeKind, selectedFrameId, subtreeRootIds]);
+
+  const exportTitle = useMemo(() => visualExportTitle(exportScope, nodes, boardTitle, request.title),
+    [exportScope, nodes, boardTitle, request.title]);
+  const suggestedName = exportTitle.replace(/[\r\n]+/g, " ");
+  const previousSuggestion = useRef(suggestedName);
+  useEffect(() => {
+    // Switching scope should update only an untouched suggestion.
+    const input = exportName.current;
+    if (input && input.value === previousSuggestion.current) input.value = suggestedName;
+    previousSuggestion.current = suggestedName;
+  }, [suggestedName]);
 
   const resolved = useMemo(() => {
     if (!root || !exportScope) return { value: null, error: null };

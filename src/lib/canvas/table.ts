@@ -312,6 +312,24 @@ export function tableCellText(table: CanvasTable, rowIndex: number, columnIndex:
   const card = row?.templates?.[table.columns[columnIndex]?.id];
   return [row?.cells[columnIndex] ?? "", card ? templateCellText(card) : ""].filter(Boolean).join("\n");
 }
+
+/** An authored heading sits above the column names and can start in the row-label column. */
+export function tableHeadingText(table: CanvasTable): string {
+  for (const [index, row] of table.rows.entries()) {
+    if (!row.aboveHeader) continue;
+    if (table.showRowLabels) {
+      const card = row.templates?.[TABLE_LABEL];
+      const label = row.label?.trim() || (card && templateCellText(card).trim());
+      if (label) return label;
+    }
+    for (let column = 0; column < table.columns.length; column++) {
+      const text = tableCellText(table, index, column).trim();
+      if (text) return text;
+    }
+  }
+  return "";
+}
+
 export function tablePlainText(table: CanvasTable): string {
   return tableDisplayRows(table).map(row => row.map(cell => cell.text).join("\t")).join("\n");
 }
