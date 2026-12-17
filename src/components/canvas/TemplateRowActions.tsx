@@ -1,0 +1,63 @@
+"use client";
+
+import { useLayoutEffect, useRef, type RefObject } from "react";
+import { createPortal } from "react-dom";
+import { CopyPlus, Trash2 } from "lucide-react";
+
+type Props = {
+  anchor: RefObject<HTMLButtonElement | null>;
+  id: string;
+  count: number;
+  onAction: (action: "duplicate" | "delete" | "cancel") => void;
+};
+
+/** Keep actions at screen size even in a zoomed or scrollable cell. */
+export function TemplateRowActions({ anchor, id, count, onAction }: Props) {
+  const bar = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const button = anchor.current, panel = bar.current;
+    if (!button || !panel) return;
+    const editor = button.closest("[data-inline-template]")!;
+    const selected = editor.querySelectorAll('[data-select-template-row][aria-pressed="true"]');
+    const place = () => {
+      const rect = button.getBoundingClientRect();
+      const { offsetWidth: width, offsetHeight: height } = panel;
+      const left = rect.right + width + 16 > window.innerWidth && rect.left > width + 16
+        ? rect.left - width - 8 : rect.right + 8;
+      // Prefer outside the editor, then outside the selection for very tall tables.
+      const bounds = editor.getBoundingClientRect();
+      const first = selected[0]?.getBoundingClientRect() ?? rect;
+      const last = selected[selected.length - 1]?.closest("[data-inline-row]")?.getBoundingClientRect() ?? rect;
+      const top = [bounds.top - height - 6, bounds.bottom + 6, first.top - height - 6, last.bottom + 6]
+        .find(y => y >= 8 && y + height <= window.innerHeight - 8) ?? 8;
+      panel.style.left = Math.max(8, Math.min(left, window.innerWidth - width - 8)) + "px";
+      panel.style.top = Math.max(8, Math.min(top, window.innerHeight - height - 8)) + "px";
+    };
+    place();
+    // Canvas panning and zoom change a transform without scrolling the window.
+    const viewport = button.closest(".react-flow__viewport");
+    const observer = new MutationObserver(place);
+    if (viewport) observer.observe(viewport, { attributes: true, attributeFilter: ["style"] });
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  });
+
+  return createPortal(
+    <div ref={bar} id={id} role="group" aria-label="Template row actions" data-template-row-actions
+      data-inline-template-popup data-export-ignore
+      className="nodrag nopan fixed z-[120] flex max-w-[calc(100vw-16px)] flex-wrap items-center gap-1 rounded-xl border bg-popover p-1 font-sans text-xs font-medium text-popover-foreground shadow-xl select-none [&_button]:inline-flex [&_button]:items-center [&_button]:gap-1 [&_button]:rounded-lg [&_button]:px-2 [&_button]:py-2"
+      onPointerDown={event => event.preventDefault()}>
+      <span role="status" className="px-2 tabular-nums">{count} {count === 1 ? "row" : "rows"} selected</span>
+      <button type="button" className="hover:bg-accent" title="Duplicate using the template’s row repeat settings"
+        onClick={() => onAction("duplicate")}><CopyPlus size={15} />Duplicate</button>
+      <button type="button" className="text-destructive hover:bg-destructive/10" aria-keyshortcuts="Delete"
+        onClick={() => onAction("delete")}><Trash2 size={15} />Delete</button>
+      <button type="button" className="hover:bg-accent" aria-keyshortcuts="Escape" onClick={() => onAction("cancel")}>Cancel</button>
+    </div>, document.body,
+  );
+}

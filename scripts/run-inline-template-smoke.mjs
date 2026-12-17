@@ -35,9 +35,9 @@ const host = '[data-id="target"]';
 const active = host + ' [data-inline-template]';
 const first = active + ' [data-template-control="root"]';
 
-async function seed(kind, repeat = false) {
-  const id = "guest-inline-template-" + kind + (repeat ? "-repeat" : "");
-  await page.evaluate(async ({ id, kind, repeat }) => {
+async function seed(kind, { repeat = false, bulk = false } = {}) {
+  const id = "guest-inline-template-" + kind + (repeat ? "-repeat" : bulk ? "-bulk" : "");
+  await page.evaluate(async ({ id, kind, repeat, bulk }) => {
     const field = (id, label, props = {}) => ({ id, label, kind: "text", color: "#2563eb", ...props });
     const template = {
       id: "inline-practice", name: "Hidden template title",
@@ -56,6 +56,13 @@ async function seed(kind, repeat = false) {
         ] })];
     }
     const sections = [{ id: "one", values: { root: { text: "धातु" } }, extraRows: [] }];
+    if (bulk) {
+      sections[0].values.result = { text: "फलम्" };
+      sections[0].rowRepeats = ["पठ्", "गम्", "खाद्"].map((text, i) => ({
+        id: "repeat-" + i, rowId: "r1", newLine: true,
+        values: { root: { text }, suffix: { text: "महे" } },
+      }));
+    }
     const card = { template, sections, independent: true };
     const data = kind === "table" ? { text: "", table: {
       columns: [{ id: "col", name: "Class", width: 600 }], headerTemplates: { col: card }, rows: [
@@ -82,14 +89,14 @@ async function seed(kind, repeat = false) {
         } });
     });
     db.close();
-  }, { id, kind, repeat });
+  }, { id, kind, repeat, bulk });
   await page.goto(base + "/app/boards/" + id, { waitUntil: "domcontentloaded" });
   await page.waitForSelector(host + " [data-field-instance]", { visible: true });
   await wait(500);
 }
 
 async function testOccurrences() {
-  await seed("table", true);
+  await seed("table", { repeat: true });
   const row = host + ' [data-cell-row="row"]';
   const suffix = active + ' textarea[aria-label="Pratyaya"]';
   const answers = () => page.$$eval(suffix, fields => fields.map(field => field.value));
@@ -149,8 +156,131 @@ async function testOccurrences() {
   console.log("Field and group insertion, order, limits, deletion, row copy, shared brackets and reload passed.");
 }
 
+async function testBulkRows(kind) {
+  await seed(kind, { bulk: true });
+  const target = host + (kind === "table" ? ' [data-cell-row="row"]' : "");
+  const toolbar = "[data-template-row-actions]";
+  const choose = async (number, modifier) => {
+    if (modifier) await page.keyboard.down(modifier);
+    try {
+      await page.click(active + ` [data-inline-row="${number}"] button[aria-label="Select row ${number}"]`);
+    } finally {
+      if (modifier) await page.keyboard.up(modifier);
+    }
+  };
+  const selection = async (...expected) => {
+    await page.waitForSelector(toolbar, expected.length ? { visible: true } : { hidden: true });
+    assert.deepEqual(await page.$$eval(active + ' button[aria-label^="Select row "][aria-pressed=true]',
+      buttons => buttons.map(button => Number(button.closest("[data-inline-row]").dataset.inlineRow))), expected);
+  };
+  const action = name => page.locator(toolbar + " button::-p-text(" + name + ")").click();
+  const rows = async expected => {
+    await page.waitForFunction((selector, count) =>
+      document.querySelector(selector)?.querySelectorAll("[data-inline-row]").length === count, {}, active, expected.length);
+    await selection();
+    // Check actual answers in both editable and read-only rows, including the linked title.
+    const values = await page.$$eval(active + " [data-inline-row]", items => items.map(item => {
+      const field = item.querySelector("[data-template-control],[data-row-field]");
+      return field.value ?? field.textContent;
+    }));
+    assert.deepEqual(values, expected);
+  };
+  await page.click(target + " [data-field-instance]");
+  await page.waitForSelector(first, { visible: true });
+  // Returning to a field must cancel row selection before handling Delete.
+  await choose(1);
+  await choose(4, "Shift");
+  await selection(1, 2, 3, 4);
+  await page.click(active + ' [data-inline-row="1"] [data-row-field="root"]');
+  await page.waitForSelector(first, { visible: true });
+  await selection();
+  await page.$eval(first, input => input.select());
+  await press("Delete");
+  await rows(["", "पठ्", "गम्", "खाद्", "फलम्", "फलम्"]);
+  await type("धातुः");
+  const initial = ["धातुः", "पठ्", "गम्", "खाद्", "फलम्", "फलम्"];
+  await choose(2);
+  await selection(2);
+  await choose(4, "Shift");
+  await selection(2, 3, 4);
+  const bar = await (await page.$(toolbar)).boundingBox();
+  const selectedStart = await (await page.$(active + ' [data-inline-row="2"]')).boundingBox();
+  const selectedEnd = await (await page.$(active + ' [data-inline-row="4"]')).boundingBox();
+  assert.ok(bar.y + bar.height <= selectedStart.y || bar.y >= selectedEnd.y + selectedEnd.height,
+    "The row actions should leave the selected answers visible");
+  if (kind === "table" && process.env.BULK_ROWS_PREVIEW) await page.screenshot({ path: process.env.BULK_ROWS_PREVIEW });
+  await choose(3, "Control");
+  await selection(2, 4);
+  await choose(1);
+  await selection(1);
+  await action("Cancel");
+  await rows(initial);
+
+  await choose(4);
+  await page.keyboard.down("Shift");
+  await press("ArrowUp");
+  await page.keyboard.up("Shift");
+  await selection(3, 4);
+  await press("Tab");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Duplicate");
+  await press("Escape");
+  await rows(initial);
+
+  await choose(2);
+  await choose(3, "Shift");
+  await action("Duplicate");
+  const copies = ["धातुः", "पठ्", "गम्", "पठ्", "गम्", "खाद्", "फलम्", "फलम्"];
+  await rows(copies);
+  await historyKey();
+  await rows(initial);
+  await historyKey(true);
+  await rows(copies);
+  await historyKey();
+  await rows(initial);
+
+  await choose(2);
+  await choose(4, "Control");
+  await selection(2, 4);
+  await page.keyboard.down("Delete");
+  await page.keyboard.down("Delete");
+  await page.keyboard.up("Delete");
+  await rows(["धातुः", "गम्", "फलम्", "फलम्"]);
+  await historyKey();
+  await rows(initial);
+
+  await choose(1);
+  await choose(6, "Shift");
+  await action("Delete");
+  await rows([]);
+  await historyKey();
+  await rows(initial);
+  if (kind === "table") {
+    await choose(3);
+    await choose(1, "Shift");
+    await selection(1, 2, 3);
+    await action("Delete");
+    await rows(["खाद्", "फलम्", "फलम्"]);
+  }
+  await press("Escape");
+  await page.waitForSelector(active, { hidden: true });
+  if (kind === "table") {
+    await page.waitForFunction(() => document.body.innerText.includes("Saved on this device"));
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForSelector(target + " [data-field-instance]");
+    const content = await page.$eval(target, element => element.innerText);
+    assert.match(content, /खाद्/);
+    assert.doesNotMatch(content, /धातुः|पठ्|गम्/);
+    assert.equal(await page.$eval(target + " textarea", input => input.value), "Extra note");
+    assert.ok((await page.$eval(host, el => el.innerText)).includes("Unrelated"));
+  }
+  console.log(kind, "row selection, cancel, duplicate, delete, empty-state undo and redo passed.");
+}
+
 try {
   await page.goto(base, { waitUntil: "domcontentloaded" });
+  await testBulkRows("table");
+  await testBulkRows("shape");
+  await testBulkRows("matrix");
   await testOccurrences();
   for (const kind of ["table", "shape", "matrix", "text", "sticky", "mindmap"]) {
     console.log("Checking", kind);
@@ -201,7 +331,7 @@ try {
     }
     await click();
     await page.waitForSelector(first);
-    await page.click(active + ' [data-inline-row="2"] button');
+    await page.click(active + ' [data-inline-row="2"] [data-row-field="root"]');
     await page.click(active + ' [aria-label="Remove row"]');
     await wait(130);
     assert.equal(await page.$$eval(active + " [data-inline-row]", rows => rows.length), 3);

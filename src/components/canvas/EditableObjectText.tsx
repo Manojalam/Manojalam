@@ -23,12 +23,14 @@ export function FieldTemplateEditor({ nodeId, field, card, point, onBlur }: {
     if (!owner || owner.data.locked || state.board?.accessRole === "viewer" || state.layers.some(layer => layer.id === owner.data.layerId && layer.locked) || useUIStore.getState().presentationMode) return;
     const templates = readFieldTemplates(owner.data);
     if (templates[field]?.template.id !== template.id) return;
-    // Keep typing coalesced, but undoing a repeated row must preserve the
-    // answer entered immediately before Tab and any later typing separately.
-    const repeatChanged = sections.some((section, i) =>
-      (section.rowRepeats?.length ?? 0) !== (templates[field].sections[i]?.rowRepeats?.length ?? 0));
-    if (!history.current || repeatChanged) state.pushHistory();
-    history.current = !repeatChanged;
+    // Row actions get their own undo step between batches of ordinary typing.
+    const rowsChanged = sections.some((section, i) => {
+      const previous = templates[field].sections[i];
+      return (section.rowRepeats?.length ?? 0) !== (previous?.rowRepeats?.length ?? 0)
+        || (section.deletedRowIds?.length ?? 0) !== (previous?.deletedRowIds?.length ?? 0);
+    });
+    if (!history.current || rowsChanged) state.pushHistory();
+    history.current = !rowsChanged;
     state.updateNodeData(nodeId, { fieldTemplates: { ...templates, [field]: {
       template, independent: true, sections: sections.map(section => syncCardSectionLinks(template, section, "preserve")),
     } } });
