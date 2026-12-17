@@ -73,17 +73,10 @@ try {
   }, { boardId, title, meaning, wrappedDetail });
   await page.goto(`${base}/app/boards/${boardId}`, { waitUntil: "networkidle0" });
   await page.waitForSelector('.react-flow__node[data-id="root"]');
-  // Let initial hydration/edge routing save its derived measurements before the
-  // export baseline, so that first-load autosave is not mistaken for an edit.
-  await page.waitForFunction(async boardId => {
-    const request = indexedDB.open("manojalam-guest-boards", 1);
-    const db = await new Promise(resolve => request.onsuccess = () => resolve(request.result));
-    const query = db.transaction("boards").objectStore("boards").get(boardId);
-    const board = await new Promise(resolve => query.onsuccess = () => resolve(query.result));
-    db.close();
-    return Boolean(board?.content.nodes.find(node => node.id === "root")?.data.intrinsicContentSize)
-      && board.content.edges.every(edge => edge.sourceHandle && edge.targetHandle);
-  }, {}, boardId);
+  // Fixed-size guest shapes need no persisted intrinsic measurement. Take the
+  // baseline after fonts and the initial save, then compare the entire board.
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForFunction(() => document.body.innerText.includes("Saved on this device"));
   const beforeContent = await contentSnapshot();
   const beforeGeometry = await geometrySnapshot();
   await page.evaluate(() => {
@@ -96,13 +89,14 @@ try {
     };
   });
   await page.locator("button::-p-text(Export)").click();
+  await page.locator('[role="menu"] input[aria-label="File name"]').fill("अभ्यास १.pdf");
   // This is the separate hierarchical document exporter, not visual board PDF.
   await page.locator('[role="menuitem"]::-p-text(Document (.pdf))').click();
   console.log("Requested the hierarchical Outline PDF menu action");
   await page.waitForFunction(() => Boolean(window.testOutlinePdf), { timeout: 90_000 });
   const bytes = new Uint8Array(await page.evaluate(() => window.testOutlinePdf));
   const filename = await page.evaluate(() => window.testOutlineFilename);
-  assert.match(filename, /\.pdf$/);
+  assert.equal(filename, "अभ्यास १.pdf");
   writeFileSync(".tmp/searchable-outline-ui.pdf", bytes);
   assert.deepEqual(await contentSnapshot(), beforeContent, "outline export leaves stored board content unchanged");
   assert.deepEqual(await geometrySnapshot(), beforeGeometry, "outline export leaves canvas geometry unchanged");

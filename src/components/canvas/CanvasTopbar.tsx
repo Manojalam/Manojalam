@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { BoardSaveRecovery } from "./BoardSaveRecovery";
 import Link from "next/link";
 import {
@@ -25,6 +25,7 @@ import {
   downloadPdfOutline,
   downloadTextOutline,
 } from "@/lib/export";
+import { customExportFilename } from "@/lib/export/filename";
 import { cn } from "@/lib/utils";
 import { APP_NAME, BOARD_CONTENT_VERSION } from "@/lib/config";
 import type { BoardContent, VidyaBoard } from "@/lib/types";
@@ -108,6 +109,7 @@ function ThemeToggle() {
 export function CanvasTopbar() {
   const [shareOpen, setShareOpen] = useState(false);
   const [powerPointExporting, setPowerPointExporting] = useState(false);
+  const exportName = useRef<HTMLInputElement>(null);
   // Targeted selectors — each only re-renders when its own slice changes
   const board           = useCanvasStore((s) => s.board);
   const saveStatus      = useCanvasStore((s) => s.saveStatus);
@@ -144,7 +146,7 @@ export function CanvasTopbar() {
     };
   };
 
-  const exportEditablePowerPoint = async () => {
+  const exportEditablePowerPoint = async (filename?: string) => {
     const state = useCanvasStore.getState();
     if (!state.board || powerPointExporting) return;
     const stops = buildPresentationStops(
@@ -162,6 +164,7 @@ export function CanvasTopbar() {
       const { downloadEditablePowerPoint } = await import("@/lib/export/powerpoint");
       const result = await downloadEditablePowerPoint({
         boardTitle: state.board.title || "Teaching chart",
+        filename: customExportFilename(filename, "pptx"),
         nodes: state.nodes,
         edges: state.edges,
         relationships: state.relationships,
@@ -257,37 +260,59 @@ export function CanvasTopbar() {
               <ChevronDown className="h-3 w-3 opacity-60" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-52 rounded-xl shadow-xl">
+          <DropdownMenuContent align="end"
+            className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-64 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl shadow-xl"
+            onKeyDown={event => {
+              if (event.key !== "Tab") return;
+              event.preventDefault();
+              exportName.current?.focus();
+            }}>
+            <label className="block space-y-1.5 p-2 text-xs font-medium">
+              File name <span className="font-normal text-muted-foreground">(optional)</span>
+              <Input ref={exportName} aria-label="File name" autoComplete="off" className="h-8"
+                placeholder={board?.title || "Use default name"}
+                onKeyDown={event => {
+                  // Keep menu typeahead and canvas shortcuts out of the filename.
+                  if (event.key === "Escape") return;
+                  event.stopPropagation();
+                  if (event.nativeEvent.isComposing || !["Tab", "ArrowDown", "ArrowUp", "Enter"].includes(event.key)) return;
+                  event.preventDefault();
+                  const items = event.currentTarget.closest('[role="menu"]')?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([data-disabled])');
+                  const last = event.key === "ArrowUp" || (event.key === "Tab" && event.shiftKey);
+                  if (items?.length) items[last ? items.length - 1 : 0].focus();
+                }} />
+            </label>
+            <DropdownMenuSeparator />
             <DropdownMenuLabel className="text-xs text-muted-foreground">Export as</DropdownMenuLabel>
             <DropdownMenuItem
               disabled={!board || !hasPresentableContent || powerPointExporting || Boolean(relationshipSelection)}
-              onClick={() => void exportEditablePowerPoint()}
+              onClick={() => void exportEditablePowerPoint(exportName.current?.value)}
             >
               {powerPointExporting ? "Building PowerPoint…" : "Editable PowerPoint (.pptx)"}
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => {
               const snapshot = currentBoardSnapshot();
-              if (snapshot) downloadJson(snapshot);
+              if (snapshot) downloadJson(snapshot, exportName.current?.value);
             }}>JSON backup</DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuLabel className="text-xs text-muted-foreground">Hierarchical outline</DropdownMenuLabel>
             <DropdownMenuItem onClick={() => {
               const snapshot = currentBoardSnapshot();
-              if (snapshot) downloadMarkdown(snapshot);
+              if (snapshot) downloadMarkdown(snapshot, exportName.current?.value);
             }}>Markdown (.md)</DropdownMenuItem>
             <DropdownMenuItem onClick={() => {
               const snapshot = currentBoardSnapshot();
-              if (snapshot) downloadTextOutline(snapshot);
+              if (snapshot) downloadTextOutline(snapshot, exportName.current?.value);
             }}>Plain text (.txt)</DropdownMenuItem>
             <DropdownMenuItem onClick={() => {
               const snapshot = currentBoardSnapshot();
-              if (snapshot) downloadHtmlOutline(snapshot);
+              if (snapshot) downloadHtmlOutline(snapshot, exportName.current?.value);
             }}>Web page (.html)</DropdownMenuItem>
             <DropdownMenuItem onClick={() => {
               const snapshot = currentBoardSnapshot();
               if (!snapshot) return;
               const toastId = toast.loading("Preparing hierarchical PDF outline...");
-              void downloadPdfOutline(snapshot)
+              void downloadPdfOutline(snapshot, exportName.current?.value)
                 .then(({ pageCount }) => {
                   toast.success(
                     `PDF outline download initiated (${pageCount} page${pageCount === 1 ? "" : "s"}).`,
@@ -310,6 +335,7 @@ export function CanvasTopbar() {
                   ? undefined
                   : "board",
                 title: board?.title,
+                filename: exportName.current?.value,
               })}
             >
               Visual board or selection…

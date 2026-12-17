@@ -1,6 +1,7 @@
 import { classifyExportError, ExportError, toExportError } from "./errors";
 import { resolveFormatExportBackground } from "./background";
 import { createPngExportPlan } from "./limits";
+import { customExportFilename } from "./filename";
 import { collectPdfLinkAnnotations, createBoardPdf } from "./pdf";
 import {
   prepareReactFlowDomSvg,
@@ -35,7 +36,7 @@ export interface ExportBoardVisualOptions {
   scopeKind: ExportScopeKind;
   format: ExportFormat;
   requestedScale: number;
-  filename: string;
+  filename?: string;
   title?: string;
   background?: string | null;
   /** CSS texture layered over the exported background. */
@@ -646,7 +647,8 @@ export async function exportBoardVisual(
 
   const downloadInitiated = options.download !== false;
   if (downloadInitiated) {
-    const filename = sanitizedFilename(options.filename, options.format);
+    const filename = customExportFilename(options.filename, options.format)
+      ?? sanitizedFilename(options.title ?? "", options.format);
     await runStage("initiate-download", {
       ...baseDiagnostics,
       blobCreated: true,

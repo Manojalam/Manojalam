@@ -1,6 +1,7 @@
 import { prepareReactFlowDomSvg, DOM_EXPORT_EDITOR_UI_SELECTORS, type PrepareDomExportSvgOptions } from "./dom-renderer";
 import { resolvePdfPageSize, resolvePrintPdfPagePlacement, type PdfPageOrientation, type PdfPaperSize } from "./pdf";
 import { documentFontFaces } from "./resources";
+import { customExportFilename } from "./filename";
 import { firstFontFamily } from "./portable-fonts";
 import { readLocalPdfFonts, type LocalFontData } from "./local-fonts";
 import { renderNativePdfPages, requestNativePdfHtml } from "./pdf-page-requests";
@@ -14,6 +15,7 @@ export interface DownloadBoardPdfPage {
 }
 
 export interface DownloadBoardPdfOptions extends PrepareDomExportSvgOptions {
+  filename?: string;
   /** Omit for the existing continuous, naturally sized page. */
   pages?: readonly DownloadBoardPdfPage[];
   pdfPaperSize?: PdfPaperSize;
@@ -266,7 +268,8 @@ export async function downloadBoardPdf(options: DownloadBoardPdfOptions) {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = (options.title || "Board").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_") + ".pdf";
+  anchor.download = customExportFilename(options.filename, "pdf")
+    ?? (options.title || "Board").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_") + ".pdf";
   document.body.append(anchor); anchor.click(); anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

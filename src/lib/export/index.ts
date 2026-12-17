@@ -4,6 +4,7 @@ import { ExportError } from "./errors";
 import { createPngExportPlan } from "./limits";
 import { initiateBlobDownload } from "./pipeline";
 import { createSvgRasterDataUrl } from "./svg-raster-source";
+import { customExportFilename } from "./filename";
 import {
   buildOutlineDocument,
   outlineFilename,
@@ -396,35 +397,36 @@ export function downloadFile(content: string, filename: string, mime: string) {
   downloadBlob(new Blob([content], { type: mime }), filename);
 }
 
-export function downloadJson(board: VidyaBoard) {
+export function downloadJson(board: VidyaBoard, filename?: string) {
   const json = JSON.stringify(
     { version: BOARD_CONTENT_VERSION, exportedAt: new Date().toISOString(), board },
     null,
     2
   );
-  downloadFile(json, `${board.title.replace(/\s+/g, "-")}.vidyamap.json`, "application/json");
+  downloadFile(json, customExportFilename(filename, "vidyamap.json") ??
+    `${board.title.replace(/\s+/g, "-")}.vidyamap.json`, "application/json");
 }
 
-export function downloadMarkdown(board: VidyaBoard) {
+export function downloadMarkdown(board: VidyaBoard, filename?: string) {
   downloadFile(
     exportToMarkdown(board),
-    outlineFilename(board.title, "md"),
+    customExportFilename(filename, "md") ?? outlineFilename(board.title, "md"),
     "text/markdown;charset=utf-8"
   );
 }
 
-export function downloadTextOutline(board: VidyaBoard) {
+export function downloadTextOutline(board: VidyaBoard, filename?: string) {
   downloadFile(
     `\ufeff${serializeOutlineText(buildOutlineDocument(board))}`,
-    outlineFilename(board.title, "txt"),
+    customExportFilename(filename, "txt") ?? outlineFilename(board.title, "txt"),
     "text/plain;charset=utf-8"
   );
 }
 
-export function downloadHtmlOutline(board: VidyaBoard) {
+export function downloadHtmlOutline(board: VidyaBoard, filename?: string) {
   downloadFile(
     serializeOutlineHtml(buildOutlineDocument(board)),
-    outlineFilename(board.title, "html"),
+    customExportFilename(filename, "html") ?? outlineFilename(board.title, "html"),
     "text/html;charset=utf-8"
   );
 }

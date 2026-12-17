@@ -32,6 +32,7 @@ export interface RelationshipDiagramItemSelection {
 }
 
 export interface BoardExportRequest {
+  filename?: string;
   scope?: "board" | "selection" | "subtree" | "frame" | "node";
   nodeIds?: string[];
   frameId?: string;
