@@ -9,12 +9,12 @@ export function CanvasStatusBar() {
   const edges = useCanvasStore((s) => s.edges);
 
   return (
-    <div className="vidya-float-panel flex items-center gap-3 px-3.5 py-1.5 text-[11px] text-muted-foreground">
-      <span className="font-semibold text-foreground">{TOOL_LABELS[activeTool]}</span>
+    <div className="vidya-float-panel hidden max-w-full items-center gap-3 whitespace-nowrap px-3.5 py-1.5 text-[11px] text-muted-foreground @min-[200px]:flex">
+      <span className="truncate font-semibold text-foreground">{TOOL_LABELS[activeTool]}</span>
       <span className="h-3 w-px bg-border" />
       <span>{nodes.length} nodes · {edges.length} edges</span>
-      <span className="h-3 w-px bg-border" />
-      <span className="hidden sm:inline text-muted-foreground/75">Tab = child · Enter = sibling · ⌘K = commands</span>
+      <span className="hidden h-3 w-px bg-border @min-[500px]:inline" />
+      <span className="hidden text-muted-foreground/75 @min-[500px]:inline">Tab = child · Enter = sibling · ⌘K = commands</span>
     </div>
   );
 }

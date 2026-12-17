@@ -22,6 +22,7 @@ import {
   MiniMap,
   BackgroundVariant,
   useReactFlow,
+  useStoreApi,
   useUpdateNodeInternals,
   useViewport,
   ReactFlowProvider,
@@ -299,9 +300,9 @@ function AdaptiveBackground({
   );
 }
 
-function CanvasZoomControls() {
+function CanvasZoomControls({ onFit }: { onFit: () => void }) {
   const { zoom } = useViewport();
-  const { fitView, zoomTo } = useReactFlow();
+  const { zoomTo } = useReactFlow();
   const changeZoom = (delta: number) => {
     const next = Math.max(MIN_CANVAS_ZOOM, Math.min(MAX_CANVAS_ZOOM, Math.round((zoom + delta) * 10) / 10));
     void zoomTo(next, { duration: 120 });
@@ -319,7 +320,7 @@ function CanvasZoomControls() {
         <button type="button" title="Zoom in" aria-label="Zoom in" onClick={() => changeZoom(0.1)}>
           <Plus className="h-3.5 w-3.5" />
         </button>
-        <button type="button" title="Fit board" aria-label="Fit board" className="border-l border-border" onClick={() => void fitView({ padding: 0.2, duration: 300 })}>
+        <button type="button" title="Fit board" aria-label="Fit board" className="border-l border-border" onClick={onFit}>
           <Focus className="h-3.5 w-3.5" />
         </button>
       </div>
@@ -360,7 +361,8 @@ function VidyaCanvasInner({
   const isTouchDevice = device.input !== "mouse";
   const layersById = useMemo(() => canvasLayerById(layers), [layers]);
 
-  const { screenToFlowPosition, fitView, setCenter, zoomTo, getViewport, setViewport: setFlowViewport } = useReactFlow();
+  const { screenToFlowPosition, fitView, fitBounds, setCenter, zoomTo, getViewport, setViewport: setFlowViewport } = useReactFlow();
+  const flowStore = useStoreApi();
   const updateNodeInternals = useUpdateNodeInternals();
   const [spacePressed, setSpacePressed] = useState(false);
   useEffect(() => useCanvasStore.subscribe((state, previous) => {
@@ -403,6 +405,32 @@ function VidyaCanvasInner({
     const next = Math.max(MIN_CANVAS_ZOOM, Math.min(MAX_CANVAS_ZOOM, Math.round((current + delta) * 10) / 10));
     void zoomTo(next, { duration: 120 });
   }, [getViewport, zoomTo]);
+
+  const fitBoard = useCallback((duration = 0) => {
+    // React Flow's queued fitView can wait indefinitely for one unmeasured
+    // object. Read the layer-resolved geometry only when the user asks to fit.
+    const { nodes, nodeLookup } = flowStore.getState();
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    for (const node of nodeLookup.values()) {
+      if (node.hidden) continue;
+      const { x, y } = node.measured.width && node.measured.height
+        ? node.internals.positionAbsolute
+        : boardNodeRect(node, nodes);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      const { width, height } = getNodeDimensions(node);
+      left = Math.min(left, x);
+      top = Math.min(top, y);
+      right = Math.max(right, x + width);
+      bottom = Math.max(bottom, y + height);
+    }
+    if (left === Infinity) return;
+    // On phones the inspector floats over the board instead of beside it.
+    if (device.kind === "phone") useUIStore.getState().setBoardPanel(null);
+    void fitBounds(
+      { x: left, y: top, width: right - left, height: bottom - top },
+      { padding: CANVAS_FIT_OPTIONS.padding, duration }
+    );
+  }, [device.kind, fitBounds, flowStore]);
 
   const projectNumberedNode = useMemo(() => createNumberedNodeProjection(), []);
   const numberedNodes = useMemo(() => {
@@ -866,6 +894,10 @@ function VidyaCanvasInner({
         return;
       }
       const radialFit = detail?.mode === "radial";
+      if (!nodeIds?.length && !radialFit) {
+        fitBoard(400);
+        return;
+      }
       void fitView({
         padding: 0.2,
         duration: 400,
@@ -888,7 +920,7 @@ function VidyaCanvasInner({
       window.removeEventListener("keydown", clear);
       window.removeEventListener("vidya:clear-search", cancelSearch);
     };
-  }, [fitView, setCenter, screenToFlowPosition]);
+  }, [fitBoard, fitView, setCenter, screenToFlowPosition]);
 
   useEffect(() => {
     const preview = (event: Event) => {
@@ -2048,7 +2080,7 @@ function VidyaCanvasInner({
 
   // ── Keyboard shortcuts ─────────────────────────────────────────────
   // CRITICAL FIX: use getState() instead of subscribing to `store`
-  // so this effect only runs once (fitView/zoom are stable from useReactFlow)
+  // so canvas edits do not reinstall the keyboard handlers.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || useUIStore.getState().searchPanelOpen) return;
@@ -2073,7 +2105,7 @@ function VidyaCanvasInner({
         if (e.key === "f" || e.key === "F") {
           e.preventDefault();
           if (mod) ui.setSearchPanelOpen(true);
-          else void fitView({ padding: 0.2 });
+          else fitBoard();
         } else if (e.key === "+" || e.key === "=") {
           e.preventDefault();
           zoomByStep(0.1);
@@ -2099,7 +2131,7 @@ function VidyaCanvasInner({
           zoomByStep(-0.1);
         } else if (!mod && (e.key === "f" || e.key === "F")) {
           e.preventDefault();
-          fitView({ padding: 0.2 });
+          fitBoard();
         }
         return;
       }
@@ -2177,7 +2209,7 @@ function VidyaCanvasInner({
         }
       }
       else if (e.key === "Escape") { ui.setActiveTool("select"); ui.setTouchSelectionMode(false); }
-      else if (!mod && (e.key === "f" || e.key === "F")) { fitView({ padding: 0.2 }); }
+      else if (!mod && (e.key === "f" || e.key === "F")) { fitBoard(); }
       else if (e.key === "+" || e.key === "=") { zoomByStep(0.1); }
       else if (e.key === "-")                  { zoomByStep(-0.1); }
       else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key) && cs.selectedNodeIds.length) {
@@ -2215,7 +2247,7 @@ function VidyaCanvasInner({
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
     };
-  }, [canEdit, fitView, flushSave, zoomByStep]);  // No `store` dep — stable!
+  }, [canEdit, fitBoard, flushSave, zoomByStep]);
 
   const bgVariant =
     settings.background === "grid"  ? BackgroundVariant.Lines :
@@ -2494,7 +2526,7 @@ function VidyaCanvasInner({
       <NodeMediaLayer nodes={displayNodes} />
       {canEdit && !presentationMode && <RelationshipSelectionToolbar />}
       {canEdit && !presentationMode && <AlignmentGuides guides={guides} />}
-      {!presentationMode && <CanvasZoomControls />}
+      {!presentationMode && <CanvasZoomControls onFit={() => fitBoard(300)} />}
       {!presentationMode && <MiniMap nodeColor={(n) => (n.data as { color?: string })?.color ?? "#6366f1"}
         maskColor="rgba(0,0,0,0.06)" position="bottom-right" pannable zoomable />}
       {presentationMode && (
