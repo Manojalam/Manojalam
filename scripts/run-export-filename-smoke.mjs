@@ -5,7 +5,7 @@ import { PDFDocument } from "pdf-lib";
 
 const base = process.env.BOARD_TEST_URL ?? "http://127.0.0.1:3281";
 const id = "guest-export-filename";
-const title = "Original board";
+const title = "प्रक्रिया मूल ४";
 const browser = await puppeteer.launch({
   executablePath: process.env.BOARD_TEST_BROWSER ?? "C:/Program Files/Google/Chrome/Application/chrome.exe",
   headless: true,
@@ -40,7 +40,7 @@ try {
     });
     const now = new Date().toISOString();
     const node = { id: "example", type: "shape", position: { x: 100, y: 120 }, style: { width: 280, height: 90 },
-      data: { text: "पठति", shapeType: "rectangle", fontFamily: "Noto Serif Devanagari", fontSize: 22 } };
+      data: { text: "पठति", title: "कौमुदी ४६४\nअभ्यास रूपाणि", shapeType: "rectangle", fontFamily: "Noto Serif Devanagari", fontSize: 22 } };
     await new Promise((resolve, reject) => {
       const tx = db.transaction("boards", "readwrite");
       tx.oncomplete = resolve;
@@ -62,12 +62,25 @@ try {
 
   const fileName = 'input[aria-label="File name"]';
   const dialogName = '[role="dialog"] ' + fileName;
-  const menu = async (item, name = "") => {
+  const removeMiddle = async (selector, key) => {
+    await page.click(selector);
+    await page.$eval(selector, input => {
+      const start = input.value.indexOf("मूल ");
+      input.setSelectionRange(start, start + "मूल ".length);
+    });
+    await page.keyboard.press(key);
+    assert.equal(await page.$eval(selector, el => el.value), "प्रक्रिया ४");
+  };
+  const openMenu = async () => {
     await page.locator('header button::-p-text(Export)').click();
     await page.waitForSelector(fileName, { visible: true });
-    assert.equal(await page.$eval(fileName, el => el.value), "", "Each export starts with automatic naming");
-    if (name) {
-      await page.click(fileName);
+    assert.equal(await page.$eval(fileName, el => el.value), title, "Each export starts with the editable board title");
+  };
+  const menu = async (item, name = title) => {
+    await openMenu();
+    if (name !== title) {
+      await page.$eval(fileName, input => { input.focus(); input.select(); });
+      await page.keyboard.press("Backspace");
       await page.keyboard.type(name);
       assert.equal(await page.$eval(fileName, el => el.value), name);
     }
@@ -81,7 +94,7 @@ try {
     assert.equal(await page.$eval('[aria-label="Board title"]', el => el.value), title);
     console.log("PASS", expected);
   };
-  const visual = async (format, name = "") => {
+  const visual = async (format, name = title) => {
     await menu("Visual board or selection", name);
     await page.waitForSelector(dialogName, { visible: true });
     assert.equal(await page.$eval(dialogName, el => el.value), name);
@@ -91,10 +104,14 @@ try {
   await menu("JSON backup", "अभ्यास १.vidyamap.json");
   await downloaded("अभ्यास १.vidyamap.json");
   assert.equal(await page.evaluate(async () => (await window.backup).board.title), title);
-  await menu("Markdown", "  ");
-  await downloaded("Original-board.md");
-  await menu("Plain text", "Notes २");
-  await downloaded("Notes २.txt");
+  await menu("JSON backup");
+  await downloaded("प्रक्रिया-मूल-४.vidyamap.json");
+  await menu("Markdown", "");
+  await downloaded("प्रक्रिया-मूल-४.md");
+  await openMenu();
+  await removeMiddle(fileName, "Delete");
+  await page.locator('[role="menuitem"]::-p-text(Plain text)').click();
+  await downloaded("प्रक्रिया ४.txt");
   await menu("Web page", "व्याकरण.html");
   await downloaded("व्याकरण.html");
   await menu("Document", "My outline");
@@ -109,7 +126,7 @@ try {
   await page.waitForSelector('[role="dialog"]', { hidden: true });
   await visual("SVG");
   await page.locator('button::-p-text(Export SVG)').click();
-  await downloaded("Original-board.svg");
+  await downloaded("प्रक्रिया-मूल-४.svg");
   await page.waitForSelector('[role="dialog"]', { hidden: true });
 
   for (const format of ["PNG", "JPG"]) {
@@ -118,19 +135,37 @@ try {
     await downloaded("My chart." + format.toLowerCase());
     await page.waitForSelector('[role="dialog"]', { hidden: true });
   }
-  await visual("PDF", "Practice ४.pdf");
+  await visual("PDF");
+  await removeMiddle(dialogName, "Backspace");
+  await page.locator('button::-p-text(Export 1 page)').click();
+  await downloaded("प्रक्रिया ४.pdf");
+  await page.locator(dialogName).fill("Practice ४.pdf");
   await page.locator('button::-p-text(Export 1 page)').click();
   await downloaded("Practice ४.pdf");
   await page.locator(dialogName).fill("");
   await page.locator('button::-p-text(Export 1 page)').click();
-  await downloaded("Original board.pdf");
+  await downloaded(title + ".pdf");
   await page.locator(dialogName).fill("Image ५");
   await page.locator('[aria-label="Selectable PDF"] input[type=checkbox]').click();
   await page.locator('button::-p-text(Export 1 page)').click();
   await downloaded("Image ५.pdf");
-  assert.equal(renderCount, 2);
+  await page.waitForSelector('[role="dialog"]', { hidden: true });
+  await page.click('[data-id="example"]');
+  await page.locator('#board-properties [role="tab"]::-p-text(Actions)').click();
+  await page.locator('#board-properties button[aria-label="Export PDF"]').click();
+  await page.waitForSelector(dialogName, { visible: true });
+  assert.equal(await page.$eval(dialogName, el => el.value), "कौमुदी ४६४ अभ्यास रूपाणि");
+  await page.click(dialogName);
+  await page.$eval(dialogName, input => {
+    const start = input.value.indexOf("अभ्यास ");
+    input.setSelectionRange(start, start + "अभ्यास ".length);
+  });
+  await page.keyboard.press("Delete");
+  await page.locator('button::-p-text(Export 1 page)').click();
+  await downloaded("कौमुदी ४६४ रूपाणि.pdf");
+  assert.equal(renderCount, 4);
   assert.deepEqual(errors, []);
-  console.log("PASS custom and default export names, Devanagari, extension handling, dialog overrides and unchanged board title");
+  console.log("PASS editable board title, partial deletion, automatic and custom filenames, extensions and unchanged board title");
 } finally {
   await browser.close();
 }

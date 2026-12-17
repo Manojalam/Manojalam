@@ -25,7 +25,7 @@ import {
   downloadPdfOutline,
   downloadTextOutline,
 } from "@/lib/export";
-import { customExportFilename } from "@/lib/export/filename";
+import { customExportFilename, exportNameOverride } from "@/lib/export/filename";
 import { cn } from "@/lib/utils";
 import { APP_NAME, BOARD_CONTENT_VERSION } from "@/lib/config";
 import type { BoardContent, VidyaBoard } from "@/lib/types";
@@ -126,6 +126,7 @@ export function CanvasTopbar() {
   const openBoardExport = useUIStore((s) => s.openBoardExport);
   const { setSanskritPanelOpen, setSearchPanelOpen, startPresentation } = useUIStore();
   const canEdit = board?.accessRole !== "viewer";
+  const readExportName = () => exportNameOverride(exportName.current?.value, board?.title);
 
   const currentBoardSnapshot = (): VidyaBoard | null => {
     const state = useCanvasStore.getState();
@@ -270,7 +271,7 @@ export function CanvasTopbar() {
             <label className="block space-y-1.5 p-2 text-xs font-medium">
               File name <span className="font-normal text-muted-foreground">(optional)</span>
               <Input ref={exportName} aria-label="File name" autoComplete="off" className="h-8"
-                placeholder={board?.title || "Use default name"}
+                defaultValue={board?.title} placeholder="Use default name"
                 onKeyDown={event => {
                   // Keep menu typeahead and canvas shortcuts out of the filename.
                   if (event.key === "Escape") return;
@@ -286,33 +287,33 @@ export function CanvasTopbar() {
             <DropdownMenuLabel className="text-xs text-muted-foreground">Export as</DropdownMenuLabel>
             <DropdownMenuItem
               disabled={!board || !hasPresentableContent || powerPointExporting || Boolean(relationshipSelection)}
-              onClick={() => void exportEditablePowerPoint(exportName.current?.value)}
+              onClick={() => void exportEditablePowerPoint(readExportName())}
             >
               {powerPointExporting ? "Building PowerPoint…" : "Editable PowerPoint (.pptx)"}
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => {
               const snapshot = currentBoardSnapshot();
-              if (snapshot) downloadJson(snapshot, exportName.current?.value);
+              if (snapshot) downloadJson(snapshot, readExportName());
             }}>JSON backup</DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuLabel className="text-xs text-muted-foreground">Hierarchical outline</DropdownMenuLabel>
             <DropdownMenuItem onClick={() => {
               const snapshot = currentBoardSnapshot();
-              if (snapshot) downloadMarkdown(snapshot, exportName.current?.value);
+              if (snapshot) downloadMarkdown(snapshot, readExportName());
             }}>Markdown (.md)</DropdownMenuItem>
             <DropdownMenuItem onClick={() => {
               const snapshot = currentBoardSnapshot();
-              if (snapshot) downloadTextOutline(snapshot, exportName.current?.value);
+              if (snapshot) downloadTextOutline(snapshot, readExportName());
             }}>Plain text (.txt)</DropdownMenuItem>
             <DropdownMenuItem onClick={() => {
               const snapshot = currentBoardSnapshot();
-              if (snapshot) downloadHtmlOutline(snapshot, exportName.current?.value);
+              if (snapshot) downloadHtmlOutline(snapshot, readExportName());
             }}>Web page (.html)</DropdownMenuItem>
             <DropdownMenuItem onClick={() => {
               const snapshot = currentBoardSnapshot();
               if (!snapshot) return;
               const toastId = toast.loading("Preparing hierarchical PDF outline...");
-              void downloadPdfOutline(snapshot, exportName.current?.value)
+              void downloadPdfOutline(snapshot, readExportName())
                 .then(({ pageCount }) => {
                   toast.success(
                     `PDF outline download initiated (${pageCount} page${pageCount === 1 ? "" : "s"}).`,
@@ -335,7 +336,7 @@ export function CanvasTopbar() {
                   ? undefined
                   : "board",
                 title: board?.title,
-                filename: exportName.current?.value,
+                filename: readExportName(),
               })}
             >
               Visual board or selection…

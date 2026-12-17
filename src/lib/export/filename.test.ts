@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { customExportFilename } from "./filename";
+import { customExportFilename, exportNameOverride } from "./filename";
+
+test("only edits to the suggested title override automatic naming", () => {
+  const title = "कौमुदी ४६४ - अभ्यास - रूपाणि";
+  assert.equal(exportNameOverride(title, title), undefined);
+  assert.equal(exportNameOverride("   ", title), undefined);
+  assert.equal(exportNameOverride("", title), undefined);
+  assert.equal(exportNameOverride(title.replace(" - अभ्यास", ""), title), "कौमुदी ४६४ - रूपाणि");
+});
 
 test("use the existing automatic name if there is no usable custom name", () => {
   for (const value of [undefined, "", "  ", " .. ", ".pdf", "/?*"]) {

@@ -21,6 +21,7 @@ import {
   resolveSelectedSubtreeRoots,
 } from "@/lib/export/bounds";
 import { ExportError } from "@/lib/export/errors";
+import { exportNameOverride } from "@/lib/export/filename";
 import { createPngExportPlan } from "@/lib/export/limits";
 import { exportBoardVisual } from "@/lib/export/pipeline";
 import { downloadBoardPdf } from "@/lib/export/browser-pdf";
@@ -129,6 +130,8 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
   const selectedEdgeIds = useCanvasStore((state) => state.selectedEdgeIds);
   const boardTitle = useCanvasStore((state) => state.board?.title ?? "board");
   const exportTitle = request.title || boardTitle;
+  // A selection can supply several lines of text. Keep the words separate in a single-line input.
+  const suggestedName = exportTitle.replace(/[\r\n]+/g, " ");
   const exportName = useRef<HTMLInputElement>(null);
   const canvasTexture = useCanvasStore((state) => state.settings.canvasTexture);
   const viewportTransform = useViewport();
@@ -488,7 +491,8 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
 
   const submit = async () => {
     if (pdfLayoutPlanning.error) { toast.error(pdfLayoutPlanning.error); return; }
-    if (browserPdf) { await printSelectablePdf(); return; }
+    const filename = exportNameOverride(exportName.current?.value, suggestedName);
+    if (browserPdf) { await printSelectablePdf(filename); return; }
     if (!root || (!pagedMode && !resolved.value)) {
       toast.error(
         objectPagePlanning.error?.userMessage ?? hierarchySectionPlanning.error?.userMessage
@@ -524,7 +528,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
           sections: outputPages,
           format,
           requestedScale,
-          filename: exportName.current?.value,
+          filename,
           title: exportTitle,
           background: exportBackground,
           backgroundTexture: includeBackground ? boardTextureStyle(canvasTexture) : null,
@@ -563,7 +567,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
         scopeKind: resolved.value.target.scopeKind,
         format,
         requestedScale,
-        filename: exportName.current?.value,
+        filename,
         title: exportTitle,
         background: exportBackground,
         backgroundTexture: includeBackground ? boardTextureStyle(canvasTexture) : null,
@@ -595,7 +599,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
     }
   };
 
-  const printSelectablePdf = async () => {
+  const printSelectablePdf = async (filename?: string) => {
     const target = objectMode ? outputPages[0] : resolved.value && {
       bounds: resolved.value.bounds,
       nodeIds: resolved.value.target.renderNodeIds,
@@ -610,7 +614,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
       await downloadBoardPdf({
         viewport: root, bounds: target.bounds,
         nodeIds: target.nodeIds, edgeIds: target.edgeIds,
-        filename: exportName.current?.value,
+        filename,
         title: exportTitle, background: exportBackground,
         backgroundTexture: includeBackground ? boardTextureStyle(canvasTexture) : null,
         appearanceBackground: boardBackground.appearanceBackground,
@@ -782,12 +786,12 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
 
           <label className="block space-y-1.5 text-xs font-medium">
             File name <span className="font-normal text-muted-foreground">(optional)</span>
-            <Input ref={exportName} aria-label="File name" defaultValue={request.filename}
-              autoComplete="off" placeholder={exportTitle || "Use default name"} disabled={exporting} />
+            <Input ref={exportName} aria-label="File name" defaultValue={request.filename || suggestedName}
+              autoComplete="off" placeholder="Use default name" disabled={exporting} />
             <span className="block text-[11px] font-normal text-muted-foreground">
               {sectionMode && format !== "pdf"
                 ? "Each file gets its section number, label and extension automatically."
-                : "Leave blank for the default name. The file extension is added automatically."}
+                : "Edit the name or clear it to use the default. The extension is added automatically."}
             </span>
           </label>
 
