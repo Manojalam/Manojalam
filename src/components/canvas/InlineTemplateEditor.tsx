@@ -1,17 +1,20 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { CopyPlus, Plus, X } from "lucide-react";
 import type { BoardCardTemplate, CardFieldValues, CardSection, CardTemplateField } from "@/lib/types";
 import { syncCardSectionLinks } from "@/lib/canvas/card-templates";
 import { inlineValueHtml } from "@/lib/canvas/template-value-html";
-import { changeField, copyInlineRow, editOccurrence, entryFocus, InlineRepeatHistory, inlineRows, moveField, occurrenceFocus, occurrenceTarget, removeInlineRow, rowFocus, type InlineRow, type RowFocus } from "@/lib/canvas/inline-template";
+import { changeField, changeInlineRows, copyInlineRow, editOccurrence, entryFocus, InlineRepeatHistory, inlineRows, moveField, occurrenceFocus, occurrenceTarget, rowFocus, type InlineRow, type RowFocus } from "@/lib/canvas/inline-template";
 import { canRepeatField, targetCount, type OccurrenceTarget } from "@/lib/canvas/field-occurrences";
 import { pendingTemplateEdits, textEditingSessions } from "@/lib/canvas/text-editing-session";
 import type { TextEntryTarget } from "@/lib/canvas/text-entry";
 import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
 import { InlineSutraField } from "./InlineSutraField";
+import { TemplateRowActions } from "./TemplateRowActions";
+
+type RowSelection = { anchor: string; cursor: string; keys: Set<string> };
 
 type Props = {
   template: BoardCardTemplate;
@@ -66,18 +69,25 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
   const pending = useRef(false);
   const draft = useRef(sections);
   const rows = useMemo(() => inlineRows(template, sections), [template, sections]);
+  const [selection, setSelection] = useState<RowSelection | null>(null);
+  const numberButton = useRef<HTMLButtonElement>(null);
+  const actionBarId = useId();
+  const deletingRows = useRef(false);
   const [focus, setFocus] = useState(() => entryFocus(rows, initialFocusPoint?.fieldInstance));
   const [lastEntry, setLastEntry] = useState(initialFocusPoint);
   // Selecting another section can retarget an editor that is still mounted.
   if (lastEntry !== initialFocusPoint) {
     setLastEntry(initialFocusPoint);
+    setSelection(null);
     if (initialFocusPoint?.fieldInstance) setFocus(entryFocus(rows, initialFocusPoint.fieldInstance));
+  } else if (selection && !rows.some(row => row.key === selection.cursor)) {
+    setSelection(null);
   } else if (focus.sectionId && focus.extraIndex === undefined && rows.some(row => row.sectionId === focus.sectionId)) {
     // React Flow may show the editor a render before it supplies the appended
     // section. Resolve its first enabled field only once that section arrives.
     setFocus(entryFocus(rows, JSON.stringify([focus.sectionId, "", ""])));
   }
-  const active = focus.sectionId ? undefined : rows.find(row => row.key === focus.key) ?? rows[0];
+  const active = selection || focus.sectionId ? undefined : rows.find(row => row.key === focus.key) ?? rows[0];
   // After a removal a neighbour can take over the base ID. Remount native
   // inputs with the new structure, never with the previous store snapshot.
   const inputKeys = JSON.stringify(active?.inputs.map(input => input.id));
@@ -122,6 +132,11 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     return () => { pendingTemplateEdits.flush(owner); end?.(); };
   }, [owner]);
   useLayoutEffect(() => {
+    if (selection) {
+      numberButton.current?.focus({ preventScroll: true });
+      numberButton.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      return;
+    }
     // Store notifications and React's local focus update can commit separately.
     // Wait for the new control instead of selecting the first field in the row.
     if (!focusAvailable) return;
@@ -139,10 +154,46 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     else if (target) target.dispatchEvent(new CustomEvent("template-focus"));
     else root.current?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [focus, focusAvailable, active?.key, inputKeys]);
+  }, [selection, focus, focusAvailable, active?.key, inputKeys]);
 
-  const navigate = (to: RowFocus) => { flush(); setFocus(to); };
+  const navigate = (to: RowFocus) => { flush(); setSelection(null); setFocus(to); };
   const [repeats] = useState(() => new InlineRepeatHistory());
+  const selectRow = (row: InlineRow, extend: boolean, toggle: boolean) => {
+    flush();
+    const keys = new Set(toggle ? selection?.keys : undefined);
+    const anchor = extend && selection && rows.find(item => item.key === selection.anchor);
+    if (anchor) {
+      const start = Math.min(anchor.number, row.number) - 1;
+      const end = Math.max(anchor.number, row.number);
+      for (const item of rows.slice(start, end)) keys.add(item.key);
+    } else if (keys.has(row.key)) keys.delete(row.key);
+    else keys.add(row.key);
+    setSelection(keys.size ? { anchor: anchor ? anchor.key : row.key, cursor: row.key, keys } : null);
+  };
+  const changeRows = (action: "duplicate" | "delete", keys: ReadonlySet<string>) => {
+    flush();
+    const before = useCanvasStore.getState();
+    if (!before.hasHydratedBoard || before.board?.id !== boardId || before.board?.accessRole === "viewer") return;
+    const first = rows.findIndex(row => keys.has(row.key));
+    if (first < 0) return;
+    let firstCopy: string | undefined;
+    const next = changeInlineRows(template, draft.current, keys, action, () => {
+      const id = crypto.randomUUID();
+      firstCopy ??= id;
+      return id;
+    });
+    if (next === draft.current) return;
+    // Publish the whole selection once, including selections across sections.
+    draft.current = next;
+    pending.current = true;
+    flush();
+    const updated = inlineRows(template, draft.current);
+    const target = firstCopy ? updated.find(row => row.repeatId === firstCopy) : updated[first] ?? updated.at(-1);
+    const to = target ? rowFocus(target) : { key: "" };
+    repeats.record(before, useCanvasStore.getState(), focus, to);
+    setSelection(null);
+    setFocus(to);
+  };
   const editPart = (target: OccurrenceTarget, remove: boolean) => {
     if (!active) return;
     const count = targetCount(active.values, target);
@@ -166,14 +217,6 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     repeats.record(before, useCanvasStore.getState(), rowFocus(active, active.inputs.at(-1)), to);
     setFocus(to);
   };
-  const remove = () => {
-    if (!active) return;
-    flush();
-    edit(active.sectionId, section => removeInlineRow(section, active), true);
-    const next = inlineRows(template, draft.current);
-    const target = next[rows.indexOf(active)] ?? next.at(-1);
-    setFocus(target ? rowFocus(target) : { key: "" });
-  };
   const move = (id: string, direction: Parameters<typeof moveField>[3], repeatAtEnd = true) => {
     if (!active) return;
     const next = moveField(rows, active, id, direction);
@@ -185,15 +228,23 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
   };
   // A copy can start with a lookup, which handles its own keys in a portal.
   // Only intercept history until the first input in that row or its popup.
-  const repeatHistoryKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!(event.ctrlKey || event.metaKey) || event.altKey || !active || event.defaultPrevented
+  const rowHistoryKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    // Holding Delete must not erase the answer focused just after a row removal.
+    if (deletingRows.current && event.key === "Delete" && event.repeat) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    deletingRows.current = false;
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || selection || event.defaultPrevented
+      || (event.target as Element).closest("[data-extra-row]")
       || composing.current || event.nativeEvent.isComposing || pending.current || pendingTemplateEdits.hasPending) return;
     const key = event.key.toLowerCase();
     const command = key === "z" ? event.shiftKey ? "redo" : "undo" : key === "y" && !event.shiftKey ? "redo" : undefined;
     if (!command) return;
     const state = useCanvasStore.getState();
     if (!state.hasHydratedBoard || state.board?.id !== boardId || state.board?.accessRole === "viewer") return;
-    const to = repeats.restore(command, active.key, useCanvasStore.getState);
+    const to = repeats.restore(command, active?.key ?? "", useCanvasStore.getState);
     if (!to) return;
     event.preventDefault();
     event.stopPropagation();
@@ -203,6 +254,26 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     event.stopPropagation();
     if (event.defaultPrevented || composing.current || event.nativeEvent.isComposing) return;
     const element = event.target as HTMLElement;
+    if (selection && element.closest("[data-select-template-row], [data-template-row-actions]")) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setSelection(null);
+      } else if (event.key === "Delete") {
+        event.preventDefault();
+        deletingRows.current = true;
+        changeRows("delete", selection.keys);
+      } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        event.preventDefault();
+        const index = rows.findIndex(row => row.key === selection.cursor);
+        const next = rows[index + (event.key === "ArrowUp" ? -1 : 1)];
+        if (next) selectRow(next, event.shiftKey, false);
+      } else if (event.key === "Tab" && element.closest("[data-select-template-row]")) {
+        event.preventDefault();
+        const buttons = document.getElementById(actionBarId)?.querySelectorAll("button");
+        if (buttons?.length) buttons[event.shiftKey ? buttons.length - 1 : 0].focus();
+      }
+      return;
+    }
     const fieldId = element.closest<HTMLElement>("[data-template-control]")?.dataset.templateControl ?? "";
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
       event.preventDefault(); move(fieldId, "nextDefined"); return;
@@ -265,7 +336,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     className={"nodrag nopan nowheel w-full min-w-0 cursor-text whitespace-pre-wrap break-words outline-none " + className}
     style={{ fontSize: template.style.fontSize, lineHeight: template.style.lineSpacing, color: template.style.textColor || undefined, fontFamily: template.style.fontFamily || undefined }}
     onKeyDown={keyDown} onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
-    onKeyDownCapture={repeatHistoryKey} onInputCapture={() => repeats.clear()}
+    onKeyDownCapture={rowHistoryKey} onInputCapture={() => repeats.clear()}
     onFocusCapture={event => {
       if (sections.length < 2) return;
       const nodeId = event.currentTarget.closest<HTMLElement>(".react-flow__node")?.dataset.id;
@@ -295,9 +366,10 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
       {rows.filter(row => row.sectionId === section.id).map(row => {
         const entries = row.entries;
         const editing = row === active;
+        const selected = !!selection?.keys.has(row.key);
         const number = row.number;
         return <div key={editing ? row.key + inputKeys : row.key} data-inline-row={number} data-active={editing || undefined}
-          className={"relative min-h-[1.4em] rounded pl-[1.65em] " + (editing ? "bg-primary/10" : "hover:bg-primary/5")}
+          className={"relative min-h-[1.4em] rounded pl-[1.65em] " + (selected ? "bg-primary/20 ring-1 ring-inset ring-primary/50" : editing ? "bg-primary/10" : "hover:bg-primary/5")}
           style={{ textAlign: row.row.textAlign ?? "left", lineHeight: row.row.lineSpacing, paddingInlineStart: (1.65 + row.row.indent) + "em" }}
           onPointerDown={event => {
             if ((event.target as Element).closest("input,textarea,button,[data-inline-template-popup],[data-template-control]")) return;
@@ -305,27 +377,36 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
             const id = (event.target as HTMLElement).closest<HTMLElement>("[data-row-field]")?.dataset.rowField;
             navigate(rowFocus(row, row.inputs.find(field => field.id === id)));
           }}>
-          <button type="button" tabIndex={-1} aria-label={"Edit row " + number} onClick={() => navigate(rowFocus(row))}
-            className="absolute top-0 left-0 w-[2.2em] rounded bg-background/90 text-center font-sans text-[0.65em] leading-[2.2] tabular-nums text-foreground/70 hover:text-primary">{number}</button>
+          <button type="button" ref={selection?.cursor === row.key ? numberButton : undefined}
+            data-select-template-row tabIndex={-1} aria-label={"Select row " + number} aria-pressed={selected}
+            aria-controls={selection?.cursor === row.key ? actionBarId : undefined}
+            title="Select row · Shift-click for a range · Ctrl/⌘-click to toggle"
+            onPointerDown={event => event.preventDefault()}
+            onClick={event => selectRow(row, event.shiftKey, event.ctrlKey || event.metaKey)}
+            className="absolute top-0 left-0 w-[2.2em] cursor-pointer rounded bg-background/90 text-center font-sans text-[0.65em] leading-[2.2] tabular-nums text-foreground/70 select-none hover:text-primary focus-visible:outline-2 focus-visible:outline-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground">{number}</button>
           {entries.map(({ field, value }) => renderField(row, field, value))}
           {editing && <span className="ml-1 inline-flex items-center gap-0.5 rounded bg-background align-middle font-sans text-[0.7em] font-normal text-foreground">
             <button type="button" tabIndex={-1} aria-label="Repeat row" title="Repeat row (Tab at last field). Shift-click for a blank copy."
               className="inline-flex items-center gap-1 rounded border border-current/30 px-1 hover:bg-primary/15"
               onPointerDown={e => e.preventDefault()} onClick={event => repeat(!event.shiftKey)}><CopyPlus size="1em" />Tab</button>
             <button type="button" tabIndex={-1} aria-label="Remove row" title="Remove this row" className="rounded p-1 hover:bg-destructive/15 hover:text-destructive"
-              onPointerDown={e => e.preventDefault()} onClick={remove}><X size="1em" /></button>
+              onPointerDown={e => e.preventDefault()} onClick={() => changeRows("delete", new Set([row.key]))}><X size="1em" /></button>
           </span>}
         </div>;
       })}
       {section.extraRows.map((text, i) => <textarea key={i} rows={1} data-extra-row={i} aria-label={"Extra text " + (i + 1)} defaultValue={text}
+        onFocus={() => { if (selection) navigate({ key: "", sectionId: section.id, extraIndex: i }); }}
         className="block w-full resize-none bg-transparent [field-sizing:content]" onChange={event => {
           const value = event.target.value;
           edit(section.id, item => ({ ...item, extraRows: item.extraRows.map((old, index) => i === index ? value : old) }));
         }} />)}
       {!!section.deletedRowIds?.length && <button type="button" className="text-xs underline" onClick={() => {
+        setSelection(null);
         edit(section.id, item => ({ ...item, deletedRowIds: undefined }), true);
         setFocus(entryFocus(inlineRows(template, draft.current), JSON.stringify([section.id, "", ""])));
       }}>Restore removed rows</button>}
     </div>)}
+    {selection && <TemplateRowActions anchor={numberButton} id={actionBarId} count={selection.keys.size}
+      onAction={action => action === "cancel" ? setSelection(null) : changeRows(action, selection.keys)} />}
   </div>;
 }

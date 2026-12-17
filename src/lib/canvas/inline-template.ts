@@ -145,11 +145,50 @@ export function occurrenceFocus(row: InlineRow, target: OccurrenceTarget, newId?
   return { key: row.key, fieldId: first && valueKey(first.id, next) };
 }
 
-export function copyInlineRow(template: BoardCardTemplate, section: CardSection, row: InlineRow, id: string, copyValues = true) {
-  return syncCardSectionLinks(template, repeatCardSectionRow(template, section, row.row.id, row.repeatId, "after", id, copyValues));
+export function copyInlineRow(template: BoardCardTemplate, section: CardSection, row: InlineRow, id: string, copyValues = true, anchorId = row.repeatId) {
+  return repeatCardSectionRow(template, section, row.row.id, anchorId, "after", id, copyValues, row.repeatId);
+}
+
+function removeRows(section: CardSection, rows: InlineRow[]): CardSection {
+  const hidden = rows.filter(row => !row.repeatId).map(row => row.row.id);
+  const removed = new Set(rows.map(row => row.repeatId).filter(Boolean));
+  return {
+    ...section,
+    ...(hidden.length ? { deletedRowIds: [...(section.deletedRowIds ?? []), ...hidden] } : {}),
+    ...(removed.size ? { rowRepeats: section.rowRepeats?.filter(copy => !removed.has(copy.id)) } : {}),
+  };
 }
 
 export function removeInlineRow(section: CardSection, row: InlineRow): CardSection {
-  if (row.repeatId) return { ...section, rowRepeats: section.rowRepeats?.filter(copy => copy.id !== row.repeatId) };
-  return { ...section, deletedRowIds: [...(section.deletedRowIds ?? []), row.row.id] };
+  return removeRows(section, [row]);
+}
+
+/** Resolve stable keys against the current draft, in display order, for one undoable write. */
+export function changeInlineRows(template: BoardCardTemplate, sections: CardSection[], selected: ReadonlySet<string>,
+  action: "duplicate" | "delete", newId: () => string): CardSection[] {
+  if (!selected.size) return sections;
+  const bySection = new Map<string, InlineRow[]>();
+  for (const row of inlineRows(template, sections)) {
+    if (!selected.has(row.key)) continue;
+    const rows = bySection.get(row.sectionId);
+    if (rows) rows.push(row);
+    else bySection.set(row.sectionId, [row]);
+  }
+  if (!bySection.size) return sections;
+  return sections.map(section => {
+    const rows = bySection.get(section.id);
+    if (!rows) return section;
+    if (action === "delete") return syncCardSectionLinks(template, removeRows(section, rows));
+
+    // Repeats belong to a definition. Insert a block after its last selected
+    // occurrence, even when the selection straddles the original row.
+    const anchors = new Map(rows.map(row => [row.row.id, row.repeatId]));
+    let next = section;
+    for (const row of rows) {
+      const id = newId();
+      next = copyInlineRow(template, next, row, id, true, anchors.get(row.row.id));
+      anchors.set(row.row.id, id);
+    }
+    return next;
+  });
 }

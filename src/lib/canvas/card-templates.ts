@@ -121,12 +121,13 @@ export function insertCardRowRepeat(repeats: CardRowRepeat[], rowId: string, anc
     ...(position === "before" ? [...sameSide, ...otherSide] : [...otherSide, ...sameSide])];
 }
 
-/** Repeat stored answers and the row's visible inline edits, including constants and free text. */
-export function repeatCardSectionRow(template: BoardCardTemplate, section: CardSection, rowId: string, anchorId: string, side: "before" | "after", id: string, copyContents: boolean): CardSection {
+/** A block of copies can have a different insertion point from the row supplying the answers. */
+export function repeatCardSectionRow(template: BoardCardTemplate, section: CardSection, rowId: string, anchorId: string, side: "before" | "after", id: string, copyContents: boolean, sourceId = anchorId): CardSection {
   const row = template.rows.find(row => row.id === rowId);
   if (!row) return section;
   section = syncCardSectionLinks(template, section);
-  const source = anchorId ? section.rowRepeats?.find(repeat => repeat.id === anchorId)?.values ?? {} : section.values;
+  const answers = (repeatId: string) => repeatId ? section.rowRepeats?.find(repeat => repeat.id === repeatId)?.values ?? {} : section.values;
+  const source = answers(sourceId);
   const values = copyContents ? repeatRowValues(row.fields, source) : {};
   const excluded = new Set(row.fields.flatMap(field => templateInputFields([field])
     .filter(part => rowRepeatMode(field) !== "copy" || rowRepeatMode(part) !== "copy").map(part => part.id)));
@@ -145,14 +146,19 @@ export function repeatCardSectionRow(template: BoardCardTemplate, section: CardS
   const identity = (element: Element): string[] | undefined => {
     try { return JSON.parse(element.getAttribute("data-field-instance") || "null") ?? undefined; } catch { return undefined; }
   };
-  const fields = new Set(fieldEntries(row, source).map(entry => entry.field.id));
-  const belongs = (element: Element) => { const key = identity(element); return key?.[0] === section.id && key[1] === anchorId && fields.has(key[2]); };
-  const paragraphs = Array.from(body.querySelectorAll("p")).filter(paragraph => {
-    const spans = Array.from(paragraph.querySelectorAll("[data-field-instance]"));
-    return spans.some(belongs) || (!anchorId && !spans.length
-      && paragraph.getAttribute("data-template-row") === JSON.stringify([section.id, rowId]));
-  });
-  if (!paragraphs.length) return next;
+  const locate = (repeatId: string) => {
+    const fields = new Set(fieldEntries(row, answers(repeatId)).map(entry => entry.field.id));
+    const belongs = (element: Element) => { const key = identity(element); return key?.[0] === section.id && key[1] === repeatId && fields.has(key[2]); };
+    const paragraphs = Array.from(body.querySelectorAll("p")).filter(paragraph => {
+      const spans = Array.from(paragraph.querySelectorAll("[data-field-instance]"));
+      return spans.some(belongs) || (!repeatId && !spans.length
+        && paragraph.getAttribute("data-template-row") === JSON.stringify([section.id, rowId]));
+    });
+    return { paragraphs, belongs };
+  };
+  const { paragraphs, belongs } = locate(sourceId);
+  const anchors = sourceId === anchorId ? paragraphs : locate(anchorId).paragraphs;
+  if (!paragraphs.length || !anchors.length) return next;
   const copies = paragraphs.map(paragraph => {
     const clone = paragraph.cloneNode(true) as HTMLElement;
     // Legacy rows may contain multiple inline repeats in the same paragraph.
@@ -163,8 +169,8 @@ export function repeatCardSectionRow(template: BoardCardTemplate, section: CardS
     }
     return clone;
   });
-  if (side === "before") paragraphs[0].before(...copies);
-  else paragraphs.at(-1)!.after(...copies);
+  if (side === "before") anchors[0].before(...copies);
+  else anchors.at(-1)!.after(...copies);
   return { ...next, editedText: { html: body.innerHTML, baseline: renderCardTemplate(template, next.values, next.extraRows, next.rowRepeats, next.id, next.deletedRowIds).richText } };
 }
 

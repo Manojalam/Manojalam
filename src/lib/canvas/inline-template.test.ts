@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { parseHTML } from "linkedom";
 import type { BoardCardTemplate, CardSection, CardTemplateField } from "../types";
 import { cardSections, cardTemplateNodeData, extraRowFieldId, newHomeworkTemplate, normalizeCardTemplates, renderCardSections } from "./card-templates";
 import { readFieldTemplates } from "./field-templates";
-import { changeField, copyInlineRow, entryFocus, InlineRepeatHistory, inlineRows, moveField, removeInlineRow, rowFocus } from "./inline-template";
+import { changeField, changeInlineRows, copyInlineRow, entryFocus, InlineRepeatHistory, inlineRows, moveField, removeInlineRow, rowFocus } from "./inline-template";
 import { refreshConnectorTemplate } from "./refresh-template-content";
 
 const field = (id: string, options: Partial<CardTemplateField> = {}): CardTemplateField =>
@@ -182,6 +183,89 @@ test("removing a defined row leaves independent repeats and other sections intac
   assert.equal(renderCardSections(template, [removed]).text, "");
   assert.equal(renderCardSections(template, [section]).text, "खाद् + महे");
   assert.deepEqual(moveField(rows, rows[2], "result", "nextDefined"), rowFocus(rows[4]));
+});
+
+test("bulk deletion hides originals, removes only selected repeats and refreshes links in their own sections", () => {
+  const sections: CardSection[] = [
+    { ...section, values: { ...section.values, result: { text: "फलम्" }, summary: { text: "फलम्" } },
+      extraRows: ["Note"], rowRepeats: [{ rowId: "step", id: "copy", values: {} }] },
+    { ...section, id: "b", deletedRowIds: ["heading"], rowRepeats: [{ rowId: "step", id: "copy", values: {} }] },
+    { ...section, id: "c" },
+  ];
+  const original = structuredClone(sections);
+  const rows = inlineRows(template, sections);
+  const selected = new Set([rows[2].key, rows[3].key, rows[4].key, "stale"]);
+  const changed = changeInlineRows(template, sections, selected, "delete", () => assert.fail());
+  assert.deepEqual(changed[0].deletedRowIds, ["final"]);
+  assert.deepEqual(changed[0].rowRepeats, []);
+  assert.equal(changed[0].values.summary.text, "");
+  assert.deepEqual(changed[0].extraRows, ["Note"]);
+  assert.deepEqual(changed[1].deletedRowIds, ["heading", "step"]);
+  assert.equal(changed[1].rowRepeats, sections[1].rowRepeats);
+  assert.equal(changed[2], sections[2]);
+  assert.deepEqual(inlineRows(template, changed).map(row => row.key), rows.filter(row => !selected.has(row.key)).map(row => row.key));
+  assert.deepEqual(sections, original);
+  assert.equal(changeInlineRows(template, changed, selected, "duplicate", () => assert.fail()), changed);
+  assert.equal(changeInlineRows(template, changed, new Set(), "delete", () => assert.fail()), changed);
+});
+
+test("deleting every visible row keeps the section and original answers available for restore", () => {
+  const sections = [copyInlineRow(template, section, inlineRows(template, [section])[1], "copy")];
+  const keys = new Set(inlineRows(template, sections).map(row => row.key));
+  const next = changeInlineRows(template, sections, keys, "delete", () => assert.fail());
+  assert.equal(next.length, 1);
+  assert.deepEqual(inlineRows(template, next), []);
+  assert.equal(next[0].values.base.text, "खाद्");
+  assert.equal(renderCardSections(template, next).text, "");
+  assert.equal(renderCardSections(template, [{ ...next[0], deletedRowIds: undefined }]).text, "खाद् + महे");
+});
+
+test("duplicate inserts each block in display order, keeping the live draft, links and field repeat settings", () => {
+  const sections: CardSection[] = [
+    { ...section, rowRepeats: [
+      { rowId: "step", position: "before", id: "first", values: { base: { text: "A" } } },
+      { rowId: "step", id: "middle", values: { base: { text: "B" } } },
+      { rowId: "step", id: "last", values: { base: { text: "C" } } },
+    ] },
+    { ...section, id: "b", values: { result: { text: "फलम्" } } },
+  ];
+  const rows = inlineRows(template, sections);
+  const selected = new Set([rows[6].key, rows[3].key, rows[2].key, rows[1].key]);
+  const draft = [changeField(sections[0], rows[2], "base", { text: "खाद्", richText: "<b>खाद्</b>" }), sections[1]];
+  let serial = 0;
+  const changed = changeInlineRows(template, draft, selected, "duplicate", () => "new" + ++serial);
+  const result = inlineRows(template, changed);
+  assert.deepEqual(result.map(row => row.repeatId), ["", "first", "", "middle", "new1", "new2", "new3", "last", "", "", "new4", "", ""]);
+  assert.deepEqual(result.slice(4, 7).map(row => row.values.base.text), ["A", "खाद्", "B"]);
+  assert.equal(result[5].values.ending, undefined);
+  assert.deepEqual(result[5].values.base, draft[0].values.base);
+  assert.notEqual(result[5].values.base, draft[0].values.base);
+  assert.equal(result[10].values.summary.text, "फलम्");
+  assert.equal(draft[0].rowRepeats?.length, 3);
+});
+
+test("bulk copies preserve hand-edited paragraphs in the same order as their structured answers", () => {
+  const previous = globalThis.DOMParser;
+  const parse = (html: string) => parseHTML(`<html><body>${html}</body></html>`).document;
+  globalThis.DOMParser = class { parseFromString(html: string) { return parse(html); } } as unknown as typeof DOMParser;
+  try {
+    const design = { ...template, rows: [template.rows[2]], fieldLinks: undefined };
+    const input: CardSection = { id: "a", values: { result: { text: "A" } }, extraRows: ["Note"],
+      rowRepeats: [{ id: "second", rowId: "final", newLine: true, values: { result: { text: "B" } } }] };
+    const baseline = renderCardSections(design, [input]).richText;
+    input.editedText = { baseline, html: baseline.replace(">A</span>", "><em>A</em></span>!").replace(">B</span>", ">B</span>?") };
+    const keys = new Set(inlineRows(design, [input]).map(row => row.key));
+    let serial = 0;
+    const changed = changeInlineRows(design, [input], keys, "duplicate", () => "copy" + ++serial);
+    const body = parse(renderCardSections(design, changed).richText).body;
+    assert.deepEqual([...body.querySelectorAll("p")].map(p => p.textContent), ["A!", "B?", "A!", "B?", "Note"]);
+    assert.equal(body.querySelectorAll("em").length, 2);
+    assert.deepEqual([...body.querySelectorAll("[data-field-instance]")].map(el =>
+      JSON.parse(el.getAttribute("data-field-instance")!)[1]), ["", "second", "copy1", "copy2", ""]);
+  } finally {
+    if (previous) globalThis.DOMParser = previous;
+    else delete (globalThis as { DOMParser?: typeof DOMParser }).DOMParser;
+  }
 });
 
 test("connector template refresh preserves the plain label and applies linked values", () => {

@@ -33,7 +33,10 @@ function PanelSection({ name, icon: Icon, label, children }: {
 
 const shortcuts = [
   ["Next field or repeat row", "Tab"],
-  ["Undo a row repeat", "Ctrl+Z"],
+  ["Select a range of row numbers", "Shift+click"],
+  ["Toggle individual row numbers", "Ctrl/⌘+click"],
+  ["Delete selected rows", "Delete"],
+  ["Undo a row change", "Ctrl+Z"],
   ["Previous field", "Shift+Tab"],
   ["Next template row", "Ctrl+Enter"],
   ["Repeat field", "Alt+Enter"],

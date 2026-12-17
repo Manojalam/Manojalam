@@ -666,7 +666,9 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
   </div> : null;
   // Modified clicks select whole objects before cell editors can take focus.
   // Shift within an already selected table still extends its cell range.
-  const selectsWholeTable = (event: React.MouseEvent | React.PointerEvent) => !(event.target as HTMLElement).closest("a[href]") && (event.ctrlKey || event.metaKey || (event.shiftKey && (!selected || !!(event.target as HTMLElement).closest('[aria-label="Move table"]'))));
+  const selectsWholeTable = (event: React.MouseEvent | React.PointerEvent) =>
+    !(event.target as HTMLElement).closest("a[href], [data-select-template-row], [data-template-row-actions]") &&
+    (event.ctrlKey || event.metaKey || (event.shiftKey && (!selected || !!(event.target as HTMLElement).closest('[aria-label="Move table"]'))));
   return <div ref={root} className="relative h-full w-full"
     onPointerDownCapture={event => {
       if (!selectsWholeTable(event)) return;
