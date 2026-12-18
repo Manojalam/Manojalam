@@ -53,7 +53,7 @@ try {
   await page.locator('[aria-label="Replace with"]').fill('<new>');
   await clickText('Replace all');
   await counter('1 of 1'); // Locked object is unchanged.
-  await page.waitForFunction(() => document.querySelector('[role="search"]')?.textContent.includes('4 replacements; 1 locked'));
+  await page.waitForFunction(() => document.querySelector('[role="search"]')?.textContent.includes('4 replacements. 1 locked'));
   await page.keyboard.press('Escape');
   // Wait for the local board to persist, then verify reload and rich/table caches.
   await page.waitForFunction(async () => {

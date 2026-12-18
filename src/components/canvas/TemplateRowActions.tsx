@@ -2,17 +2,18 @@
 
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { CopyPlus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, CopyPlus, Rows3, Trash2 } from "lucide-react";
 
 type Props = {
   anchor: RefObject<HTMLButtonElement | null>;
   id: string;
   count: number;
-  onAction: (action: "duplicate" | "delete" | "cancel") => void;
+  copiedCount: number;
+  onAction: (action: "duplicate" | "copy" | "copyRows" | "before" | "after" | "delete" | "cancel") => void;
 };
 
 /** Keep actions at screen size even in a zoomed or scrollable cell. */
-export function TemplateRowActions({ anchor, id, count, onAction }: Props) {
+export function TemplateRowActions({ anchor, id, count, copiedCount, onAction }: Props) {
   const bar = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const button = anchor.current, panel = bar.current;
@@ -55,9 +56,23 @@ export function TemplateRowActions({ anchor, id, count, onAction }: Props) {
       <span role="status" className="px-2 tabular-nums">{count} {count === 1 ? "row" : "rows"} selected</span>
       <button type="button" className="hover:bg-accent" title="Duplicate using the template’s row repeat settings"
         onClick={() => onAction("duplicate")}><CopyPlus size={15} />Duplicate</button>
+      <button type="button" className="hover:bg-accent" aria-keyshortcuts="Control+C Meta+C" title="Copy filled rows (Ctrl+C)"
+        onClick={() => onAction("copyRows")}><Rows3 size={15} />Copy rows</button>
+      <button type="button" className="hover:bg-accent" title="Copy only the text and links"
+        onClick={() => onAction("copy")}><Copy size={15} />Copy text</button>
       <button type="button" className="text-destructive hover:bg-destructive/10" aria-keyshortcuts="Delete"
         onClick={() => onAction("delete")}><Trash2 size={15} />Delete</button>
       <button type="button" className="hover:bg-accent" aria-keyshortcuts="Escape" onClick={() => onAction("cancel")}>Cancel</button>
+      {copiedCount > 0 && <div className="flex basis-full flex-wrap items-center gap-1 border-t pt-1">
+        <span role="status" className="mr-auto px-2 text-muted-foreground">{copiedCount} {copiedCount === 1 ? "row" : "rows"} copied</span>
+        <button type="button" className="hover:bg-accent" onClick={() => onAction("before")}>
+          <ArrowUp size={15} />Paste above
+        </button>
+        <button type="button" className="bg-primary/10 text-primary hover:bg-primary/20" aria-keyshortcuts="Control+V Meta+V"
+          title="Insert below the selection (Ctrl+V)" onClick={() => onAction("after")}>
+          <ArrowDown size={15} />Paste below
+        </button>
+      </div>}
     </div>, document.body,
   );
 }

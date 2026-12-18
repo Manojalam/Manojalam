@@ -29,6 +29,7 @@ import { ChildOrderControls } from "./ChildOrderControls";
 import { objectPropertiesLabel, supportsShapePadding } from "@/lib/canvas/property-tabs";
 import { objectCapabilities } from "@/lib/canvas/object-capabilities";
 import { MediaAttachmentMenu } from "./MediaAttachmentMenu";
+import { CopyTextButton } from "./CopyTextButton";
 
 function ObjectToolsSlot({ nodeId, hidden }: { nodeId: string; hidden: boolean }) {
   const attach = useCallback((element: HTMLDivElement | null) => {
@@ -177,6 +178,7 @@ export function BoardEditingPanel({ setToolbarHost }: { setToolbarHost: (host: H
           {editing && scope && <span className="truncate rounded-md bg-foreground/5 px-1.5 py-0.5 text-[11px] font-medium text-foreground/70">{scope}</span>}
         </h2>
         <div className="flex shrink-0 items-center gap-0.5 text-foreground/75">
+          {editing && candidate && supportsText && <CopyTextButton nodeId={candidate.id} />}
           {editing && candidate && <MediaAttachmentMenu key={candidate.id} node={candidate} />}
           {editing && !!selected.length && <button type="button" disabled={viewer} title={anyLocked ? "Unlock selected objects" : "Lock selected objects"} aria-label={anyLocked ? "Unlock selected objects" : "Lock selected objects"} className="rounded-md p-2 hover:bg-accent disabled:opacity-50" onClick={() => {
             const state = useCanvasStore.getState();

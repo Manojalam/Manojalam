@@ -55,15 +55,17 @@ export function* tableSearchOrder(table: CanvasTable, cells?: readonly TableAddr
 }
 
 type TableText = { plain: string; rich?: string };
-function visitTableText(table: CanvasTable, cells: readonly TableAddress[] | undefined,
-  visit: (plain: string, rich: string | undefined, update: (value: TableText) => void) => void) {
+export function visitTableText(table: CanvasTable, cells: readonly TableAddress[] | undefined,
+  visit: (plain: string, rich: string | undefined, update: (value: TableText) => void) => void,
+  visitCard?: (card: TableTemplateContent) => void) {
   for (const { rowId, columnId } of tableSearchOrder(table, cells)) {
     const card = getCellTemplate(table, columnId, rowId);
     const index = table.columns.findIndex(column => column.id === columnId);
     const column = table.columns[index];
     const row = table.rows.find(row => row.id === rowId);
     // In a filled cell the rendered template precedes any separate notes.
-    if (card) {
+    if (card && visitCard) visitCard(card);
+    else if (card) {
       const rendered = renderCardSections(card.template, card.sections);
       visit(rendered.text, rendered.richText, ({ rich }) => {
         card.sections = cardSectionsFromText(card.template, card.sections, rich!);

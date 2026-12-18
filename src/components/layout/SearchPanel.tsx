@@ -9,9 +9,22 @@ import { nextSearchIndex, searchOccurrenceText, orderSearchResults, searchScopeI
 import { Input } from "@/components/ui/input";
 import { useUIStore } from "@/store/ui-store";
 import { useCanvasStore } from "@/store/canvas-store";
+import { linkSearchRanges, searchNodeLinks, type LinkSearch } from "@/lib/canvas/link-search";
+import type { LinkSearchMode } from "@/lib/canvas/link-search-html";
+import { pasteDestination, useLinkReplacement } from "./SearchLinkReplacement";
 
 type Match = { id: string; occurrence: number };
 type Scope = "cells" | "selection" | "board";
+type Mode = "text" | LinkSearchMode;
+const prompts = {
+  text: "Search this board…", url: "Current link URL", link: "Text to make clickable", sutra: "Sūtra number or text",
+};
+const hints = {
+  text: "Tab and Shift+Tab move between matches.",
+  url: "Matches an entire URL. Only the destination changes.",
+  link: "Adds a link to matching words. Already linked text stays unchanged.",
+  sutra: "Updates the full sūtra and its link. Meanings stay unchanged unless selected.",
+};
 const fieldKey = (field: SearchField) => JSON.stringify([field.templateId, field.fieldId]);
 
 export function SearchPanel() {
@@ -28,6 +41,13 @@ export function SearchPanel() {
       event.preventDefault();
       event.stopPropagation();
       const ui = useUIStore.getState();
+      const target = event.target;
+      if (target instanceof Element && target.closest(".react-flow__node")) {
+        const selected = target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement
+          ? target.value.slice(target.selectionStart ?? 0, target.selectionEnd ?? 0)
+          : window.getSelection()?.toString();
+        if (selected?.trim()) useCanvasStore.getState().setSearchQuery(selected.trim());
+      }
       // An explicit Find from another cell starts there even if the last
       // search remains open. Navigating the results never changes the scope.
       if (ui.searchPanelOpen && event.target instanceof Element && event.target.closest("[data-cell-row][data-cell-column]")) {
@@ -50,9 +70,9 @@ function OpenSearchPanel({ showReplace, toggleReplace, replacement, setReplaceme
   showReplace: boolean; toggleReplace: () => void; replacement: string; setReplacement: (value: string) => void;
 }) {
   const setSearchPanelOpen = useUIStore(state => state.setSearchPanelOpen);
-  const { searchQuery, setSearchQuery, searchResults, performSearch, nodes, edges, board, settings } = useCanvasStore(
-    useShallow(({ searchQuery, setSearchQuery, searchResults, performSearch, nodes, edges, board, settings }) =>
-      ({ searchQuery, setSearchQuery, searchResults, performSearch, nodes, edges, board, settings }))
+  const { searchQuery, setSearchQuery, searchResults, performSearch, nodes, edges, board, settings, layers } = useCanvasStore(
+    useShallow(({ searchQuery, setSearchQuery, searchResults, performSearch, nodes, edges, board, settings, layers }) =>
+      ({ searchQuery, setSearchQuery, searchResults, performSearch, nodes, edges, board, settings, layers }))
   );
   const [active, setActive] = useState<Match | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
@@ -68,10 +88,23 @@ function OpenSearchPanel({ showReplace, toggleReplace, replacement, setReplaceme
   const tableScope = !!tableId && scope !== "board";
   const table = tableScope ? nodes.find(node => node.id === tableId && node.type === "table") : undefined;
   const [field, setField] = useState<SearchField>();
+  const [mode, setMode] = useState<Mode>("text");
+  const linkEdit = useLinkReplacement(mode, showReplace);
+  const linkSearch = useMemo<LinkSearch | undefined>(() => mode === "text" ? undefined :
+    { mode, query: searchQuery, cells, field }, [mode, searchQuery, cells, field]);
   const fieldOptions = useMemo(() => templateSearchOptions(
     tableScope ? (table ? [table] : []) : nodes, settings.cardTemplates ?? [], cells
   ), [nodes, tableScope, table, cells, settings.cardTemplates]);
   const [composing, setComposing] = useState(false);
+  // Parsing rich text on each keystroke is costly on boards with many tables.
+  // Disable stale matches during typing, including during IME composition.
+  const [settledQuery, setSettledQuery] = useState("");
+  const pending = !!linkSearch && !!searchQuery.trim() && (composing || settledQuery !== searchQuery);
+  useEffect(() => {
+    if (mode === "text" || composing) return;
+    const timer = window.setTimeout(() => setSettledQuery(searchQuery), 140);
+    return () => window.clearTimeout(timer);
+  }, [mode, composing, searchQuery]);
   const [replaceMessage, setReplaceMessage] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const lastAutomatic = useRef("");
@@ -94,8 +127,8 @@ function OpenSearchPanel({ showReplace, toggleReplace, replacement, setReplaceme
   }, []);
 
   useEffect(() => {
-    if (!tableScope && !field) performSearch(searchQuery);
-  }, [searchQuery, nodes, edges, performSearch, tableScope, field]);
+    if (!tableScope && !field && !linkSearch) performSearch(searchQuery);
+  }, [searchQuery, nodes, edges, performSearch, tableScope, field, linkSearch]);
   const resetSearch = () => {
     clearHighlight();
     setCounts({});
@@ -105,8 +138,21 @@ function OpenSearchPanel({ showReplace, toggleReplace, replacement, setReplaceme
 
   const scopeIds = useMemo(() => scope === "selection" && !tableScope ? searchScopeIds(selection, nodes) : null,
     [scope, selection, nodes, tableScope]);
-  const results = useMemo(() => {
-    if (!searchQuery.trim()) return [];
+  const results = useMemo<{ id: string; count: number; labels?: string[] }[]>(() => {
+    if (!searchQuery.trim() || pending) return [];
+    if (linkSearch) {
+      const found = new Map<string, string[]>();
+      const hiddenLayers = new Set(layers.filter(layer => !layer.visible).map(layer => layer.id));
+      for (const node of tableScope ? (table ? [table] : []) : nodes) {
+        if (node.hidden || hiddenLayers.has(String(node.data.layerId)) || (scopeIds && !scopeIds.has(node.id))) continue;
+        const { matches } = searchNodeLinks(node, settings.cardTemplates ?? [], linkSearch);
+        if (matches.length) found.set(node.id, matches);
+      }
+      return orderSearchResults([...found.keys()], nodes, edges).map(id => {
+        const labels = found.get(id)!;
+        return { id, count: labels.length, labels };
+      });
+    }
     // A cell search never needs to walk the other objects or connections.
     if (tableScope) {
       if (!table) return [];
@@ -132,7 +178,7 @@ function OpenSearchPanel({ showReplace, toggleReplace, replacement, setReplaceme
       const text = node ? searchOccurrenceText(node.data) : String(edge?.data?.label ?? edge?.label ?? "Connector");
       return [{ id, count: counts[id] ?? Math.max(1, searchTextOffsets(text, searchQuery).length) }];
     });
-  }, [searchResults, nodes, edges, searchQuery, counts, scopeIds, tableScope, table, cells, field, settings.cardTemplates]);
+  }, [searchResults, nodes, edges, searchQuery, counts, scopeIds, tableScope, table, cells, field, settings.cardTemplates, linkSearch, pending, layers]);
   const matches = useMemo(() => results.flatMap(result => Array.from({ length: result.count }, (_, occurrence) => ({ id: result.id, occurrence }))), [results]);
   const activeIndex = active ? matches.findIndex(match => match.id === active.id && match.occurrence === active.occurrence) : -1;
   const navigate = useCallback((match: Match | undefined) => {
@@ -140,22 +186,24 @@ function OpenSearchPanel({ showReplace, toggleReplace, replacement, setReplaceme
     const node = nodes.find(item => item.id === match.id);
     const edge = edges.find(item => item.id === match.id);
     if (!node && !edge) return;
-    lastAutomatic.current = JSON.stringify([board?.id, searchQuery, scope, selection, field]);
+    lastAutomatic.current = JSON.stringify([board?.id, searchQuery, scope, selection, field, mode]);
     setActive(match);
     const store = useCanvasStore.getState();
     store.setSelectedNodeIds(node ? [match.id] : []);
     store.setSelectedEdgeIds(edge ? [match.id] : []);
     window.dispatchEvent(new CustomEvent("vidya:fitview", {
-      detail: { searchFocus: true, query: searchQuery, field, cells, occurrence: match.occurrence, nodeIds: node ? [match.id] : edge ? [edge.source, edge.target] : [] },
+      detail: { searchFocus: true, query: searchQuery, field, cells, occurrence: match.occurrence,
+        findRanges: linkSearch ? (root: Element) => linkSearchRanges(root, linkSearch) : undefined,
+        nodeIds: node ? [match.id] : edge ? [edge.source, edge.target] : [] },
     }));
-  }, [nodes, edges, searchQuery, board?.id, scope, selection, field, cells]);
+  }, [nodes, edges, searchQuery, board?.id, scope, selection, field, cells, mode, linkSearch]);
   const step = useCallback((direction: number) => {
     navigate(matches[activeIndex < 0 ? 0 : nextSearchIndex(activeIndex, direction, matches.length)]);
   }, [navigate, matches, activeIndex]);
 
   const replace = (all: boolean) => {
     const store = useCanvasStore.getState();
-    if (store.board?.accessRole === "viewer" || !searchQuery.trim()) return;
+    if (store.board?.accessRole === "viewer" || !searchQuery.trim() || (linkSearch && !linkEdit.replacement)) return;
     const targets = all ? results.map(result => ({ id: result.id, occurrence: undefined })) : active ? [active] : [];
     const patches: { id: string; patch: Record<string, unknown> }[] = [];
     const edgePatches = new Map<string, string>();
@@ -168,7 +216,8 @@ function OpenSearchPanel({ showReplace, toggleReplace, replacement, setReplaceme
       if (data.locked || store.layers.some(layer => layer.id === data.layerId && layer.locked)
         || data.sampleDesignId) { skipped++; continue; }
       if (node) {
-        const result = field ? searchTemplateField(node, store.settings.cardTemplates ?? [], field, searchQuery, replacement, target.occurrence, cells)
+        const result = linkSearch ? searchNodeLinks(node, store.settings.cardTemplates ?? [], linkSearch, linkEdit.replacement, target.occurrence)
+          : field ? searchTemplateField(node, store.settings.cardTemplates ?? [], field, searchQuery, replacement, target.occurrence, cells)
           : replaceNodeSearch(node.data, searchQuery, replacement, target.occurrence, cells);
         if (result.count) { patches.push({ id: node.id, patch: result.patch }); changed += result.count; }
         else skipped++;
@@ -179,18 +228,18 @@ function OpenSearchPanel({ showReplace, toggleReplace, replacement, setReplaceme
     }
     if (changed) {
       clearHighlight();
-      afterReplace.current = all ? 0 : activeIndex + searchTextOffsets(replacement, searchQuery).length;
+      afterReplace.current = all ? 0 : activeIndex + (linkSearch ? 0 : searchTextOffsets(replacement, searchQuery).length);
       store.pushHistory();
       patches.forEach(({ id, patch }) => store.updateNodeData(id, patch));
       if (edgePatches.size) store.setEdges(edges => edges.map(edge => edgePatches.has(edge.id)
         ? { ...edge, label: edgePatches.get(edge.id), data: { ...edge.data, label: edgePatches.get(edge.id) } } : edge));
       setCounts({});
     }
-    setReplaceMessage(`${changed} replacement${changed === 1 ? "" : "s"}${skipped ? `; ${skipped} locked, shared-design, or non-editable object(s) skipped` : ""}. Undo restores the previous text.`);
+    setReplaceMessage(`${changed} replacement${changed === 1 ? "" : "s"}.${skipped ? ` ${skipped} locked or unchanged.` : ""}${changed ? " Undo restores the previous content." : ""}`);
   };
 
   useEffect(() => {
-    const key = JSON.stringify([board?.id, searchQuery, scope, selection, field]);
+    const key = JSON.stringify([board?.id, searchQuery, scope, selection, field, mode]);
     if (composing || !searchQuery.trim() || !matches.length || lastAutomatic.current === key) return;
     const timer = window.setTimeout(() => {
       if (lastAutomatic.current === key) return;
@@ -200,12 +249,12 @@ function OpenSearchPanel({ showReplace, toggleReplace, replacement, setReplaceme
       navigate(matches[index < matches.length ? index : 0]);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [composing, searchQuery, scope, selection, field, board?.id, matches, navigate]);
+  }, [composing, searchQuery, scope, selection, field, board?.id, matches, navigate, mode]);
 
   useEffect(() => {
     const onCount = (event: Event) => {
       const detail = (event as CustomEvent<{ nodeId: string; query: string; count: number; cells?: unknown }>).detail;
-      if (tableScope || detail.cells || field || detail.query !== searchQuery) return;
+      if (linkSearch || tableScope || detail.cells || field || detail.query !== searchQuery) return;
       setCounts(previous => previous[detail.nodeId] === detail.count ? previous : { ...previous, [detail.nodeId]: detail.count });
       setActive(previous => previous?.id === detail.nodeId && previous.occurrence >= detail.count
         ? { ...previous, occurrence: Math.max(0, detail.count - 1) } : previous);
@@ -226,12 +275,30 @@ function OpenSearchPanel({ showReplace, toggleReplace, replacement, setReplaceme
       window.removeEventListener("vidya:search-match-count", onCount);
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [searchQuery, field, step, close, tableScope]);
+  }, [searchQuery, field, step, close, tableScope, linkSearch]);
 
+  const currentLabel = active && results.find(result => result.id === active.id)?.labels?.[active.occurrence];
+  const ready = !!matches.length && (!linkSearch || !!linkEdit.replacement);
+  const changeQuery = (value: string) => { resetSearch(); setSearchQuery(value); };
   return <div role="search" aria-label="Board match navigation"
-    className="fixed left-20 top-24 z-50 flex max-w-[calc(100vw-6rem)] flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-2 text-sm shadow-lg">
-    <Input ref={input} className="mr-8 w-52" placeholder="Search this board..." aria-label="Search board" name="board-search"
-      value={searchQuery} onChange={event => { resetSearch(); setSearchQuery(event.target.value); }}
+    className="fixed left-3 top-24 z-50 flex max-h-[calc(100dvh-7rem)] max-w-[calc(100vw-1.5rem)] flex-wrap items-center gap-2 overflow-auto rounded-lg border border-border bg-card p-2 text-sm shadow-lg sm:left-20 sm:max-w-[min(67rem,calc(100vw-6rem))]">
+    <select aria-label="Search mode" value={mode} className="rounded border border-border bg-card px-2 py-1"
+      onChange={event => {
+        resetSearch();
+        linkEdit.reset();
+        setMode(event.target.value as Mode);
+        if (!showReplace && event.target.value !== "text" && board?.accessRole !== "viewer") toggleReplace();
+        input.current?.focus();
+        input.current?.select();
+      }}>
+      <option value="text">Text</option>
+      <option value="url">Change link URL</option>
+      <option value="link">Make text a link</option>
+      <option value="sutra">Replace sūtra</option>
+    </select>
+    <Input ref={input} className="mr-8 w-52" placeholder={prompts[mode]} aria-label="Search board" name="board-search"
+      value={searchQuery} onChange={event => changeQuery(event.target.value)}
+      onPaste={event => { if (mode === "url" || mode === "sutra") pasteDestination(event, changeQuery); }}
       onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}
       onKeyDown={event => {
         if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); step(event.shiftKey ? -1 : 1); }
@@ -247,19 +314,24 @@ function OpenSearchPanel({ showReplace, toggleReplace, replacement, setReplaceme
       {field && !fieldOptions.some(option => fieldKey(option) === fieldKey(field)) && <option value={fieldKey(field)} disabled>Field unavailable</option>}
       {fieldOptions.map(option => <option key={fieldKey(option)} value={fieldKey(option)}>{option.label}</option>)}
     </select>}
-    <span role="status" aria-live="polite" className="whitespace-nowrap">{activeIndex >= 0 ? `${activeIndex + 1} of ${matches.length}` : searchQuery.trim() ? "No matches" : "Type to search"}</span>
+    <span role="status" aria-live="polite" className="whitespace-nowrap">{pending ? "Searching…" : activeIndex >= 0 ? `${activeIndex + 1} of ${matches.length}` : matches.length ? `${matches.length} found` : searchQuery.trim() ? "No matches" : "Type to search"}</span>
     <button disabled={!matches.length} className="rounded border px-2 py-1 disabled:opacity-40" aria-label="Previous match" title="Previous match (Shift+Tab or Shift+F3)" onClick={() => step(-1)}>Previous</button>
     <button disabled={!matches.length} className="rounded border px-2 py-1 disabled:opacity-40" aria-label="Next match" title="Next match (Tab or F3)" onClick={() => step(1)}>Next</button>
-    {board?.accessRole !== "viewer" && <button className="rounded border px-2 py-1" aria-expanded={showReplace} onClick={toggleReplace}>Replace…</button>}
+    {board?.accessRole !== "viewer" && <button className="rounded border px-2 py-1" aria-expanded={showReplace} onClick={toggleReplace}>{showReplace ? "Hide replace" : "Replace…"}</button>}
     <button className="px-2 py-1" aria-label="Close search" title="Close search (Escape)" onClick={close}>×</button>
     {showReplace && board?.accessRole !== "viewer" && <div className="flex w-full flex-wrap items-center gap-2 border-t border-border pt-2">
-      <Input className="mr-8 w-52" placeholder="Replace with (empty deletes)" aria-label="Replace with" value={replacement} onChange={event => setReplacement(event.target.value)}
-        onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); replace(false); } }} />
-      <button disabled={!active || !matches.length} className="rounded border px-2 py-1 disabled:opacity-40" onClick={() => replace(false)}>Replace</button>
-      <button disabled={!matches.length} className="rounded border px-2 py-1 disabled:opacity-40" onClick={() => replace(true)}>Replace all</button>
+      {linkSearch ? linkEdit.controls :
+        <Input className="mr-8 w-52" placeholder="Replace with (empty deletes)" aria-label="Replace with" value={replacement} onChange={event => setReplacement(event.target.value)}
+          onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); replace(false); } }} />}
+      <button disabled={!active || !ready} className="rounded bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-40" onClick={() => replace(false)}>Replace</button>
+      <button disabled={!ready} className="rounded border px-3 py-1.5 disabled:opacity-40" onClick={() => replace(true)}>Replace all</button>
       <span aria-live="polite" className="text-xs text-muted-foreground">{replaceMessage || (cells
         ? cellSelection?.count === 1 ? "Replace all affects only this cell." : `Replace all affects only the ${cellSelection?.count} selected cells.`
-        : "Uses the search scope above. Tab / Shift+Tab navigate matches.")}</span>
+        : hints[mode])}</span>
+    </div>}
+    {linkSearch && (currentLabel || !showReplace || cells || replaceMessage) && <div className="flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      {currentLabel && <span className="max-w-80 truncate" title={currentLabel}>Found <strong className="font-medium text-foreground">{currentLabel}</strong></span>}
+      {(!showReplace || cells || replaceMessage) && hints[mode]}
     </div>}
   </div>;
 }

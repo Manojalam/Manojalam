@@ -2,6 +2,8 @@
 
 import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { CopyPlus, Plus, X } from "lucide-react";
+import { toast } from "sonner";
+import { create } from "zustand";
 import type { BoardCardTemplate, CardFieldValues, CardSection, CardTemplateField } from "@/lib/types";
 import { syncCardSectionLinks } from "@/lib/canvas/card-templates";
 import { inlineValueHtml } from "@/lib/canvas/template-value-html";
@@ -13,8 +15,16 @@ import { useCanvasStore } from "@/store/canvas-store";
 import { useUIStore } from "@/store/ui-store";
 import { InlineSutraField } from "./InlineSutraField";
 import { TemplateRowActions } from "./TemplateRowActions";
+import { selectedRowText, textClipboardFormats } from "@/lib/canvas/copy-object-text";
+import { copyText, writeTextClipboard } from "./CopyTextButton";
+import { copyTemplateRows, parseTemplateRows, pasteTemplateRows, TEMPLATE_ROWS_MIME, type TemplateRowClipboard } from "@/lib/canvas/template-row-clipboard";
 
 type RowSelection = { anchor: string; cursor: string; keys: Set<string> };
+const rowControls = "[data-select-template-row], [data-template-row-actions]";
+
+// Keep one copy across editors in this board, even when a browser filters
+// custom clipboard formats. Never include it in board history or persistence.
+const useRowClipboard = create<{ boardId?: string; payload?: TemplateRowClipboard; text?: string }>(() => ({}));
 
 type Props = {
   template: BoardCardTemplate;
@@ -70,6 +80,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
   const draft = useRef(sections);
   const rows = useMemo(() => inlineRows(template, sections), [template, sections]);
   const [selection, setSelection] = useState<RowSelection | null>(null);
+  const copiedCount = useRowClipboard(state => selection && state.boardId === boardId ? state.payload?.rows.length ?? 0 : 0);
   const numberButton = useRef<HTMLButtonElement>(null);
   const actionBarId = useId();
   const deletingRows = useRef(false);
@@ -170,18 +181,49 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     else keys.add(row.key);
     setSelection(keys.size ? { anchor: anchor ? anchor.key : row.key, cursor: row.key, keys } : null);
   };
-  const changeRows = (action: "duplicate" | "delete", keys: ReadonlySet<string>) => {
+  const copyRows = (keys: ReadonlySet<string>, clipboard?: DataTransfer) => {
+    const payload = copyTemplateRows(template, rows, keys);
+    if (!payload.rows.length) return;
+    const copy = selectedRowText(template, rows, keys);
+    useRowClipboard.setState({ boardId, payload, text: copy.text });
+    if (!clipboard) {
+      if (copy.text) void writeTextClipboard(copy).catch(() => {
+        toast.info("Rows copied in Manojalam. Select a row and choose Paste above or Paste below.");
+      });
+      return;
+    }
+    const formats = textClipboardFormats(copy);
+    for (const [type, value] of Object.entries(formats)) clipboard.setData(type, value);
+    try { clipboard.setData(TEMPLATE_ROWS_MIME, JSON.stringify(payload)); }
+    catch { /* The in-app copy and standard text formats are still available. */ }
+  };
+  const changeRows = (action: "duplicate" | "delete" | "before" | "after", keys: ReadonlySet<string>, clipboard?: DataTransfer) => {
     flush();
     const before = useCanvasStore.getState();
     if (!before.hasHydratedBoard || before.board?.id !== boardId || before.board?.accessRole === "viewer") return;
     const first = rows.findIndex(row => keys.has(row.key));
     if (first < 0) return;
     let firstCopy: string | undefined;
-    const next = changeInlineRows(template, draft.current, keys, action, () => {
-      const id = crypto.randomUUID();
-      firstCopy ??= id;
-      return id;
-    });
+    let next: CardSection[];
+    if (action === "before" || action === "after") {
+      const memory = useRowClipboard.getState();
+      const raw = clipboard?.getData(TEMPLATE_ROWS_MIME);
+      // If another app has replaced the clipboard, never paste stale rows.
+      const matches = !clipboard || clipboard.getData("text/plain").replace(/\r\n?/g, "\n") === memory.text;
+      const payload = raw ? parseTemplateRows(raw) : boardId === memory.boardId && matches ? memory.payload : undefined;
+      if (!payload) { toast.info("Select row numbers and choose Copy rows first."); return; }
+      const anchor = action === "before" ? rows[first] : rows.filter(row => keys.has(row.key)).at(-1)!;
+      const result = pasteTemplateRows(template, draft.current, anchor, action, payload, () => crypto.randomUUID());
+      if (!result) { toast.error("Some copied rows don’t match this template. Nothing was inserted."); return; }
+      next = result.sections;
+      firstCopy = result.ids[0];
+    } else {
+      next = changeInlineRows(template, draft.current, keys, action, () => {
+        const id = crypto.randomUUID();
+        firstCopy ??= id;
+        return id;
+      });
+    }
     if (next === draft.current) return;
     // Publish the whole selection once, including selections across sections.
     draft.current = next;
@@ -254,7 +296,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     event.stopPropagation();
     if (event.defaultPrevented || composing.current || event.nativeEvent.isComposing) return;
     const element = event.target as HTMLElement;
-    if (selection && element.closest("[data-select-template-row], [data-template-row-actions]")) {
+    if (selection && element.closest(rowControls)) {
       if (event.key === "Escape") {
         event.preventDefault();
         setSelection(null);
@@ -336,6 +378,18 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     className={"nodrag nopan nowheel w-full min-w-0 cursor-text whitespace-pre-wrap break-words outline-none " + className}
     style={{ fontSize: template.style.fontSize, lineHeight: template.style.lineSpacing, color: template.style.textColor || undefined, fontFamily: template.style.fontFamily || undefined }}
     onKeyDown={keyDown} onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
+    onCopy={event => {
+      if (!selection || !(event.target as Element).closest(rowControls)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      copyRows(selection.keys, event.clipboardData);
+    }}
+    onPaste={event => {
+      if (!selection || !(event.target as Element).closest(rowControls)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      changeRows("after", selection.keys, event.clipboardData);
+    }}
     onKeyDownCapture={rowHistoryKey} onInputCapture={() => repeats.clear()}
     onFocusCapture={event => {
       if (sections.length < 2) return;
@@ -406,7 +460,12 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
         setFocus(entryFocus(inlineRows(template, draft.current), JSON.stringify([section.id, "", ""])));
       }}>Restore removed rows</button>}
     </div>)}
-    {selection && <TemplateRowActions anchor={numberButton} id={actionBarId} count={selection.keys.size}
-      onAction={action => action === "cancel" ? setSelection(null) : changeRows(action, selection.keys)} />}
+    {selection && <TemplateRowActions anchor={numberButton} id={actionBarId} count={selection.keys.size} copiedCount={copiedCount}
+      onAction={action => {
+        if (action === "copy") void copyText(selectedRowText(template, rows, selection.keys));
+        else if (action === "copyRows") copyRows(selection.keys);
+        else if (action === "cancel") setSelection(null);
+        else changeRows(action, selection.keys);
+      }} />}
   </div>;
 }

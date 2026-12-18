@@ -108,10 +108,10 @@ function searchRanges(root: Element, query: string, field?: SearchField): Range[
 }
 
 /** Paint matches without editing rich text, creating undo entries, or saving markup. */
-export function highlightBoardSearch(root: Element, query: string, activeIndex = 0, field?: SearchField, cells?: readonly TableAddress[]): Range[] {
-  const ranges = cells
-    ? selectedCellRoots(root, cells).flatMap(cell => searchRanges(cell, query, field))
-    : searchRanges(root, query, field);
+export function highlightBoardSearch(root: Element, query: string, activeIndex = 0, field?: SearchField, cells?: readonly TableAddress[],
+  findRanges?: (root: Element) => Range[]): Range[] {
+  const find = findRanges ?? ((el: Element) => searchRanges(el, query, field));
+  const ranges = cells ? selectedCellRoots(root, cells).flatMap(find) : find(root);
   if (typeof Highlight !== "undefined" && CSS.highlights) {
     if (!document.getElementById("board-search-highlight-style")) {
       // Runtime rule avoids older CSS build parsers dropping the Highlight API selector.
@@ -138,6 +138,7 @@ export function observeBoardSearch(
   onRefresh: (ranges: Range[]) => void,
   field?: SearchField,
   cells?: readonly TableAddress[],
+  findRanges?: (root: Element) => Range[],
 ): () => void {
   let frame = 0;
   let stopped = false;
@@ -146,7 +147,7 @@ export function observeBoardSearch(
     if (stopped) return;
     const target = container.querySelector(selector);
     if (!target) { clearBoardSearchHighlight(); return; }
-    onRefresh(highlightBoardSearch(target, query, activeIndex, field, cells));
+    onRefresh(highlightBoardSearch(target, query, activeIndex, field, cells, findRanges));
   };
   const observer = new MutationObserver(() => {
     if (!frame) frame = requestAnimationFrame(refresh);
