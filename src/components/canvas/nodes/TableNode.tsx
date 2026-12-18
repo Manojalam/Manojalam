@@ -513,6 +513,11 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
         const rich = source.rowId === TABLE_HEADER ? source.columnId === TABLE_LABEL ? table.labelHeaderRichText : sourceColumn?.richText : source.columnId === TABLE_LABEL ? sourceRow?.labelRichText : sourceRow?.richCells?.[source.columnId];
         const activeTextCell = selected && !multipleCells && propertiesTab === "text" && selection?.start.rowId === source.rowId && selection?.start.columnId === source.columnId;
         const cellEditing = !wholeTable && ((!card && activeTextCell) || editingCell === `${source.rowId}:${source.columnId}`);
+        // A separate note can acquire a link through Find and Replace. Give it
+        // its own rich editor so the template above it stays in reading mode.
+        const textKey = `${source.rowId}:${source.columnId}` + (card ? ":note" : "");
+        const textEditing = card ? !wholeTable && editingCell === textKey : cellEditing;
+        const linkedNote = card && (textEditing || (!!text && rich && /<a\b/i.test(rich)));
         if (!text && !card && (index || (merge && addresses.slice(1).some(item => {
           const source = table.rows.find(row => row.id === item.rowId);
           const offset = table.columns.findIndex(column => column.id === item.columnId);
@@ -553,11 +558,12 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
                 onBlur={() => setEditingCell(active => active === `${source.rowId}:${source.columnId}` ? null : active)} />}
             </div>;
           })()}
-          {!card ? <div role="group" tabIndex={editable ? 0 : undefined} data-row={source.rowId} data-column={source.columnId} aria-label={label} style={objectTextDefaults(data)} className={`nodrag nopan min-h-10 px-2 py-2 outline-none [&_p]:m-0 ${OBJECT_TEXT_DEFAULTS_CLASS}`}
-            onFocus={event => { if (event.target === event.currentTarget && editable) { selectCell(address); setEditingCell(`${source.rowId}:${source.columnId}`); } }}
-            onPointerDownCapture={event => { if (!editable || (event.target as HTMLElement).closest("a[href], [contenteditable=true], [data-universal-text-tools]")) return; selectCell(address); setEditFocusPoint({ clientX: event.clientX, clientY: event.clientY }); setEditingCell(`${source.rowId}:${source.columnId}`); }}
-            onDoubleClick={event => { if (!editable || (event.target as HTMLElement).closest("[data-universal-text-tools]")) return; event.stopPropagation(); setEditFocusPoint(textEntryPoint(event)); setEditingCell(`${source.rowId}:${source.columnId}`); }}>
-            <RichTextEditor tableCellText blockAlign={source.rowId === TABLE_HEADER ? sourceColumn?.textAlign : sourceRow?.cellAlign?.[source.columnId]} nodeId={cellEditing ? id : undefined} initialFocusPoint={editFocusPoint} editable={editable && cellEditing} initialContent={rich && richTextToPlainText(rich) === text ? rich : plainTextToRichText(text)} onBlur={() => { setEditingCell(active => active === `${source.rowId}:${source.columnId}` ? null : active); editingHistory.current = false; }} onChange={html => {
+          {card && !!text && editable && selected && cellEditing && <button type="button" data-export-ignore className="nodrag nopan mx-2 rounded px-2 py-1 text-xs text-muted-foreground hover:text-destructive" onPointerDown={event => event.preventDefault()} onClick={() => { editingHistory.current = false; updateText(source, ""); editingHistory.current = false; }}>Remove extra text</button>}
+          {!card || linkedNote ? <div role="group" tabIndex={editable ? 0 : undefined} data-row={source.rowId} data-column={source.columnId} aria-label={label} style={objectTextDefaults(data)} className={`nodrag nopan min-h-10 px-2 py-2 outline-none [&_p]:m-0 ${OBJECT_TEXT_DEFAULTS_CLASS}`}
+            onFocus={event => { if (event.target === event.currentTarget && editable) { selectCell(address); setEditingCell(textKey); } }}
+            onPointerDownCapture={event => { if (!editable || (event.target as HTMLElement).closest("a[href], [contenteditable=true], [data-universal-text-tools]")) return; selectCell(address); setEditFocusPoint({ clientX: event.clientX, clientY: event.clientY }); setEditingCell(textKey); }}
+            onDoubleClick={event => { if (!editable || (event.target as HTMLElement).closest("[data-universal-text-tools]")) return; event.stopPropagation(); setEditFocusPoint(textEntryPoint(event)); setEditingCell(textKey); }}>
+            <RichTextEditor tableCellText blockAlign={source.rowId === TABLE_HEADER ? sourceColumn?.textAlign : sourceRow?.cellAlign?.[source.columnId]} nodeId={textEditing ? id : undefined} initialFocusPoint={editFocusPoint} editable={editable && textEditing} initialContent={rich && richTextToPlainText(rich) === text ? rich : plainTextToRichText(text)} onBlur={() => { setEditingCell(active => active === textKey ? null : active); editingHistory.current = false; }} onChange={html => {
               const next = current(); const target = next.rows.find(row => row.id === source.rowId);
               const index = next.columns.findIndex(column => column.id === source.columnId);
               if (source.rowId === TABLE_HEADER && source.columnId === TABLE_LABEL) { next.labelHeader = richTextToPlainText(html); next.labelHeaderRichText = html; }
@@ -568,7 +574,6 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
               write(next, !editingHistory.current); editingHistory.current = true;
             }} />
           </div> : !!text && <div>
-            {editable && selected && cellEditing && <button type="button" data-export-ignore className="nodrag nopan mx-2 rounded px-2 py-1 text-xs text-muted-foreground hover:text-destructive" onPointerDown={event => event.preventDefault()} onClick={() => { editingHistory.current = false; updateText(source, ""); editingHistory.current = false; }}>Remove extra text</button>}
             <TableInput style={{ textIndent: `${Number(data.firstLineIndent) || 0}em`, paddingLeft: `calc(0.5rem + ${Number(data.paragraphIndent) || 0}em)`, backgroundColor: typeof data.textHighlightColor === "string" ? data.textHighlightColor : undefined }} aria-label={label} data-row={source.rowId} data-column={source.columnId} value={text} readOnly={!editable}
             onFocus={() => { setEditingCell(null); selectCell(address, false, false); }} onBlur={() => { editingHistory.current = false; }} onChange={event => updateText(source, event.target.value)}
             onPaste={event => { if (!editable || source.rowId === TABLE_HEADER || source.columnId === TABLE_LABEL) return; const text = event.clipboardData.getData("text/plain"); if (!text.includes("\t")) return; event.preventDefault(); write(pasteTableCells(current(), table.rows.findIndex(row => row.id === source.rowId), columnIndex, parseTablePaste(text))); }} />

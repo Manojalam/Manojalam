@@ -363,6 +363,8 @@ export interface CardRowRepeat {
   newLine?: boolean;
   id: string;
   rowId: string;
+  /** Placement beside a different template row. rowId still defines the fields. */
+  anchorRowId?: string;
   position?: "before" | "after";
   values: CardFieldValues;
 }

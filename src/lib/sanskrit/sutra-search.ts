@@ -1,5 +1,15 @@
 export interface SutraEntry { number: string; text: string; roman: string }
 
+// Share the catalog between inline lookup and Find and Replace. Only load it
+// when requested, and allow a failed request to be retried.
+let catalog: Promise<SutraEntry[]> | undefined;
+export function loadSutraCatalog() {
+  return catalog ??= fetch("/sanskrit/sutras.json").then(async response => {
+    if (!response.ok) throw new Error("Sūtra lookup unavailable");
+    return (await response.json()).data as SutraEntry[];
+  }).catch(error => { catalog = undefined; throw error; });
+}
+
 export function normalizeSutraQuery(value: string): string {
   return value.normalize("NFC").replace(/[०-९]/g, digit => String(digit.charCodeAt(0) - 0x966))
     .normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[\u200c\u200d]/g, "").trim();

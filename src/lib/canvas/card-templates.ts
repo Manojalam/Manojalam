@@ -106,19 +106,22 @@ export function safeCardLink(href: string | undefined): string | undefined {
   } catch { return undefined; }
 }
 
-/** Insert beside either the original row or one of its copies without parent dependencies. */
-export function insertCardRowRepeat(repeats: CardRowRepeat[], rowId: string, anchorId: string, side: "before" | "after", id: string, values: CardFieldValues = {}): CardRowRepeat[] {
-  const group = repeats.filter(repeat => repeat.rowId === rowId);
-  const anchor = anchorId ? group.findIndex(repeat => repeat.id === anchorId) : -1;
-  if (anchorId && anchor < 0) return repeats;
-  const position = anchor >= 0 ? group[anchor].position ?? "after" : side;
-  const sameSide = group.filter(repeat => (repeat.position ?? "after") === position);
-  const index = anchor >= 0 ? sameSide.findIndex(repeat => repeat.id === anchorId) + (side === "after" ? 1 : 0)
-    : side === "before" ? sameSide.length : 0;
-  sameSide.splice(index, 0, { id, rowId, position, newLine: true, values: structuredClone(values) });
-  const otherSide = group.filter(repeat => (repeat.position ?? "after") !== position);
-  return [...repeats.filter(repeat => repeat.rowId !== rowId),
-    ...(position === "before" ? [...sameSide, ...otherSide] : [...otherSide, ...sameSide])];
+/** A pasted step can keep its own design anywhere in the section. Anchor to
+ * the original slot so deleting a neighbouring repeat never moves this one. */
+export function insertCardRowRepeat(repeats: CardRowRepeat[], rowId: string, anchorId: string, side: "before" | "after",
+  id: string, values: CardFieldValues = {}, targetRowId = rowId): CardRowRepeat[] {
+  const index = anchorId ? repeats.findIndex(repeat => repeat.id === anchorId) : -1;
+  if (anchorId && index < 0) return repeats;
+  const anchor = repeats[index];
+  const slot = anchor?.anchorRowId ?? anchor?.rowId ?? targetRowId;
+  const position = anchor ? anchor.position ?? "after" : side;
+  const next = [...repeats];
+  // Before the base row means after its preceding copies. After means first
+  // among following copies. Within a group the array preserves paste order.
+  const at = anchor ? index + (side === "after" ? 1 : 0) : side === "before" ? next.length : 0;
+  next.splice(at, 0, { id, rowId, ...(slot !== rowId ? { anchorRowId: slot } : {}),
+    position, newLine: true, values: structuredClone(values) });
+  return next;
 }
 
 /** A block of copies can have a different insertion point from the row supplying the answers. */
@@ -181,11 +184,27 @@ export function expandedCardRows(template: BoardCardTemplate, values: CardFieldV
     values = linked.values;
     repeats = linked.rowRepeats ?? [];
   }
+  const definitions = new Map(template.rows.map((row, index) => [row.id, { row, rowNumber: index + 1 }]));
+  const deleted = new Set(deletedRowIds);
+  const groups = new Map<string, { before: CardRowRepeat[]; after: CardRowRepeat[] }>();
+  const counts = new Map<string, number>();
+  for (const copy of repeats) {
+    if (deleted.has(copy.id) || !definitions.has(copy.rowId)) continue;
+    const slot = copy.anchorRowId && definitions.has(copy.anchorRowId) ? copy.anchorRowId : copy.rowId;
+    const group = groups.get(slot) ?? { before: [], after: [] };
+    group[copy.position === "before" ? "before" : "after"].push(copy);
+    groups.set(slot, group);
+  }
+  const expand = (copy: CardRowRepeat) => {
+    const copyNumber = (counts.get(copy.rowId) ?? 0) + 1;
+    counts.set(copy.rowId, copyNumber);
+    return { ...definitions.get(copy.rowId)!, values: copy.values, repeatId: copy.id, copyNumber, newLine: copy.newLine === true };
+  };
   return template.rows.flatMap((row, index) => {
-    const copies = repeats.filter(repeat => repeat.rowId === row.id && !deletedRowIds.includes(repeat.id));
-    const ordered = [...copies.filter(repeat => repeat.position === "before"), ...copies.filter(repeat => repeat.position !== "before")];
-    const entries = ordered.map((repeat, copy) => ({ row, rowNumber: index + 1, values: repeat.values, repeatId: repeat.id, copyNumber: copy + 1, newLine: repeat.newLine === true }));
-    if (!deletedRowIds.includes(row.id)) entries.splice(copies.filter(repeat => repeat.position === "before").length, 0, { row, rowNumber: index + 1, values, repeatId: "", copyNumber: 0, newLine: false });
+    const group = groups.get(row.id);
+    const entries = group?.before.map(expand) ?? [];
+    if (!deleted.has(row.id)) entries.push({ row, rowNumber: index + 1, values, repeatId: "", copyNumber: 0, newLine: false });
+    if (group) for (const copy of group.after) entries.push(expand(copy));
     return entries;
   });
 }
@@ -255,7 +274,13 @@ export function renderCardTemplate(template: BoardCardTemplate, values: CardFiel
 export function cardSections(data: Record<string, unknown>): CardSection[] {
   const sections = Array.isArray(data.cardSections) ? data.cardSections.filter(section => section && typeof section.id === "string" && section.values && typeof section.values === "object") : [];
   if (sections.length) return sections.map(section => ({ id: section.id, ...(Array.isArray(section.deletedRowIds) ? { deletedRowIds: section.deletedRowIds.filter((id: unknown) => typeof id === "string") } : {}), ...(section.editedText && typeof section.editedText.html === "string" && typeof section.editedText.baseline === "string" ? { editedText: structuredClone(section.editedText) } : {}), values: structuredClone(section.values), extraRows: Array.isArray(section.extraRows) ? section.extraRows.filter((row: unknown) => typeof row === "string") : [],
-    ...(Array.isArray(section.rowRepeats) ? { rowRepeats: section.rowRepeats.flatMap((repeat: CardRowRepeat) => repeat && typeof repeat.id === "string" && typeof repeat.rowId === "string" && repeat.values && typeof repeat.values === "object" && !Array.isArray(repeat.values) ? [{ id: repeat.id, rowId: repeat.rowId, ...(typeof repeat.newLine === "boolean" ? { newLine: repeat.newLine } : {}), ...(repeat.position === "before" || repeat.position === "after" ? { position: repeat.position } : {}), values: structuredClone(repeat.values) }] : []) } : {}),
+    ...(Array.isArray(section.rowRepeats) ? { rowRepeats: section.rowRepeats.flatMap((repeat: CardRowRepeat) => repeat && typeof repeat.id === "string" && typeof repeat.rowId === "string" && repeat.values && typeof repeat.values === "object" && !Array.isArray(repeat.values) ? [{
+      id: repeat.id, rowId: repeat.rowId,
+      ...(typeof repeat.anchorRowId === "string" ? { anchorRowId: repeat.anchorRowId } : {}),
+      ...(typeof repeat.newLine === "boolean" ? { newLine: repeat.newLine } : {}),
+      ...(repeat.position === "before" || repeat.position === "after" ? { position: repeat.position } : {}),
+      values: structuredClone(repeat.values),
+    }] : []) } : {}),
   }));
   return [{ id: "first", values: structuredClone((data.cardFieldValues ?? {}) as CardFieldValues), extraRows: Array.isArray(data.cardExtraRows) ? data.cardExtraRows.filter((row: unknown) => typeof row === "string") : [] }];
 }

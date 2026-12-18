@@ -819,6 +819,7 @@ function VidyaCanvasInner({
         cells?: readonly TableAddress[];
         query?: string;
         occurrence?: number;
+        findRanges?: (root: Element) => Range[];
       }>).detail;
       const nodeIds = detail?.nodeIds;
       const state = useCanvasStore.getState();
@@ -857,7 +858,7 @@ function VidyaCanvasInner({
             await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
             if (generation !== searchGeneration) return;
             const element = document.querySelector(selector);
-            const ranges = element ? highlightBoardSearch(element, detail.query ?? "", detail.occurrence ?? 0, detail.field, detail.cells) : [];
+            const ranges = element ? highlightBoardSearch(element, detail.query ?? "", detail.occurrence ?? 0, detail.field, detail.cells, detail.findRanges) : [];
             if (!element || !ranges.length) {
               // A node can disappear between the initial DOM check and this frame.
               if (!revealed) { revealed = true; await setCenter(x + 150, y + 75, { zoom: 1 }); }
@@ -872,7 +873,7 @@ function VidyaCanvasInner({
             };
             report(ranges);
             const container = element.closest(".react-flow__nodes");
-            if (container) stopWatching = observeBoardSearch(container, selector, detail.query ?? "", occurrence, report, detail.field, detail.cells);
+            if (container) stopWatching = observeBoardSearch(container, selector, detail.query ?? "", occurrence, report, detail.field, detail.cells, detail.findRanges);
             const rect = ranges[occurrence].getBoundingClientRect();
             const canvas = element.closest(".react-flow")?.getBoundingClientRect();
             const toolbar = document.querySelector('[aria-label="Board match navigation"]')?.getBoundingClientRect();
@@ -887,7 +888,7 @@ function VidyaCanvasInner({
             if (generation !== searchGeneration) return;
             // Centering can cause an editor to remount: repaint against the final DOM.
             const current = document.querySelector(selector);
-            if (current) report(highlightBoardSearch(current, detail.query ?? "", occurrence, detail.field, detail.cells));
+            if (current) report(highlightBoardSearch(current, detail.query ?? "", occurrence, detail.field, detail.cells, detail.findRanges));
             return;
           }
         })();
@@ -1943,8 +1944,11 @@ function VidyaCanvasInner({
       const field = element?.closest<HTMLElement>("[data-object-text-field]")?.dataset.objectTextField ?? (objectField?.nodeId === node.id ? objectField.field : undefined);
       return { node, cell, field };
     };
+    const isRowClipboard = () =>
+      document.activeElement?.closest('[data-select-template-row][aria-pressed="true"], [data-template-row-actions]');
     const copyTemplate = (event: ClipboardEvent) => {
-      if (useUIStore.getState().presentationMode || !event.clipboardData) return;
+      if (event.defaultPrevented || useUIStore.getState().presentationMode || !event.clipboardData) return;
+      if (isRowClipboard()) return;
       const target = templateTarget(event);
       if (!target) return;
       const content = copyTemplateContent(target.node, useCanvasStore.getState().settings.cardTemplates ?? [], target.cell, target.field);
@@ -1962,7 +1966,7 @@ function VidyaCanvasInner({
       event.preventDefault(); event.stopImmediatePropagation();
     };
     const pasteTemplate = (event: ClipboardEvent) => {
-      if (!canEdit || useUIStore.getState().presentationMode || !event.clipboardData) return;
+      if (!canEdit || event.defaultPrevented || isRowClipboard() || useUIStore.getState().presentationMode || !event.clipboardData) return;
       const content = parseTemplateClipboard(event.clipboardData.getData(TEMPLATE_CLIPBOARD_MIME));
       const target = templateTarget(event);
       if (!content) return;
@@ -1985,6 +1989,7 @@ function VidyaCanvasInner({
       toast.success("Pasted template and values.");
     };
     const handleCopy = (event: ClipboardEvent) => {
+      if (event.defaultPrevented || window.getSelection()?.toString()) return;
       if (useUIStore.getState().presentationMode) return;
       if (!shouldHandleCanvasClipboard(event.target, document.activeElement)) return;
       const store = useCanvasStore.getState();
@@ -2015,7 +2020,7 @@ function VidyaCanvasInner({
     // Capture image paste before a node's text editor can consume or ignore it.
     // Ordinary text and sidebar fields retain their own native paste behavior.
     const pasteImages = (event: ClipboardEvent) => {
-      if (!canEdit || event.defaultPrevented || useUIStore.getState().presentationMode) return;
+      if (!canEdit || event.defaultPrevented || isRowClipboard() || useUIStore.getState().presentationMode) return;
       const clipboard = event.clipboardData;
       if (!clipboard || clipboard.getData(MANOJALAM_NODES_MIME) || clipboard.getData(TEMPLATE_CLIPBOARD_MIME)) return;
       const element = event.target instanceof Element ? event.target : document.activeElement;
@@ -2041,7 +2046,7 @@ function VidyaCanvasInner({
     };
 
     const handlePaste = (event: ClipboardEvent) => {
-      if (!canEdit) return;
+      if (!canEdit || event.defaultPrevented || isRowClipboard()) return;
       if (useUIStore.getState().presentationMode) return;
       const clipboard = event.clipboardData;
       if (!clipboard) return;

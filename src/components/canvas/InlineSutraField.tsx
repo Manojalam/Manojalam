@@ -2,12 +2,13 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Plus, Search, Trash2, X } from "lucide-react";
+import { ArrowLeft, Copy, Plus, Search, Trash2, X } from "lucide-react";
+import { copyText } from "./CopyTextButton";
 import type { CardFieldValues, CardTemplateField } from "@/lib/types";
 import { editSutraItem, insertAfterSutra, readSutraItems, sutraDisplayValue, type SutraItem } from "@/lib/canvas/append-sutra-field";
 import { colorSwatchHex } from "@/lib/canvas/custom-colors";
 import { templateValueText } from "@/lib/canvas/template-value-html";
-import { searchSutras, type SutraEntry } from "@/lib/sanskrit/sutra-search";
+import { loadSutraCatalog, searchSutras, type SutraEntry } from "@/lib/sanskrit/sutra-search";
 import { loadSourceSutraMeanings, SUTRA_MEANING_LABEL } from "@/lib/sanskrit/sutra-meanings";
 import { useUIStore } from "@/store/ui-store";
 
@@ -20,16 +21,7 @@ type Props = {
   autoFocus?: boolean;
 };
 
-// Rows mount and unmount as the user moves through the template. Fetch only when
-// the picker opens, share the catalog, and allow a failed request to be retried.
-let catalog: Promise<SutraEntry[]> | undefined;
 let definitions: Promise<Record<string, string>> | undefined;
-function loadCatalog() {
-  return catalog ??= fetch("/sanskrit/sutras.json").then(async response => {
-    if (!response.ok) throw new Error("Sūtra lookup unavailable");
-    return (await response.json()).data as SutraEntry[];
-  }).catch(error => { catalog = undefined; throw error; });
-}
 
 type PickerTarget = { mode: "edit" | "add"; position: number };
 
@@ -192,7 +184,7 @@ function SutraPicker({ root, field, value, target, items, limit, delimiter, onCh
   }, [root, onClose]);
   useEffect(() => {
     let active = true;
-    loadCatalog().then(data => { if (active) setEntries(data); }, () => { if (active) setCatalogError(true); });
+    loadSutraCatalog().then(data => { if (active) setEntries(data); }, () => { if (active) setCatalogError(true); });
     return () => { active = false; };
   }, [attempt]);
   useEffect(() => {
@@ -258,6 +250,10 @@ function SutraPicker({ root, field, value, target, items, limit, delimiter, onCh
     <div className="flex items-center gap-2">
       <button type="button" aria-label="Previous field" aria-keyshortcuts="Shift+Tab" title="Previous field (Shift+Tab)" className="rounded p-1 hover:bg-muted" onClick={previous}><ArrowLeft className="size-4" /></button>
       <strong className="min-w-0 flex-1 truncate">{selected ? `Edit ${selected.text}` : target.position < items.length ? `Insert after ${items[target.position - 1]?.text}` : `Add · ${label}`}</strong>
+      {selected && <button type="button" aria-label="Copy sūtra text" title="Copy sūtra text with link" className="rounded p-1 hover:bg-muted"
+        onMouseDown={event => event.preventDefault()} onClick={() => void copyText({ text: selected.text, richText: selected.labelHtml })}>
+        <Copy className="size-4" />
+      </button>}
       <button type="button" aria-label="Close lookup" className="rounded p-1 hover:bg-muted" onClick={() => { onClose(); onReturn(); }}><X className="size-4" /></button>
     </div>
     <input ref={input} role="combobox" aria-autocomplete="list" aria-controls={listId} aria-expanded={!!results.length}
