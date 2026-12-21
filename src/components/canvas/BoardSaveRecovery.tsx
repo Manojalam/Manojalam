@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useCanvasStore } from "@/store/canvas-store";
 import { backupKey, readBoardBackup, saveErrorMessage, type BoardBackup } from "@/lib/storage/board-backup";
-import { createBoardFromContent, getBoard, getRecoveryUserId } from "@/lib/storage/board-store";
+import { createBoardFromContent, getBoard } from "@/lib/storage/board-store";
 import { downloadJson } from "@/lib/export";
 import type { BoardContent, VidyaBoard } from "@/lib/types";
 import { BOARD_CONTENT_VERSION } from "@/lib/config";
@@ -23,26 +23,36 @@ export function BoardSaveRecovery() {
   const status = useCanvasStore(s => s.saveStatus);
   const conflict = useCanvasStore(s => s.saveConflict);
   const backupStatus = useCanvasStore(s => s.backupStatus);
-  const [recovery, setRecovery] = useState<BoardBackup | null>(null);
+  const recoveryUserId = useCanvasStore(s => s.recoveryUserId);
+  const [lookup, setLookup] = useState<{
+    boardId: string; userId: string | null; backup: BoardBackup | null; failed: boolean;
+  } | null>(null);
   const [action, setAction] = useState<"copy" | "cloud" | null>(null);
   const actionRef = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [savedCopy, setSavedCopy] = useState<Pick<VidyaBoard, "id" | "storageMode"> | null>(null);
   const needsRecovery = status === "error" || conflict;
-  if (recovery && (!needsRecovery || recovery.board.id !== boardId)) setRecovery(null);
+  if (lookup && (!needsRecovery || lookup.boardId !== boardId || lookup.userId !== recoveryUserId)) setLookup(null);
+  const recovery = lookup?.backup?.pending ? lookup.backup : null;
   useEffect(() => {
     // Healthy autosave status changes do not need to deserialize a full board
     // from IndexedDB just to discard it. Read recovery data only for a problem.
     if (!boardId || !needsRecovery) return;
     let active = true;
-    void getRecoveryUserId().then(user => readBoardBackup(backupKey(user, boardId))).then(backup => {
-      if (active) setRecovery(backup?.pending ? backup : null);
-    }).catch(error => {
-      if (active) useCanvasStore.setState({ backupStatus: "error", saveError: `Cannot read local recovery: ${saveErrorMessage(error)}` });
-    });
+    const readRecovery = async () => {
+      try {
+        const backup = await readBoardBackup(backupKey(recoveryUserId, boardId));
+        if (active) setLookup({ boardId, userId: recoveryUserId, backup, failed: false });
+      } catch {
+        // Reading the optional download must never replace the original save
+        // error or change the result of the local write.
+        if (active) setLookup({ boardId, userId: recoveryUserId, backup: null, failed: true });
+      }
+    };
+    void readRecovery();
     return () => { active = false; };
-  }, [boardId, needsRecovery, backupStatus]);
+  }, [boardId, recoveryUserId, needsRecovery, backupStatus]);
   const currentBackup = () => {
     try {
       const snapshot = currentBoardSnapshot();
@@ -99,7 +109,9 @@ export function BoardSaveRecovery() {
     </>}
     {error && <span className="break-words">{status === "saved" ? "Backup warning" : "Save failed"}: {error}</span>}
     {(status === "error" || error || conflict) && <>
-      <span>{backupStatus === "saved" ? "A recovery copy is saved on this device." : "Local backup is not confirmed. Download a backup before leaving."}</span>
+      <span>{lookup?.failed
+        ? "Could not read the local backup. Download the current board before leaving."
+        : backupStatus === "saved" && (!lookup || lookup.backup) ? "A recovery copy is saved on this device." : "Local backup is not confirmed. Download the current board before leaving."}</span>
       {conflict && !readOnly ? <>
         <span>Saving to the original board is paused. Save your draft as a separate board to keep both versions.</span>
         <button className="underline disabled:opacity-50" disabled={action !== null} onClick={() => void saveSeparateBoard()}>

@@ -6,7 +6,6 @@ import { clearBoardSearchHighlight, highlightBoardSearch, observeBoardSearch, ty
 import { backupKey, writeBoardBackup, acknowledgeBoardBackup, saveErrorMessage, type BoardBackup } from "@/lib/storage/board-backup";
 import { BoardBackupQueue } from "@/lib/storage/board-backup-queue";
 import { pendingTemplateEdits } from "@/lib/canvas/text-editing-session";
-import { getRecoveryUserId } from "@/lib/storage/board-store";
 
 import { imageNotePairs, reflowImageNoteRows } from "@/lib/canvas/image-note-pairs";
 import { attachDroppedImage } from "@/lib/canvas/attach-dropped-image";
@@ -537,9 +536,10 @@ function VidyaCanvasInner({
   const preserveBackup = useCallback((snapshot: ReturnType<typeof useCanvasStore.getState>) => {
     const edit = backupEditRef.current;
     const job = backupQueueRef.current.enqueue(snapshot, async () => {
-      const userId = await getRecoveryUserId();
+      // Looking up the session here can trigger a token refresh precisely
+      // when the network is unavailable. Keep this write local to the editor.
       const board = snapshot.board!;
-      const backup = await writeBoardBackup(backupKey(userId, board.id), {
+      const backup = await writeBoardBackup(backupKey(snapshot.recoveryUserId, board.id), {
         ...board,
         content: { version: BOARD_CONTENT_VERSION, nodes: snapshot.nodes, edges: snapshot.edges,
           relationships: snapshot.relationships, relationshipFans: snapshot.relationshipFans,

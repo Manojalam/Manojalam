@@ -74,7 +74,7 @@ export function useBoardRealtime(boardId: string) {
             if (!active || latest.board?.id !== boardId || latest.saveStatus !== "saved" || latest.saveConflict
               || latest.saveBaseUpdatedAt !== state.saveBaseUpdatedAt
               || lastRemoteUpdateRef.current !== row.updated_at) return;
-            state.setBoard(nextBoard);
+            state.setBoard(nextBoard, latest.recoveryUserId);
             useCanvasStore.getState().pushHistory();
             toast.info("Loaded the board saved by another tab or device.");
           }

@@ -14,7 +14,7 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { create } = await import("zustand");
 const useCanvasStore = create(() => ({
-  board: { id: "board-a", accessRole: "owner" }, saveStatus: "saved", saveError: null,
+  board: { id: "board-a", accessRole: "editor", userId: "owner" }, recoveryUserId: "user", saveStatus: "saved", saveError: null,
   saveConflict: false, backupStatus: "idle",
 }));
 let identityReads = 0;
@@ -35,7 +35,7 @@ new Function("require", "exports", code)(name => {
     },
     saveErrorMessage: error => error.message,
   };
-  if (name === "@/lib/storage/board-store") return { getRecoveryUserId: async () => { identityReads++; return "user"; } };
+  if (name === "@/lib/storage/board-store") return { getRecoveryUserId: async () => { identityReads++; throw new TypeError("Failed to fetch"); } };
   if (name === "@/lib/export") return { downloadJson() {} };
   if (name === "@/lib/config") return { BOARD_CONTENT_VERSION: 1 };
   return require(name);
@@ -61,7 +61,8 @@ try {
   assert.equal(document.querySelector('[role="alert"]'), null);
 
   await update({ saveStatus: "error", saveError: "Network unavailable" });
-  assert.deepEqual(backupReads, ["user:board-a"], "a real save error still reads its recovery copy");
+  assert.deepEqual(backupReads, ["user:board-a"], "a shared board reads the editor's own recovery copy");
+  assert.equal(identityReads, 0, "an offline recovery lookup must not need a token refresh");
   assert.match(document.body.textContent, /Unsynced local backup/);
   assert.match(document.body.textContent, /Download local backup/);
   await update({ backupStatus: "pending" });
@@ -86,6 +87,29 @@ try {
   await React.act(async () => { oldRead.reject(new Error("Old board read failed")); });
   assert.equal(useCanvasStore.getState().saveError, null, "a late failure from an old board cannot damage the new board's status");
   assert.equal(document.querySelector('[role="alert"]'), null);
+
+  pendingRead = deferred();
+  await update({ saveStatus: "error", saveError: "Original save error", backupStatus: "saved" });
+  const readCount = backupReads.length;
+  await React.act(async () => { pendingRead.reject(new Error("IndexedDB unavailable")); });
+  assert.equal(useCanvasStore.getState().saveError, "Original save error");
+  assert.equal(useCanvasStore.getState().backupStatus, "saved", "lookup errors cannot rewrite the earlier write result");
+  assert.match(document.body.textContent, /Original save error/);
+  assert.match(document.body.textContent, /Could not read the local backup/);
+  assert.doesNotMatch(document.body.textContent, /copy is saved|copy is preserved|Download local backup/);
+  assert.equal(backupReads.length, readCount, "a failed read must not trigger another lookup by changing the write status");
+  await update({ saveStatus: "saved", saveError: null });
+  assert.equal(document.querySelector('[role="alert"]'), null);
+
+  pendingRead = deferred();
+  await update({ saveStatus: "error", saveError: "Offline", backupStatus: "saved" });
+  await React.act(async () => { pendingRead.resolve(null); });
+  assert.match(document.body.textContent, /Local backup is not confirmed/);
+  assert.doesNotMatch(document.body.textContent, /copy is saved|Download local backup/);
+  pendingRead = null;
+  await update({ recoveryUserId: "other-user" });
+  assert.equal(backupReads.at(-1), "other-user:board-b");
+  assert.equal(identityReads, 0);
   console.log(`PASS: 20 healthy autosave transitions caused 0 recovery reads; save failures/conflicts still load and refresh backups; resolved and old-board requests stay cancelled (${backupReads.length} expected problem reads).`);
 } finally {
   await React.act(async () => { root.unmount(); });

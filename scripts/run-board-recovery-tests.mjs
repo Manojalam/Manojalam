@@ -12,7 +12,19 @@ function loadRecovery() {
   new Function("exports", code)(exports);
   return exports;
 }
-const { canRetryBoardBackup } = loadRecovery();
+const { backupKey, canRetryBoardBackup, saveErrorMessage } = loadRecovery();
+
+assert.equal(backupKey(null, "guest-example"), "guest:guest-example");
+assert.equal(backupKey("editor", "cloud-board"), "editor:cloud-board");
+assert.throws(() => backupKey(null, "cloud-board"), /Sign in/, "never put private data under the guest account");
+for (const error of [
+  new TypeError("Failed to fetch"),
+  { code: "57014" },
+  { code: "PT409", message: "Your local recovery copy is preserved." },
+  { code: "40001", message: "Your local recovery copy is preserved." },
+]) {
+  assert.doesNotMatch(saveErrorMessage(error), /preserved|copy is saved/, "a server response cannot verify a device backup");
+}
 
 const cloud = { id: "cloud-board", storageMode: "supabase", updatedAt: "2026-12-07T12:00:00.123456+00:00" };
 assert.equal(canRetryBoardBackup({ baseUpdatedAt: cloud.updatedAt }, cloud), true,

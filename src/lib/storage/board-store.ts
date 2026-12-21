@@ -92,7 +92,7 @@ function rememberRejectedSave(id: string, pending: PendingBoardSave): void {
 }
 
 function boardRevisionConflict(): Error & { code: string } {
-  return Object.assign(new Error("The cloud board changed since it was loaded. Your local recovery copy is preserved."), { code: "PT409" });
+  return Object.assign(new Error("The cloud board changed since it was loaded."), { code: "PT409" });
 }
 export function getBoardSaveBaseline(id: string): VidyaBoard | undefined {
   return saveBaselines.get(id);
@@ -529,7 +529,7 @@ async function submitPendingBoardSave(id: string, pending: PendingBoardSave): Pr
     console.warn("Board save failed", { operation: "save_board_parts", mutationId, bytes,
       changedObjects: request.changed_parts.length, elapsedMs: Math.round(performance.now() - started),
       online: typeof navigator === "undefined" ? undefined : navigator.onLine, code });
-    if (code === "PGRST202") throw new Error("The board-parts database migration is not installed. Your local recovery copy is preserved.");
+    if (code === "PGRST202") throw new Error("The board-parts database migration is not installed.");
     throw error;
   }
 }

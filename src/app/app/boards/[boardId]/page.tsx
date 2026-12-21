@@ -81,7 +81,7 @@ export default function BoardEditorPage() {
           // Recover before mounting the editor: its viewport/layout updates must
           // not overwrite a pending draft with the older cloud version.
           const recovered = backup?.pending && board.accessRole !== "viewer" ? backup : null;
-          setBoard(recovered ? { ...board, title: recovered.board.title, content: recovered.board.content } : board);
+          setBoard(recovered ? { ...board, title: recovered.board.title, content: recovered.board.content } : board, user);
           pushHistory();
           if (recovered) {
             const safeToRetry = canRetryBoardBackup(recovered, board);
@@ -103,7 +103,7 @@ export default function BoardEditorPage() {
         if (!active) return;
         if (backup) {
           // A possibly older offline copy must not overwrite newer cloud work.
-          setBoard({ ...backup.board, accessRole: "viewer" });
+          setBoard({ ...backup.board, accessRole: "viewer" }, user);
           pushHistory();
           useCanvasStore.setState({ saveStatus: "error", saveError: `Cloud board could not be loaded: ${saveErrorMessage(error)}`, backupStatus: "saved", hasUserChangedBoard: false });
         } else { setLoadError(saveErrorMessage(error)); setNotFound(true); }
