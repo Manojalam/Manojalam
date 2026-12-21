@@ -61,7 +61,7 @@ function identifyLegacyExtraRows(body: HTMLElement, before: HTMLElement, after: 
 }
 
 /** Refresh changed template values without replacing surrounding hand-edited text. */
-export function refreshEditedTemplate(html: string, baseline: string, generated: string, constantFieldIds: ReadonlySet<string> = new Set(), legacyExtras?: string[]): string {
+export function refreshEditedTemplate(html: string, baseline: string, generated: string, constantFieldIds: ReadonlySet<string> = new Set(), legacyExtras?: string[], reorderRows = false): string {
   if (baseline === generated || typeof DOMParser === "undefined") return html;
   const parse = (value: string) => new DOMParser().parseFromString(value, "text/html").body;
   const body = parse(html), before = parse(baseline), after = parse(generated);
@@ -168,6 +168,26 @@ export function refreshEditedTemplate(html: string, baseline: string, generated:
     while (!left.nextSibling && left.parentElement && !left.parentElement.contains(right)) left = left.parentElement;
     while (!right.previousSibling && right.parentElement && !right.parentElement.contains(left)) right = right.parentElement;
     if (left.nextSibling === right) right.before(space.cloneNode(true));
+  }
+  if (reorderRows) {
+    // Reuse authored paragraphs (including formatting and punctuation). Only
+    // swap slots occupied by template answers, leaving free text in place.
+    const ranks = new Map<string, number>();
+    for (const [rank, paragraph] of Array.from(after.querySelectorAll<HTMLElement>("p[data-template-row]")).entries()) {
+      for (const field of spans(paragraph)) ranks.set(field.dataset.fieldInstance!, rank);
+    }
+    const paragraphs = Array.from(body.querySelectorAll("p")).flatMap(element => {
+      const rank = spans(element).map(field => ranks.get(field.dataset.fieldInstance!)).find(value => value !== undefined);
+      return rank === undefined ? [] : [{ element, rank }];
+    });
+    const sorted = [...paragraphs].sort((a, b) => a.rank - b.rank);
+    const slots = paragraphs.map(({ element }, i) => {
+      if (element === sorted[i].element) return;
+      const slot = body.ownerDocument.createComment("");
+      element.replaceWith(slot);
+      return slot;
+    });
+    slots.forEach((slot, i) => slot?.replaceWith(sorted[i].element));
   }
   return body.innerHTML;
 }

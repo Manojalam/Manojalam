@@ -1,5 +1,5 @@
 import type { BoardCardTemplate, CardFieldValues, CardSection, CardTemplateField, CardTemplateRow } from "../types";
-import { expandedCardRows, insertCardRowRepeat, syncCardSectionLinks } from "./card-templates";
+import { expandedSectionRows, insertCardRowRepeat, rowInstanceId, syncCardSectionLinks, withInsertedRepeats } from "./card-templates";
 import { decodeValueKey, valueKey } from "./field-occurrences";
 import type { InlineRow } from "./inline-template";
 import { isSafeLinkHref } from "./rich-text-link";
@@ -95,7 +95,7 @@ function matchDefinition(source: CopiedRow, layouts: Map<string, Field[]>, ancho
 export function pasteTemplateRows(template: BoardCardTemplate, sections: CardSection[], anchor: InlineRow,
   side: "before" | "after", clipboard: TemplateRowClipboard, newId: () => string) {
   const section = sections.find(item => item.id === anchor.sectionId);
-  if (!section || !clipboard.rows.length || !expandedCardRows(template, section.values, section.rowRepeats, section.deletedRowIds)
+  if (!section || !clipboard.rows.length || !expandedSectionRows(template, section)
     .some(item => item.row.id === anchor.row.id && item.repeatId === anchor.repeatId)) return null;
   const layouts = new Map(template.rows.map(row => [row.id, layout(row)]));
   let repeats = section.rowRepeats ?? [];
@@ -111,6 +111,6 @@ export function pasteTemplateRows(template: BoardCardTemplate, sections: CardSec
       ids.length ? "after" : side, id, mapped.values, anchor.row.id);
     ids.push(id);
   }
-  const next = syncCardSectionLinks(template, { ...section, rowRepeats: repeats }, "preserve");
+  const next = syncCardSectionLinks(template, withInsertedRepeats(template, section, repeats, rowInstanceId(anchor), side, ids), "preserve");
   return { ids, sections: sections.map(item => item === section ? next : item) };
 }

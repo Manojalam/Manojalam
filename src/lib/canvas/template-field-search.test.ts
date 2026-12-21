@@ -77,6 +77,18 @@ test("repeating a row honors start fresh on one-time link destinations in every 
   assert.equal(copy[valueKey("root", "second")].text, "second");
 });
 
+test("the first matching field follows the moved repeat in display order", () => {
+  const section: CardSection = {
+    id: "one", values, extraRows: [], rowOrder: ["copy", "answer_row"],
+    rowRepeats: [{ id: "copy", rowId: "answer_row", values: structuredClone(values), newLine: true }],
+  };
+  const data = cardTemplateNodeData(template, {}, [], [section]);
+  const result = searchTemplateField({ ...node, data }, [template], target, "महे", "महि", 0);
+  const [edited] = cardSections(result.patch);
+  assert.equal(edited.rowRepeats![0].values.answer.text, "महि");
+  assert.equal(edited.values.answer.text, "महे");
+});
+
 test("field replacement follows occurrence order inside groups, including pasted table cells", () => {
   const values: CardFieldValues = {
     group: { text: "", occurrenceIds: ["second", "third"] }, root: { text: "महे" },
