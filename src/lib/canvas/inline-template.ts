@@ -1,11 +1,11 @@
 import type { BoardCardTemplate, CardFieldValues, CardSection, CardTemplateField } from "../types";
-import { expandedCardRows, extraRowIndex, fieldEntries, repeatCardSectionRow, syncCardSectionLinks } from "./card-templates";
+import { expandedSectionRows, extraRowIndex, fieldEntries, repeatCardSectionRow, rowInstanceId, syncCardSectionLinks } from "./card-templates";
 import { decodeValueKey, insertOccurrence, occurrenceIds, removeOccurrence, valueKey, type OccurrenceTarget } from "./field-occurrences";
 
 export function inlineRows(template: BoardCardTemplate, sections: CardSection[]) {
   const destinations = new Set(template.fieldLinks?.filter(link => link.mode === "live").map(link => link.to));
   let number = 0;
-  return sections.flatMap(section => expandedCardRows(template, section.values, section.rowRepeats, section.deletedRowIds).map(entry => {
+  return sections.flatMap(section => expandedSectionRows(template, section).map(entry => {
     const entries = fieldEntries(entry.row, entry.values);
     const fields = entries.map(entry => entry.field);
     return {
@@ -100,7 +100,7 @@ export function moveField(rows: InlineRow[], current: InlineRow, fieldId: string
   for (let i = index + (backward ? -1 : 1); rows[i]; i += backward ? -1 : 1) {
     const target = rows[i];
     if (!target.inputs.length) continue;
-    if (move === "nextDefined" && (target.repeatId || (target.sectionId === current.sectionId && target.rowNumber <= current.rowNumber))) continue;
+    if (move === "nextDefined" && (target.repeatId || (target.sectionId === current.sectionId && target.row.id === current.row.id))) continue;
     if (move === "back") return rowFocus(target, target.inputs.at(-1));
     return rowFocus(target, move === "nextDefined" ? undefined : target.inputs.find(input => input.id === fieldId));
   }
@@ -156,11 +156,54 @@ function removeRows(section: CardSection, rows: InlineRow[]): CardSection {
     ...section,
     ...(hidden.length ? { deletedRowIds: [...(section.deletedRowIds ?? []), ...hidden] } : {}),
     ...(removed.size ? { rowRepeats: section.rowRepeats?.filter(copy => !removed.has(copy.id)) } : {}),
+    ...(removed.size && section.rowOrder ? { rowOrder: section.rowOrder.filter(id => !removed.has(id)) } : {}),
   };
 }
 
 export function removeInlineRow(section: CardSection, row: InlineRow): CardSection {
   return removeRows(section, [row]);
+}
+
+/** Linked answers belong to their own section. Never move a partial selection
+ * across a section boundary or leave one selected row behind at the edge. */
+export function rowMoveOptions(rows: InlineRow[], keys: ReadonlySet<string>) {
+  const selected = rows.filter(row => keys.has(row.key));
+  const first = selected[0], last = selected.at(-1);
+  if (!first || !last || first.sectionId !== last.sectionId || selected.length !== keys.size) {
+    return { earlier: false, later: false };
+  }
+  return {
+    sectionId: first.sectionId,
+    earlier: rows[first.number - 2]?.sectionId === first.sectionId,
+    later: rows[last.number]?.sectionId === first.sectionId,
+  };
+}
+
+export function moveInlineRows(template: BoardCardTemplate, sections: CardSection[], keys: ReadonlySet<string>,
+  direction: "earlier" | "later"): CardSection[] {
+  const rows = inlineRows(template, sections);
+  const options = rowMoveOptions(rows, keys);
+  if (!options[direction]) return sections;
+  const local = rows.filter(row => row.sectionId === options.sectionId);
+  const order = local.map(rowInstanceId);
+  if (new Set(order).size !== order.length) return sections;
+  // Swap in the direction of travel, keeping each selected run together.
+  const delta = direction === "earlier" ? -1 : 1;
+  for (let i = delta < 0 ? 0 : local.length - 1; local[i]; i -= delta) {
+    if (keys.has(local[i].key)) [order[i], order[i + delta]] = [order[i + delta], order[i]];
+  }
+  return sections.map(section => {
+    if (section.id !== options.sectionId) return section;
+    const natural = expandedSectionRows(template, { ...section, rowOrder: undefined });
+    // A hand-edited baseline may itself have been captured in a custom order.
+    // Keep its explicit target even when moving back to the design order.
+    if (!section.editedText && natural.every((entry, index) => rowInstanceId(entry) === order[index])) {
+      const next = { ...section };
+      delete next.rowOrder;
+      return next;
+    }
+    return { ...section, rowOrder: order };
+  });
 }
 
 /** Resolve stable keys against the current draft, in display order, for one undoable write. */

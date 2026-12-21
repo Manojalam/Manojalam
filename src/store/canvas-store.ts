@@ -269,6 +269,8 @@ interface CanvasState {
   saveError: string | null;
   saveConflict: boolean;
   saveBaseUpdatedAt: string | null;
+  /** Account that opened this editor. Used only to scope its device backups. */
+  recoveryUserId: string | null;
   backupStatus: "pending" | "saved" | "error";
   isBoardLoading: boolean;
   hasHydratedBoard: boolean;
@@ -282,7 +284,7 @@ interface CanvasState {
   pendingHierarchyDelete: PendingHierarchyDelete | null;
 
   beginBoardHydration: () => void;
-  setBoard: (board: VidyaBoard) => void;
+  setBoard: (board: VidyaBoard, recoveryUserId?: string | null) => void;
   setNodes: (nodes: Node[] | ((prev: Node[]) => Node[])) => void;
   setEdges: (edges: Edge[] | ((prev: Edge[]) => Edge[])) => void;
   setViewport: (viewport: Viewport) => void;
@@ -2181,6 +2183,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   saveError: null,
   saveConflict: false,
   saveBaseUpdatedAt: null,
+  recoveryUserId: null,
   backupStatus: "pending",
   isBoardLoading: true,
   hasHydratedBoard: false,
@@ -2204,6 +2207,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       saveError: null,
       saveConflict: false,
       saveBaseUpdatedAt: null,
+      recoveryUserId: null,
       backupStatus: "pending",
       selectedNodeIds: [],
       selectedEdgeIds: [],
@@ -2212,7 +2216,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     });
   },
 
-  setBoard: (board) => {
+  setBoard: (board, recoveryUserId = board.accessRole === "owner" ? board.userId ?? null : null) => {
     cancelPendingLayoutReflows();
     const sutraMigration = migrateSutraLinks(board.content);
     if (sutraMigration.changed) board = { ...board, content: sutraMigration.content };
@@ -2394,6 +2398,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       saveError: null,
       saveConflict: false,
       saveBaseUpdatedAt: board.updatedAt,
+      recoveryUserId,
       backupStatus: "pending",
       isBoardLoading: false,
       hasHydratedBoard: true,

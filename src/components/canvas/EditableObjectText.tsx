@@ -27,7 +27,8 @@ export function FieldTemplateEditor({ nodeId, field, card, point, onBlur }: {
     const rowsChanged = sections.some((section, i) => {
       const previous = templates[field].sections[i];
       return (section.rowRepeats?.length ?? 0) !== (previous?.rowRepeats?.length ?? 0)
-        || (section.deletedRowIds?.length ?? 0) !== (previous?.deletedRowIds?.length ?? 0);
+        || (section.deletedRowIds?.length ?? 0) !== (previous?.deletedRowIds?.length ?? 0)
+        || JSON.stringify(section.rowOrder) !== JSON.stringify(previous?.rowOrder);
     });
     if (!history.current || rowsChanged) state.pushHistory();
     history.current = !rowsChanged;

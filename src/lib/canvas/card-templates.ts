@@ -140,7 +140,8 @@ export function repeatCardSectionRow(template: BoardCardTemplate, section: CardS
     const parent = row.fields.find(group => group.kind === "multipart" && group.parts?.some(part => part.id === link.to));
     for (const key of valueKeys(values, link.to, parent?.id)) values[key] ??= { text: "" };
   }
-  const next = syncCardSectionLinks(template, { ...section, rowRepeats: insertCardRowRepeat(section.rowRepeats ?? [], rowId, anchorId, side, id, values) });
+  const repeats = insertCardRowRepeat(section.rowRepeats ?? [], rowId, anchorId, side, id, values);
+  const next = syncCardSectionLinks(template, withInsertedRepeats(template, section, repeats, anchorId || rowId, side, [id]));
   if (!copyContents || !section.editedText || typeof DOMParser === "undefined") return next;
   // Generate selective copies from their field values. Cloning the old visible
   // row would also copy excluded text and constants whose dependencies are empty.
@@ -174,13 +175,23 @@ export function repeatCardSectionRow(template: BoardCardTemplate, section: CardS
   });
   if (side === "before") anchors[0].before(...copies);
   else anchors.at(-1)!.after(...copies);
-  return { ...next, editedText: { html: body.innerHTML, baseline: renderCardTemplate(template, next.values, next.extraRows, next.rowRepeats, next.id, next.deletedRowIds).richText } };
+  return { ...next, editedText: { html: body.innerHTML, baseline: renderCardSection(template, next).richText } };
 }
 
 /** Repeat the row design with independent answers on either side of its original. */
 export function expandedCardRows(template: BoardCardTemplate, values: CardFieldValues, repeats: CardRowRepeat[] = [], deletedRowIds: string[] = []) {
+  return expandedSectionRows(template, { id: "", values, extraRows: [], rowRepeats: repeats, deletedRowIds });
+}
+
+export function rowInstanceId(entry: { row: CardTemplateRow; repeatId: string }) {
+  return entry.repeatId || entry.row.id;
+}
+
+export function expandedSectionRows(template: BoardCardTemplate, section: CardSection) {
+  let { values, rowRepeats: repeats = [] } = section;
+  const { deletedRowIds, rowOrder } = section;
   if (template.fieldLinks?.length) {
-    const linked = syncCardSectionLinks(template, { id: "", values, extraRows: [], rowRepeats: repeats, deletedRowIds }, "render");
+    const linked = syncCardSectionLinks(template, section, "render");
     values = linked.values;
     repeats = linked.rowRepeats ?? [];
   }
@@ -200,13 +211,38 @@ export function expandedCardRows(template: BoardCardTemplate, values: CardFieldV
     counts.set(copy.rowId, copyNumber);
     return { ...definitions.get(copy.rowId)!, values: copy.values, repeatId: copy.id, copyNumber, newLine: copy.newLine === true };
   };
-  return template.rows.flatMap((row, index) => {
+  const rows = template.rows.flatMap((row, index) => {
     const group = groups.get(row.id);
     const entries = group?.before.map(expand) ?? [];
     if (!deleted.has(row.id)) entries.push({ row, rowNumber: index + 1, values, repeatId: "", copyNumber: 0, newLine: false });
     if (group) for (const copy of group.after) entries.push(expand(copy));
     return entries;
   });
+  if (!rowOrder?.length) return rows;
+  // Reorder only known rows. A newly added definition keeps its design slot,
+  // and stale, duplicated or removed IDs cannot hide or duplicate an answer.
+  const byId = new Map(rows.map(entry => [rowInstanceId(entry), entry]));
+  if (byId.size !== rows.length) return rows;
+  const ordered: typeof rows = [];
+  for (const id of new Set(rowOrder)) {
+    const entry = byId.get(id);
+    if (entry) ordered.push(entry);
+  }
+  const known = new Set(ordered);
+  let index = 0;
+  return rows.map(entry => known.has(entry) ? ordered[index++] : entry);
+}
+
+/** Repeat and paste follow the visible anchor even after it has been moved. */
+export function withInsertedRepeats(template: BoardCardTemplate, section: CardSection, rowRepeats: CardRowRepeat[],
+  anchor: string, side: "before" | "after", ids: string[]): CardSection {
+  const next = { ...section, rowRepeats };
+  if (!section.rowOrder?.length) return next;
+  const order = expandedSectionRows(template, { ...section, deletedRowIds: undefined }).map(rowInstanceId);
+  const index = order.indexOf(anchor);
+  if (index < 0) return next;
+  order.splice(index + (side === "after" ? 1 : 0), 0, ...ids);
+  return { ...next, rowOrder: order };
 }
 
 /** Extra lines use the same section identity as template fields. Their array
@@ -220,7 +256,12 @@ export function extraRowIndex(fieldId: string): number | undefined {
 
 /** Escape values and label metadata, and validate link destinations. */
 export function renderCardTemplate(template: BoardCardTemplate, values: CardFieldValues = {}, extraRows: string[] = [], repeats: CardRowRepeat[] = [], sectionId = "first", deletedRowIds: string[] = []) {
-  const rows = expandedCardRows(template, values, repeats, deletedRowIds)
+  return renderCardSection(template, { id: sectionId, values, extraRows, rowRepeats: repeats, deletedRowIds });
+}
+
+function renderCardSection(template: BoardCardTemplate, section: CardSection) {
+  const { id: sectionId, extraRows } = section;
+  const rows = expandedSectionRows(template, section)
     .map(entry => ({ ...entry, fields: fieldEntries(entry.row, entry.values) }));
   const paragraphs: (typeof rows)[] = [];
   for (const entry of rows) {
@@ -274,6 +315,7 @@ export function renderCardTemplate(template: BoardCardTemplate, values: CardFiel
 export function cardSections(data: Record<string, unknown>): CardSection[] {
   const sections = Array.isArray(data.cardSections) ? data.cardSections.filter(section => section && typeof section.id === "string" && section.values && typeof section.values === "object") : [];
   if (sections.length) return sections.map(section => ({ id: section.id, ...(Array.isArray(section.deletedRowIds) ? { deletedRowIds: section.deletedRowIds.filter((id: unknown) => typeof id === "string") } : {}), ...(section.editedText && typeof section.editedText.html === "string" && typeof section.editedText.baseline === "string" ? { editedText: structuredClone(section.editedText) } : {}), values: structuredClone(section.values), extraRows: Array.isArray(section.extraRows) ? section.extraRows.filter((row: unknown) => typeof row === "string") : [],
+    ...(Array.isArray(section.rowOrder) ? { rowOrder: section.rowOrder.filter((id: unknown) => typeof id === "string") } : {}),
     ...(Array.isArray(section.rowRepeats) ? { rowRepeats: section.rowRepeats.flatMap((repeat: CardRowRepeat) => repeat && typeof repeat.id === "string" && typeof repeat.rowId === "string" && repeat.values && typeof repeat.values === "object" && !Array.isArray(repeat.values) ? [{
       id: repeat.id, rowId: repeat.rowId,
       ...(typeof repeat.anchorRowId === "string" ? { anchorRowId: repeat.anchorRowId } : {}),
@@ -291,6 +333,7 @@ export function clearTemplateValues(sections: CardSection[]): CardSection[] {
     id: section.id,
     values: {},
     extraRows: section.extraRows.map(() => ""),
+    ...(section.rowOrder ? { rowOrder: [...section.rowOrder] } : {}),
     ...(section.rowRepeats ? { rowRepeats: section.rowRepeats.map(repeat => ({ ...repeat, values: {} })) } : {}),
   }));
 }
@@ -319,13 +362,13 @@ const renderedSections = new TemplateRenderCache();
 export function renderCardSections(template: BoardCardTemplate, sections: CardSection[]) {
   return renderedSections.render(JSON.stringify([template, sections]), typeof DOMParser === "undefined" ? null : DOMParser, () => {
     const content = sections.map(section => {
-      const generated = renderCardTemplate(template, section.values, section.extraRows, section.rowRepeats, section.id, section.deletedRowIds);
+      const generated = renderCardSection(template, section);
       if (!section.editedText) return generated;
       const { html, baseline } = section.editedText;
       const legacyExtras = section.extraRows.length && !baseline.includes("@extra:")
         ? section.extraRows.map((_, i) => JSON.stringify([section.id, "", extraRowFieldId(i)])) : undefined;
       const constants = new Set(template.rows.flatMap(row => templateInputFields(row.fields)).filter(field => field.kind === "constant").map(field => field.id));
-      const richText = templateRowAlignment(refreshEditedTemplate(html, baseline, generated.richText, constants, legacyExtras), template);
+      const richText = templateRowAlignment(refreshEditedTemplate(html, baseline, generated.richText, constants, legacyExtras, !!section.rowOrder?.length), template);
       return { richText, text: templateValueText(richText) };
     }).filter(section => section.text.trim());
     return {
@@ -374,7 +417,10 @@ export function cardSectionsFromText(template: BoardCardTemplate, sections: Card
   const parentIds = new Map(template.rows.flatMap(row => row.fields.flatMap(group => group.kind === "multipart"
     ? (group.parts ?? []).map(part => [part.id, group.id] as const) : [])));
   const withoutParagraphOverrides = (values: CardFieldValues): CardFieldValues => Object.fromEntries(Object.entries(values).map(([id, value]) => [id, { ...value, paragraphStyle: undefined }]));
-  const defaults = new DOMParser().parseFromString(sections.map(section => renderCardTemplate(template, withoutParagraphOverrides(section.values), section.extraRows, section.rowRepeats?.map(repeat => ({ ...repeat, values: withoutParagraphOverrides(repeat.values) })), section.id).richText).join(""), "text/html").body;
+  const defaults = new DOMParser().parseFromString(sections.map(section => renderCardSection(template, {
+    ...section, values: withoutParagraphOverrides(section.values),
+    rowRepeats: section.rowRepeats?.map(repeat => ({ ...repeat, values: withoutParagraphOverrides(repeat.values) })),
+  }).richText).join(""), "text/html").body;
   // A repeated card can contain hundreds of fields. Scan each document once,
   // rather than searching the entire card for every field and every repeated row.
   const indexFields = (root: HTMLElement) => {
@@ -473,7 +519,7 @@ export function cardSectionsFromText(template: BoardCardTemplate, sections: Card
       // no longer supplied by the design, preserving any hand-edited text.
       if (!activeLiterals) {
         activeLiterals = new Set();
-        for (const section of next) for (const entry of expandedCardRows(template, section.values, section.rowRepeats, section.deletedRowIds)) {
+        for (const section of next) for (const entry of expandedSectionRows(template, section)) {
           for (const { field } of fieldEntries(entry.row, entry.values)) {
             if (field.id.startsWith("@literal:")) activeLiterals.add(JSON.stringify([section.id, entry.repeatId, field.id]));
           }
@@ -497,7 +543,7 @@ export function cardSectionsFromText(template: BoardCardTemplate, sections: Card
   const rowFields = new Map(template.rows.map(row => [row, templateInputFields(row.fields)]));
   for (const section of next) {
     const previous = sections.find(item => item.id === section.id)!;
-    const before = new DOMParser().parseFromString(previous.editedText?.html ?? renderCardTemplate(template, previous.values, previous.extraRows, previous.rowRepeats, previous.id, previous.deletedRowIds).richText, "text/html").body;
+    const before = new DOMParser().parseFromString(previous.editedText?.html ?? renderCardSection(template, previous).richText, "text/html").body;
     const previousFields = new Set(Array.from(before.querySelectorAll<HTMLElement>("[data-field-instance]")).map(span => span.dataset.fieldInstance!));
     const repeatValues = new Map(section.rowRepeats?.map(copy => [copy.id, copy.values]));
     const present = (fields: ReadonlySet<string>, row: CardTemplateRow, repeatId: string) => {
@@ -521,7 +567,7 @@ export function cardSectionsFromText(template: BoardCardTemplate, sections: Card
   // The captured HTML still shows the old destination. Keep that exact value in
   // the baseline so refreshEditedTemplate can update it without losing free text.
   const capturedTemplate = template.fieldLinks?.length ? { ...template, fieldLinks: undefined } : template;
-  for (const section of next) section.editedText = { html: chunks.get(section.id) || "", baseline: renderCardTemplate(capturedTemplate, section.values, section.extraRows, section.rowRepeats, section.id, section.deletedRowIds).richText };
+  for (const section of next) section.editedText = { html: chunks.get(section.id) || "", baseline: renderCardSection(capturedTemplate, section).richText };
   return template.fieldLinks?.length ? next.map(section => syncCardSectionLinks(template, section)) : next;
 }
 

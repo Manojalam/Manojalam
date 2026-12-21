@@ -9,11 +9,12 @@ type Props = {
   id: string;
   count: number;
   copiedCount: number;
-  onAction: (action: "duplicate" | "copy" | "copyRows" | "before" | "after" | "delete" | "cancel") => void;
+  moves: { earlier: boolean; later: boolean };
+  onAction: (action: "duplicate" | "copy" | "copyRows" | "before" | "after" | "earlier" | "later" | "delete" | "cancel") => void;
 };
 
 /** Keep actions at screen size even in a zoomed or scrollable cell. */
-export function TemplateRowActions({ anchor, id, count, copiedCount, onAction }: Props) {
+export function TemplateRowActions({ anchor, id, count, copiedCount, moves, onAction }: Props) {
   const bar = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const button = anchor.current, panel = bar.current;
@@ -56,6 +57,14 @@ export function TemplateRowActions({ anchor, id, count, copiedCount, onAction }:
       <span role="status" className="px-2 tabular-nums">{count} {count === 1 ? "row" : "rows"} selected</span>
       <button type="button" className="hover:bg-accent" title="Duplicate using the template’s row repeat settings"
         onClick={() => onAction("duplicate")}><CopyPlus size={15} />Duplicate</button>
+      <div className="flex items-center rounded-lg bg-muted/60">
+        <button type="button" className="enabled:hover:bg-accent disabled:opacity-40" disabled={!moves.earlier}
+          title="Move earlier in this section (Alt+↑)" aria-keyshortcuts="Alt+ArrowUp"
+          onClick={() => onAction("earlier")}><ArrowUp size={15} />Move earlier</button>
+        <button type="button" className="enabled:hover:bg-accent disabled:opacity-40" disabled={!moves.later}
+          title="Move later in this section (Alt+↓)" aria-keyshortcuts="Alt+ArrowDown"
+          onClick={() => onAction("later")}><ArrowDown size={15} />Move later</button>
+      </div>
       <button type="button" className="hover:bg-accent" aria-keyshortcuts="Control+C Meta+C" title="Copy filled rows (Ctrl+C)"
         onClick={() => onAction("copyRows")}><Rows3 size={15} />Copy rows</button>
       <button type="button" className="hover:bg-accent" title="Copy only the text and links"

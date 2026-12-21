@@ -370,6 +370,8 @@ export interface CardRowRepeat {
 }
 
 export interface CardSection {
+  /** Local display order of original row IDs and repeat IDs, independent of the shared design. */
+  rowOrder?: string[];
   /** Template rows removed from this instance, without changing the shared design. */
   deletedRowIds?: string[];
   /** Local text/layout edits, reconciled when structured values change. */

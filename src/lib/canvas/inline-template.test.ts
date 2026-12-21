@@ -4,7 +4,7 @@ import { parseHTML } from "linkedom";
 import type { BoardCardTemplate, CardSection, CardTemplateField } from "../types";
 import { cardSections, cardTemplateNodeData, extraRowFieldId, newHomeworkTemplate, normalizeCardTemplates, renderCardSections } from "./card-templates";
 import { readFieldTemplates } from "./field-templates";
-import { changeField, changeInlineRows, copyInlineRow, entryFocus, InlineRepeatHistory, inlineRows, moveField, removeInlineRow, rowFocus } from "./inline-template";
+import { changeField, changeInlineRows, copyInlineRow, entryFocus, InlineRepeatHistory, inlineRows, moveField, moveInlineRows, removeInlineRow, rowFocus, rowMoveOptions } from "./inline-template";
 import { refreshConnectorTemplate } from "./refresh-template-content";
 
 const field = (id: string, options: Partial<CardTemplateField> = {}): CardTemplateField =>
@@ -262,6 +262,74 @@ test("bulk copies preserve hand-edited paragraphs in the same order as their str
     assert.equal(body.querySelectorAll("em").length, 2);
     assert.deepEqual([...body.querySelectorAll("[data-field-instance]")].map(el =>
       JSON.parse(el.getAttribute("data-field-instance")!)[1]), ["", "second", "copy1", "copy2", ""]);
+  } finally {
+    if (previous) globalThis.DOMParser = previous;
+    else delete (globalThis as { DOMParser?: typeof DOMParser }).DOMParser;
+  }
+});
+
+test("moving a range across definitions preserves identities, links, local values and navigation after reload", () => {
+  const own = { ...section, values: { ...section.values, result: { text: "फलम्" } },
+    rowRepeats: [{ id: "one", rowId: "step", newLine: true, values: { base: { text: "द्वितीयम्" } } }] };
+  const other = { ...section, id: "other" };
+  const start = [own, other];
+  const rows = inlineRows(template, start);
+  const keys = new Set([rows[2].key, rows[1].key]);
+  const moved = moveInlineRows(template, start, keys, "later");
+  assert.equal(moved[1], other);
+  assert.equal(moved[0].values, own.values);
+  assert.equal(moved[0].rowRepeats, own.rowRepeats);
+  assert.equal(moveInlineRows(template, moved, keys, "later"), moved);
+  const loaded = cardSections(JSON.parse(JSON.stringify(cardTemplateNodeData(template, {}, [], moved))));
+  const after = inlineRows(template, loaded);
+  assert.deepEqual(after.map(row => row.key), [0, 3, 1, 2, 4, 5, 6].map(i => rows[i].key));
+  assert.deepEqual(moveField(after, after[1], "result", "nextDefined"), rowFocus(after[2]));
+  assert.equal(renderCardSections(template, [loaded[0]]).text, "फलम्\nफलम्\nखाद् + महे\nद्वितीयम्");
+  const edited = changeField(loaded[0], after[1], "result", { text: "नवम्" });
+  assert.equal(inlineRows(template, [edited])[0].values.summary.text, "नवम्");
+  assert.deepEqual(moveInlineRows(template, moved, keys, "earlier"), start);
+  assert.equal(moveInlineRows(template, start, new Set([rows[3].key, rows[4].key]), "earlier"), start);
+  assert.equal(moveInlineRows(template, start, new Set(["missing"]), "later"), start);
+});
+
+test("separate selected runs move in display order and stay independent through repeat, delete and restore", () => {
+  const input = { ...section, rowRepeats: ["a", "b", "c"].map(id =>
+    ({ id, rowId: "step", newLine: true, values: { base: { text: id } } })) };
+  const rows = inlineRows(template, [input]);
+  const keys = new Set([rows[4].key, rows[2].key]);
+  const [moved] = moveInlineRows(template, [input], keys, "earlier");
+  const ids = (s: CardSection) => inlineRows(template, [s]).map(row => row.repeatId || row.row.id);
+  assert.deepEqual(ids(moved), ["heading", "a", "step", "c", "b", "final"]);
+  const copy = copyInlineRow(template, moved, rows[4], "copy");
+  assert.deepEqual(ids(copy), ["heading", "a", "step", "c", "copy", "b", "final"]);
+  const removed = removeInlineRow(copy, rows[1]);
+  assert.deepEqual(ids(removed), ["heading", "a", "c", "copy", "b", "final"]);
+  assert.deepEqual(ids({ ...removed, deletedRowIds: undefined }), ids(copy));
+  assert.deepEqual(ids({ ...input, rowOrder: ["ghost", "a", "a", "step"] }), ["heading", "a", "step", "b", "c", "final"]);
+  assert.equal(rowMoveOptions(rows, new Set([rows[0].key, rows[4].key])).earlier, false);
+});
+
+test("a reordered hand-edited section keeps formatting, free text and notes", () => {
+  const previous = globalThis.DOMParser;
+  const parse = (html: string) => parseHTML(`<html><body>${html}</body></html>`).document;
+  globalThis.DOMParser = class { parseFromString(html: string) { return parse(html); } } as unknown as typeof DOMParser;
+  try {
+    const design = { ...template, rows: [template.rows[2]], fieldLinks: undefined };
+    const input: CardSection = { id: "a", values: { result: { text: "A" } }, extraRows: ["Note"],
+      rowRepeats: [{ id: "second", rowId: "final", newLine: true, values: { result: { text: "B" } } }] };
+    const baseline = renderCardSections(design, [input]).richText;
+    input.editedText = { baseline, html: baseline.replace(">A</span></p>", "><em>A</em></span>!</p><p>Aside</p>").replace(">B</span>", ">B</span>?") };
+    const key = inlineRows(design, [input])[1].key;
+    const moved = moveInlineRows(design, [input], new Set([key]), "earlier");
+    const body = parse(renderCardSections(design, moved).richText).body;
+    assert.deepEqual([...body.querySelectorAll("p")].map(p => p.textContent), ["B?", "Aside", "A!", "Note"]);
+    assert.equal(body.querySelector("em")?.textContent, "A");
+    const captured = { ...moved[0], editedText: {
+      html: body.innerHTML, baseline: renderCardSections(design, [{ ...moved[0], editedText: undefined }]).richText,
+    } };
+    const restored = moveInlineRows(design, [captured], new Set([key]), "later");
+    const back = parse(renderCardSections(design, restored).richText).body;
+    assert.deepEqual([...back.querySelectorAll("p")].map(p => p.textContent), ["A!", "Aside", "B?", "Note"]);
   } finally {
     if (previous) globalThis.DOMParser = previous;
     else delete (globalThis as { DOMParser?: typeof DOMParser }).DOMParser;

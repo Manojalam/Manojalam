@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { useUIStore } from "@/store/ui-store";
 import { useCanvasStore } from "@/store/canvas-store";
 import type { BoardCardTemplate, CardFieldValues, CardSection } from "@/lib/types";
-import { clearTemplateValues, templateInputFields, cardSections, expandedCardRows, repeatCardSectionRow, normalizeCardTemplates, safeCardLink, recoverCardSections } from "@/lib/canvas/card-templates";
+import { clearTemplateValues, templateInputFields, cardSections, expandedSectionRows, repeatCardSectionRow, normalizeCardTemplates, safeCardLink, recoverCardSections } from "@/lib/canvas/card-templates";
 import { cellSections, readTable, tablePlainText, updateCellSections } from "@/lib/canvas/table";
 import { CardTemplatePreview } from "./CardTemplatePreview";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -156,7 +156,7 @@ export function CardForm({ columnId, cellRowId, initialSectionId, nodeId, templa
     setFocusRow(id);
   };
   const removeRepeat = (id: string) => setSections(current => current.map(item => item.id === section.id
-    ? { ...item, rowRepeats: item.rowRepeats?.filter(repeat => repeat.id !== id) } : item));
+    ? { ...item, rowRepeats: item.rowRepeats?.filter(repeat => repeat.id !== id), rowOrder: item.rowOrder?.filter(key => key !== id) } : item));
   const clearRow = (rowId: string, repeatId: string) => setSections(current => current.map(item => {
     if (item.id !== section.id) return item;
     if (repeatId) return { ...item, rowRepeats: item.rowRepeats?.map(repeat => repeat.id === repeatId ? { ...repeat, values: {} } : repeat) };
@@ -212,7 +212,7 @@ export function CardForm({ columnId, cellRowId, initialSectionId, nodeId, templa
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={copyRepeatContents} onChange={event => setCopyRepeatContents(event.target.checked)} />Copy enabled fields when repeating rows</label>
           <p className="text-xs text-muted-foreground">Choose which values repeat in the template definition. Unchecked fields and parts start blank; constants follow their display rules.</p>
           <p className="text-xs text-muted-foreground">When checked, Repeat before/after copies the values, formatting, and links in this row. Otherwise, the new inputs start empty. Both options keep the same design and fixed text rules.</p>
-          {expandedCardRows(template, section.values, section.rowRepeats, section.deletedRowIds).map(({ row, rowNumber, values, repeatId, copyNumber }) => <TemplateRowPanel groupName={rowGroupName} key={section.id + (repeatId || row.id)} rowKey={repeatId || row.id} focusRow={focusRow} revealField={reveal?.sectionId === section.id && reveal.repeatId === repeatId && templateInputFields(row.fields).some(field => field.id === reveal.fieldId) ? reveal.fieldId : undefined} label={`Row ${rowNumber}${repeatId ? ` repeat ${copyNumber}` : ""}`}>
+          {expandedSectionRows(template, section).map(({ row, rowNumber, values, repeatId, copyNumber }) => <TemplateRowPanel groupName={rowGroupName} key={section.id + (repeatId || row.id)} rowKey={repeatId || row.id} focusRow={focusRow} revealField={reveal?.sectionId === section.id && reveal.repeatId === repeatId && templateInputFields(row.fields).some(field => field.id === reveal.fieldId) ? reveal.fieldId : undefined} label={`Row ${rowNumber}${repeatId ? ` repeat ${copyNumber}` : ""}`}>
             {() => <>
               <div className="space-y-2"><span className="text-sm font-medium">Row {rowNumber}{repeatId ? ` - Repeat ${copyNumber}` : ""}</span>
                 <div className="flex flex-wrap gap-2">

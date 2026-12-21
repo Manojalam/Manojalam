@@ -3,7 +3,7 @@ import test from "node:test";
 import type { BoardCardTemplate, CardSection } from "../types";
 import { cardSections, newHomeworkTemplate, renderCardSections, repeatCardSectionRow } from "./card-templates";
 import { valueKey } from "./field-occurrences";
-import { inlineRows, removeInlineRow } from "./inline-template";
+import { inlineRows, moveInlineRows, removeInlineRow } from "./inline-template";
 import { copyTemplateRows, parseTemplateRows, pasteTemplateRows } from "./template-row-clipboard";
 
 const design = newHomeworkTemplate("lesson");
@@ -58,6 +58,17 @@ test("paste above and below a repeat preserves blocks and produces independent r
   assert.equal(rows[6].values.answer.text, "पठ्");
   assert.equal(block.rows[1].values.answer.text, "पठ्");
   assert.deepEqual(target, original);
+});
+
+test("paste above and below a moved row attaches to its new position", () => {
+  const anchor = inlineRows(design, [target])[2];
+  const moved = moveInlineRows(design, [target], new Set([anchor.key]), "earlier");
+  const makeId = ids();
+  const first = pasteTemplateRows(design, moved, anchor, "before", copy(2, 3), makeId)!;
+  const second = pasteTemplateRows(design, first.sections, anchor, "after", copy(4), makeId)!;
+  const rows = inlineRows(design, cardSections({ cardSections: second.sections }));
+  assert.deepEqual(rows.map(row => row.repeatId), ["", ...first.ids, "middle", ...second.ids, "", ""]);
+  assert.deepEqual(rows.slice(1, -1).map(row => row.values.answer.text), ["कृ", "पठ्", "B", "गम्", "A"]);
 });
 
 test("mixed row designs keep their fields and position through save, repeat and deletion of the original anchor", () => {

@@ -74,6 +74,9 @@ async function transact<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore
   });
 }
 export function backupKey(userId: string | null, boardId: string): string {
+  if (!userId && !boardId.startsWith("guest-")) {
+    throw new Error("Sign in to access this board's local backup.");
+  }
   return `${userId ?? "guest"}:${boardId}`;
 }
 export function readBoardBackup(id: string): Promise<BoardBackup | null> {
@@ -141,10 +144,12 @@ export function acknowledgeBoardBackup(
 export function saveErrorMessage(error: unknown): string {
   if (error && typeof error === "object") {
     const detail = error as { message?: string; details?: string; hint?: string; code?: string };
-    if (detail.code === "57014") return "The database timed out while saving (57014). Your cloud save is not confirmed. Retry save; your local recovery copy is preserved.";
-    if (detail.code === "40001" || detail.code === "PT409") return detail.message || "The cloud board has a newer revision. Your local recovery copy is preserved.";
-    if (/failed to fetch|networkerror|network request failed/i.test(detail.message ?? "")) {
-      return "The save request lost its connection before confirmation. This does not tell us whether the server received it. Retry save; your local recovery copy is preserved.";
+    // Only the editor knows whether its local write succeeded. Older conflict
+    // responses also include an unconditional backup promise in their message.
+    if (detail.code === "57014") return "The database timed out (57014). Please retry.";
+    if (detail.code === "40001" || detail.code === "PT409") return "The cloud board changed since it was loaded.";
+    if (/failed to fetch|networkerror|network request failed|fetch failed/i.test(detail.message ?? "")) {
+      return "The connection was interrupted before confirmation. Check your connection and retry.";
     }
     return [detail.message, detail.details, detail.hint, detail.code && `(${detail.code})`].filter(Boolean).join(" · ") || "Unknown save error.";
   }

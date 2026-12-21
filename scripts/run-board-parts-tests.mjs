@@ -312,7 +312,7 @@ try {
  const stale=structuredClone(loaded.content);stale.nodes[0].data.text='stale write';
  await assert.rejects(store.updateBoard(board,{content:stale},loaded),/changed since/);
  const backup=transpile('src/lib/storage/board-backup.ts',()=>({}));
- assert.match(backup.saveErrorMessage({code:'40001',message:'Your local recovery copy is preserved.'}),/recovery copy is preserved/);
+ assert.match(backup.saveErrorMessage({code:'40001',message:'Your local recovery copy is preserved.'}),/cloud board changed/);
  assert.match(backup.saveErrorMessage({code:'57014',message:'timeout'}),/database timed out/);
  assert.doesNotMatch(backup.saveErrorMessage({message:'TypeError: Failed to fetch',details:'private stack'}),/private stack/);
  console.log('PASS: legacy conversion, layout-only saves, preserved template text, atomic rollback, revisions, lost-response retries, add/delete/reorder, access controls, old-client protection.');

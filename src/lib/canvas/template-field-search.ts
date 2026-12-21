@@ -1,7 +1,7 @@
 import type { Node } from "@xyflow/react";
 import type { BoardCardTemplate, CardSection } from "../types";
 import { objectTemplateFields, readFieldTemplates } from "./apply-content-template";
-import { cardSections, cardTemplateNodeData, expandedCardRows, normalizeCardTemplates, syncCardSectionLinks, templateInputFields } from "./card-templates";
+import { cardSections, cardTemplateNodeData, expandedSectionRows, normalizeCardTemplates, syncCardSectionLinks, templateInputFields } from "./card-templates";
 import { searchTextOffsets, type SearchField } from "./search-highlight";
 import { replaceSearchText, tableSearchOrder } from "./search-replace";
 import { getCellTemplate, readTable, tablePlainText, updateCellSections, type TableAddress } from "./table";
@@ -74,7 +74,7 @@ export function searchTemplateField(node: Node, definitions: BoardCardTemplate[]
     const before = count;
     const result = replacement === undefined ? sections : structuredClone(sections);
     for (const section of result) {
-      const rows = expandedCardRows(template, section.values, section.rowRepeats, section.deletedRowIds);
+      const rows = expandedSectionRows(template, section);
       for (const row of rows) {
         if (row.row.id !== target.id) continue;
         // IDs remain stable after insertion or deletion. Follow the displayed

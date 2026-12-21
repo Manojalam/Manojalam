@@ -7,7 +7,7 @@ import { create } from "zustand";
 import type { BoardCardTemplate, CardFieldValues, CardSection, CardTemplateField } from "@/lib/types";
 import { syncCardSectionLinks } from "@/lib/canvas/card-templates";
 import { inlineValueHtml } from "@/lib/canvas/template-value-html";
-import { changeField, changeInlineRows, copyInlineRow, editOccurrence, entryFocus, InlineRepeatHistory, inlineRows, moveField, occurrenceFocus, occurrenceTarget, rowFocus, type InlineRow, type RowFocus } from "@/lib/canvas/inline-template";
+import { changeField, changeInlineRows, copyInlineRow, editOccurrence, entryFocus, InlineRepeatHistory, inlineRows, moveField, moveInlineRows, occurrenceFocus, occurrenceTarget, rowFocus, rowMoveOptions, type InlineRow, type RowFocus } from "@/lib/canvas/inline-template";
 import { canRepeatField, targetCount, type OccurrenceTarget } from "@/lib/canvas/field-occurrences";
 import { pendingTemplateEdits, textEditingSessions } from "@/lib/canvas/text-editing-session";
 import type { TextEntryTarget } from "@/lib/canvas/text-entry";
@@ -197,7 +197,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     try { clipboard.setData(TEMPLATE_ROWS_MIME, JSON.stringify(payload)); }
     catch { /* The in-app copy and standard text formats are still available. */ }
   };
-  const changeRows = (action: "duplicate" | "delete" | "before" | "after", keys: ReadonlySet<string>, clipboard?: DataTransfer) => {
+  const changeRows = (action: "duplicate" | "delete" | "before" | "after" | "earlier" | "later", keys: ReadonlySet<string>, clipboard?: DataTransfer) => {
     flush();
     const before = useCanvasStore.getState();
     if (!before.hasHydratedBoard || before.board?.id !== boardId || before.board?.accessRole === "viewer") return;
@@ -205,7 +205,9 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     if (first < 0) return;
     let firstCopy: string | undefined;
     let next: CardSection[];
-    if (action === "before" || action === "after") {
+    if (action === "earlier" || action === "later") {
+      next = moveInlineRows(template, draft.current, keys, action);
+    } else if (action === "before" || action === "after") {
       const memory = useRowClipboard.getState();
       const raw = clipboard?.getData(TEMPLATE_ROWS_MIME);
       // If another app has replaced the clipboard, never paste stale rows.
@@ -229,6 +231,14 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     draft.current = next;
     pending.current = true;
     flush();
+    if (selection && (action === "earlier" || action === "later")) {
+      const moved = rowFocus(rows.find(row => row.key === selection.cursor) ?? rows[first]);
+      repeats.record(before, useCanvasStore.getState(), moved, moved);
+      // Keep the same rows selected for consecutive moves and undo.
+      setSelection({ ...selection });
+      setFocus(moved);
+      return;
+    }
     const updated = inlineRows(template, draft.current);
     const target = firstCopy ? updated.find(row => row.repeatId === firstCopy) : updated[first] ?? updated.at(-1);
     const to = target ? rowFocus(target) : { key: "" };
@@ -278,7 +288,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
       return;
     }
     deletingRows.current = false;
-    if (!(event.ctrlKey || event.metaKey) || event.altKey || selection || event.defaultPrevented
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.defaultPrevented
       || (event.target as Element).closest("[data-extra-row]")
       || composing.current || event.nativeEvent.isComposing || pending.current || pendingTemplateEdits.hasPending) return;
     const key = event.key.toLowerCase();
@@ -286,10 +296,11 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     if (!command) return;
     const state = useCanvasStore.getState();
     if (!state.hasHydratedBoard || state.board?.id !== boardId || state.board?.accessRole === "viewer") return;
-    const to = repeats.restore(command, active?.key ?? "", useCanvasStore.getState);
+    const to = repeats.restore(command, selection?.cursor ?? active?.key ?? "", useCanvasStore.getState);
     if (!to) return;
     event.preventDefault();
     event.stopPropagation();
+    if (selection) setSelection(to.key === selection.cursor ? { ...selection } : null);
     setFocus(to);
   };
   const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -306,6 +317,10 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
         changeRows("delete", selection.keys);
       } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
         event.preventDefault();
+        if (event.altKey) {
+          changeRows(event.key === "ArrowUp" ? "earlier" : "later", selection.keys);
+          return;
+        }
         const index = rows.findIndex(row => row.key === selection.cursor);
         const next = rows[index + (event.key === "ArrowUp" ? -1 : 1)];
         if (next) selectRow(next, event.shiftKey, false);
@@ -434,7 +449,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
           <button type="button" ref={selection?.cursor === row.key ? numberButton : undefined}
             data-select-template-row tabIndex={-1} aria-label={"Select row " + number} aria-pressed={selected}
             aria-controls={selection?.cursor === row.key ? actionBarId : undefined}
-            title="Select row · Shift-click for a range · Ctrl/⌘-click to toggle"
+            title="Select row · Shift-click for a range · Ctrl/⌘-click to toggle · Alt+↑/↓ to move selected rows"
             onPointerDown={event => event.preventDefault()}
             onClick={event => selectRow(row, event.shiftKey, event.ctrlKey || event.metaKey)}
             className="absolute top-0 left-0 w-[2.2em] cursor-pointer rounded bg-background/90 text-center font-sans text-[0.65em] leading-[2.2] tabular-nums text-foreground/70 select-none hover:text-primary focus-visible:outline-2 focus-visible:outline-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground">{number}</button>
@@ -461,6 +476,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
       }}>Restore removed rows</button>}
     </div>)}
     {selection && <TemplateRowActions anchor={numberButton} id={actionBarId} count={selection.keys.size} copiedCount={copiedCount}
+      moves={rowMoveOptions(rows, selection.keys)}
       onAction={action => {
         if (action === "copy") void copyText(selectedRowText(template, rows, selection.keys));
         else if (action === "copyRows") copyRows(selection.keys);
