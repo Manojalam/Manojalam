@@ -77,6 +77,13 @@ const search = '[data-inline-template-popup] input[role="combobox"]';
 const selected = '[data-inline-template-popup] [role="option"][aria-selected="true"]';
 const waitFocus = selector => page.waitForFunction(selector => document.activeElement?.matches(selector), {}, selector);
 const press = key => page.keyboard.press(key);
+const rowCount = () => page.$$eval(active + " [data-inline-row]", rows => rows.length);
+async function jump(key, selector) {
+  await page.keyboard.down("Alt");
+  try { await press(key); } finally { await page.keyboard.up("Alt"); }
+  await waitFocus(selector);
+  assert.equal(await rowCount(), 4);
+}
 async function previous() {
   await page.keyboard.down("Shift");
   try { await press("Tab"); } finally { await page.keyboard.up("Shift"); }
@@ -128,9 +135,15 @@ try {
   const choice = () => page.$eval(selected, el => el.id);
   const original = await choice();
   await press("Tab");
-  assert.notEqual(await choice(), original);
+  const secondChoice = await choice();
+  assert.notEqual(secondChoice, original);
   await press("ArrowUp");
   assert.equal(await choice(), original);
+  await press("ArrowDown");
+  assert.equal(await choice(), secondChoice);
+  // The linked heading has no inputs. An upward jump must keep this search intact.
+  await jump("ArrowUp", search);
+  assert.equal(await choice(), secondChoice);
   await previous();
   assert.equal(await page.$(active + " [data-edit-sutra]"), null);
   await press("Tab");
@@ -146,6 +159,24 @@ try {
   await page.keyboard.type("1.3.2");
   await previous();
   assert.equal(await page.$eval(existing, el => el.textContent), label);
+  // Move directly between existing rows without accepting either lookup's suggestion.
+  const reference = search + '[aria-label="Find sūtra for Reference"]';
+  const final = active + ' textarea[aria-label="FinalForm"]';
+  await page.click(existing);
+  await waitFocus(search);
+  await page.keyboard.type("1.3.2");
+  await page.waitForSelector(selected);
+  await jump("ArrowDown", reference);
+  await page.keyboard.type("1.3.3");
+  await page.waitForSelector(selected);
+  await jump("ArrowDown", final);
+  await jump("ArrowDown", final);
+  assert.equal(await page.$eval(active + ' [data-row-field="lookup"]', el => el.textContent), "");
+  await jump("ArrowUp", reference);
+  await jump("ArrowUp", active + ' textarea[aria-label="Dhatu"]');
+  assert.equal(await page.$eval(existing, el => el.textContent), label);
+  await press("Tab");
+  await waitFocus(suffix);
   await press("Tab");
   await waitFocus(search);
   await page.click('[data-inline-template-popup] [aria-label="Close lookup"]');
@@ -161,7 +192,6 @@ try {
   await waitFocus(active + ' [aria-label="Add sūtra for Reference"]');
   await press("Tab");
   await waitFocus(search);
-  const rowCount = () => page.$$eval(active + " [data-inline-row]", rows => rows.length);
   assert.equal(await rowCount(), 5);
   await page.keyboard.down("Control");
   await press("z");
@@ -190,7 +220,7 @@ try {
   await checkSize(second + title, 30);
   assert.ok(await page.$(first + ' a[href*="/sutraani/1/3/1"]'));
   assert.deepEqual(errors, []);
-  console.log("PASS 30px linked heading in preview, saved cells, editing and reload, 20px body, sūtra Tab, Shift+Tab, arrow keys and Enter");
+  console.log("PASS 30px linked heading in preview, saved cells, editing and reload, 20px body, sūtra Tab, Shift+Tab, arrows, Alt+arrows and Enter");
 } catch (error) {
   console.error(errors, await page.evaluate(() => [document.activeElement?.outerHTML.slice(0, 230), document.body.innerText.slice(0, 430)]));
   throw error;

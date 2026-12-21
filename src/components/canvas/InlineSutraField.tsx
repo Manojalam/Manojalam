@@ -297,6 +297,6 @@ function SutraPicker({ root, field, value, target, items, limit, delimiter, onCh
       </button>}
       <button type="button" disabled={invalid || waiting} className={(!moreAllowed ? "ml-auto " : "") + "rounded bg-primary px-2 py-1.5 text-primary-foreground disabled:opacity-50"} onClick={() => save(false)}>{selected || entry ? "Save & next" : "Skip"}</button>
     </div>
-    <p className="text-xs text-muted-foreground">Tab or ↑/↓ to browse · Shift+Tab for previous field · Enter to save · Esc to skip</p>
+    <p className="text-xs text-muted-foreground">Tab or ↑/↓ to browse · Enter to save · Esc to skip · Shift+Tab for previous field · Alt+↑/↓ to switch rows without saving this lookup</p>
   </div>;
 }

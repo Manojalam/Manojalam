@@ -171,6 +171,18 @@ test("repeat immediately below the active instance, keep copy rules and skip rep
   assert.equal(rows[3].values.base.text, "खाद्");
 });
 
+test("vertical navigation follows visible rows through repeats and skips linked headings at section boundaries", () => {
+  const repeated = copyInlineRow(template, section, inlineRows(template, [section])[1], "copy");
+  const rows = inlineRows(template, [repeated, { ...section, id: "b" }]);
+  const [, first, copy, last, , second] = rows;
+  assert.equal(moveField(rows, first, "ending", "up"), undefined);
+  assert.deepEqual(moveField(rows, first, "ending", "down"), rowFocus(copy, copy.inputs[1]));
+  assert.deepEqual(moveField(rows, copy, "ending", "down"), rowFocus(last));
+  assert.deepEqual(moveField(rows, last, "result", "down"), rowFocus(second));
+  assert.deepEqual(moveField(rows, second, "base", "up"), rowFocus(last));
+  assert.equal(moveField(rows, rows.at(-1)!, "result", "down"), undefined);
+});
+
 test("removing a defined row leaves independent repeats and other sections intact", () => {
   const first = inlineRows(template, [section])[1];
   const one = copyInlineRow(template, section, first, "one");

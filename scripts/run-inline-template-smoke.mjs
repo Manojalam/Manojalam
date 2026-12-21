@@ -234,6 +234,30 @@ async function testBulkRows(kind) {
   };
   await page.click(target + " [data-field-instance]");
   await page.waitForSelector(first, { visible: true });
+  // Stay on Pratyaya through repeats, then fall back to the first editable
+  // field on a different row. The linked heading at the end is display-only.
+  const jump = async (key, row, field) => {
+    await page.keyboard.down("Alt");
+    try { await press(key); } finally { await page.keyboard.up("Alt"); }
+    assert.equal(await focus(), field);
+    assert.equal(await page.evaluate(() => document.activeElement.closest("[data-inline-row]")?.dataset.inlineRow), String(row));
+  };
+  await press("Tab");
+  await jump("ArrowUp", 1, "Pratyaya");
+  await jump("ArrowDown", 2, "Pratyaya");
+  await jump("ArrowDown", 3, "Pratyaya");
+  await jump("ArrowUp", 2, "Pratyaya");
+  await type("अ");
+  await jump("ArrowDown", 3, "Pratyaya");
+  await jump("ArrowUp", 2, "Pratyaya");
+  assert.equal(await page.evaluate(() => document.activeElement.value), "अ");
+  await press("Backspace");
+  await jump("ArrowDown", 3, "Pratyaya");
+  await jump("ArrowDown", 4, "Pratyaya");
+  await jump("ArrowDown", 5, "Result");
+  await jump("ArrowDown", 5, "Result");
+  await jump("ArrowUp", 4, "Dhatu");
+  await rows(["धातु", "पठ्", "गम्", "खाद्", "फलम्", "फलम्"]);
   // Returning to a field must cancel row selection before handling Delete.
   await choose(1);
   await choose(4, "Shift");
