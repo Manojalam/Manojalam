@@ -284,16 +284,27 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
   };
   const move = (id: string, direction: Parameters<typeof moveField>[3], repeatAtEnd = true) => {
     if (!active) return;
-    const next = moveField(rows, active, id, direction);
-    if (next === "repeat") {
-      if (repeatAtEnd) repeat();
-      else move(id, "down");
-    } else if (next) navigate(next);
-    else if (direction !== "back" && direction !== "up") { flush(); onBlur?.(); }
+    let next = moveField(rows, active, id, direction);
+    if (next === "repeat" && !repeatAtEnd) next = moveField(rows, active, id, "down");
+    if (next === "repeat") repeat();
+    else if (next) navigate(next);
+    // Enter can finish the editor. Vertical navigation stops at either edge.
+    else if (direction === "next" || direction === "nextDefined") { flush(); onBlur?.(); }
   };
-  // A copy can start with a lookup, which handles its own keys in a portal.
-  // Only intercept history until the first input in that row or its popup.
-  const rowHistoryKey = (event: KeyboardEvent<HTMLDivElement>) => {
+  const keyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    // Catch this before the sūtra popup handles arrows. Selected row numbers
+    // have their own shortcuts for moving the rows themselves.
+    if (active && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+      && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      const id = (event.target as HTMLElement).closest<HTMLElement>("[data-template-control]")?.dataset.templateControl;
+      if (id) {
+        event.preventDefault();
+        event.stopPropagation();
+        move(id, event.key === "ArrowUp" ? "up" : "down");
+        return;
+      }
+    }
     // Holding Delete must not erase the answer focused just after a row removal.
     if (deletingRows.current && event.key === "Delete" && event.repeat) {
       event.preventDefault();
@@ -301,9 +312,9 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
       return;
     }
     deletingRows.current = false;
-    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.defaultPrevented
-      || (event.target as Element).closest("[data-extra-row]")
-      || composing.current || event.nativeEvent.isComposing || pending.current || pendingTemplateEdits.hasPending) return;
+    // Only intercept history until the first input in the row or its popup.
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || (event.target as Element).closest("[data-extra-row]")
+      || pending.current || pendingTemplateEdits.hasPending) return;
     const key = event.key.toLowerCase();
     const command = key === "z" ? event.shiftKey ? "redo" : "undo" : key === "y" && !event.shiftKey ? "redo" : undefined;
     if (!command) return;
@@ -365,8 +376,6 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
       event.preventDefault(); move(fieldId, event.shiftKey ? "back" : "next");
     } else if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault(); move(fieldId, "next", false);
-    } else if (event.altKey && ["ArrowUp", "ArrowDown"].includes(event.key)) {
-      event.preventDefault(); move(fieldId, event.key === "ArrowUp" ? "up" : "down");
     }
   };
 
@@ -418,7 +427,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
       event.stopPropagation();
       changeRows("after", selection.keys, event.clipboardData);
     }}
-    onKeyDownCapture={rowHistoryKey} onInputCapture={() => repeats.clear()}
+    onKeyDownCapture={keyDownCapture} onInputCapture={() => repeats.clear()}
     onFocusCapture={event => {
       if (sections.length < 2) return;
       const nodeId = event.currentTarget.closest<HTMLElement>(".react-flow__node")?.dataset.id;

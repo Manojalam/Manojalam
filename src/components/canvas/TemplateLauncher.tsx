@@ -33,12 +33,15 @@ function PanelSection({ name, icon: Icon, label, children }: {
 
 const shortcuts = [
   ["Next field or repeat row", "Tab"],
+  ["Previous field", "Shift+Tab"],
+  ["Switch rows while editing a field", "Alt+↑/↓"],
+  ["Next template row (skip repeats)", "Ctrl+Enter"],
+  ["Change the selected row", "↑/↓"],
+  ["Move selected rows", "Alt+↑/↓"],
   ["Select a range of row numbers", "Shift+click"],
   ["Toggle individual row numbers", "Ctrl/⌘+click"],
   ["Delete selected rows", "Delete"],
   ["Undo a row change", "Ctrl+Z"],
-  ["Previous field", "Shift+Tab"],
-  ["Next template row", "Ctrl+Enter"],
   ["Repeat field", "Alt+Enter"],
   ["Add group after", "Alt+Shift+Enter"],
   ["Cycle sūtra results", "Tab or ↑/↓"],
