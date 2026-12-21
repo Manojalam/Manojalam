@@ -55,6 +55,8 @@ export function parseTemplateRows(input: string): TemplateRowClipboard | null {
         if (!kind || kind === "constant" || typeof value.text !== "string") return null;
         if (value.occurrenceIds !== undefined && (!Array.isArray(value.occurrenceIds)
           || !value.occurrenceIds.every(id => typeof id === "string" && id))) return null;
+        if (value.primaryGroupIndex !== undefined && (kind !== "multipart" || !Number.isSafeInteger(value.primaryGroupIndex)
+          || value.primaryGroupIndex < 0 || value.primaryGroupIndex > (value.occurrenceIds?.length ?? 0))) return null;
         if (value.href !== undefined && (typeof value.href !== "string" || (value.href && !isSafeLinkHref(value.href)))) return null;
         if (value.richText !== undefined && typeof value.richText !== "string") return null;
         if (value.paragraphStyle !== undefined && typeof value.paragraphStyle !== "string") return null;

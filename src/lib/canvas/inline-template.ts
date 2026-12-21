@@ -128,9 +128,9 @@ export function occurrenceTarget(row: InlineRow, key: string, group: boolean): O
   return { field, groupId, occurrenceId };
 }
 
-export function editOccurrence(section: CardSection, row: InlineRow, target: OccurrenceTarget, newId?: string) {
+export function editOccurrence(section: CardSection, row: InlineRow, target: OccurrenceTarget, newId?: string, side: "before" | "after" = "after") {
   return changeValues(section, row, values => newId
-    ? insertOccurrence(values, target, newId)
+    ? insertOccurrence(values, target, newId, side)
     : removeOccurrence(values, target));
 }
 
@@ -139,7 +139,7 @@ export function occurrenceFocus(row: InlineRow, target: OccurrenceTarget, newId?
   const { field, groupId, occurrenceId } = target;
   const ids = occurrenceIds(row.values, field.id, groupId);
   const index = ids.indexOf(occurrenceId);
-  const next = newId ?? (index === 0 ? "" : ids[index + 1] ?? ids[index - 1]);
+  const next = newId ?? (!occurrenceId ? "" : ids[index + 1] ?? ids[index - 1]);
   if (field.kind !== "multipart") return { key: row.key, fieldId: valueKey(field.id, groupId, next) };
   const first = field.parts?.find(part => row.inputs.some(input => decodeValueKey(input.id).fieldId === part.id));
   return { key: row.key, fieldId: first && valueKey(first.id, next) };

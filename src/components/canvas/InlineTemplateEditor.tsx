@@ -29,7 +29,7 @@ const useRowClipboard = create<{ boardId?: string; payload?: TemplateRowClipboar
 type Props = {
   template: BoardCardTemplate;
   sections: CardSection[];
-  onChange: (sections: CardSection[]) => void;
+  onChange: (sections: CardSection[], structureChanged: boolean) => void;
   onBlur?: () => void;
   className?: string;
   initialFocusPoint?: TextEntryTarget | null;
@@ -47,10 +47,12 @@ function fieldStyle(field: CardTemplateField): CSSProperties {
 
 const inputStyle = "mx-0.5 inline-block max-w-full min-w-[2.25em] resize-none rounded border border-foreground/25 bg-background px-1.5 align-middle text-foreground outline-none placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary [field-sizing:content]";
 
+type PartAction = "before" | "after" | "remove";
+
 function RepeatButtons({ row, target, onEdit }: {
   row: InlineRow;
   target?: OccurrenceTarget;
-  onEdit: (target: OccurrenceTarget, remove: boolean) => void;
+  onEdit: (target: OccurrenceTarget, action: PartAction) => void;
 }) {
   if (!target) return null;
   const { field } = target;
@@ -59,15 +61,23 @@ function RepeatButtons({ row, target, onEdit }: {
   if (!canAdd && count < 2) return null;
   const group = field.kind === "multipart";
   const name = (group ? "group " : "field ") + field.label;
-  const shortcut = group ? "Alt+Shift+Enter" : "Alt+Enter";
   return <span className="ml-0.5 hidden items-center gap-px rounded border border-border bg-background align-middle font-sans text-[0.72em] font-normal text-foreground group-focus-within/part:inline-flex">
-    {group && <span className="px-1 text-[0.85em]">Group</span>}
-    {canAdd && <button type="button" tabIndex={-1} title={"Repeat " + name + " (" + shortcut + ")"}
-      aria-label={"Repeat " + name} aria-keyshortcuts={shortcut} className="rounded p-1 hover:bg-primary/20"
-      onPointerDown={event => event.preventDefault()} onClick={() => onEdit(target, false)}><Plus size="1em" /></button>}
+    {group && <span className="px-1 text-[0.85em] text-muted-foreground">Group</span>}
+    {canAdd && (group ? (["before", "after"] as const).map(side => {
+      const label = "Add group " + side + " " + field.label;
+      return <button key={side} type="button" tabIndex={-1} aria-label={label}
+        title={label + (side === "after" ? " (Alt+Shift+Enter)" : "")}
+        aria-keyshortcuts={side === "after" ? "Alt+Shift+Enter" : undefined}
+        className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[0.85em] hover:bg-primary/15"
+        onPointerDown={event => event.preventDefault()} onClick={() => onEdit(target, side)}>
+        <Plus size="1em" />{side === "before" ? "Before" : "After"}
+      </button>;
+    }) : <button type="button" tabIndex={-1} title={"Repeat " + name + " (Alt+Enter)"}
+      aria-label={"Repeat " + name} aria-keyshortcuts="Alt+Enter" className="rounded p-1 hover:bg-primary/20"
+      onPointerDown={event => event.preventDefault()} onClick={() => onEdit(target, "after")}><Plus size="1em" /></button>)}
     {count > 1 && <button type="button" tabIndex={-1} title={"Remove this " + name}
       aria-label={"Remove " + name} className="rounded p-1 hover:bg-destructive/15 hover:text-destructive"
-      onPointerDown={event => event.preventDefault()} onClick={() => onEdit(target, true)}><X size="1em" /></button>}
+      onPointerDown={event => event.preventDefault()} onClick={() => onEdit(target, "remove")}><X size="1em" /></button>}
   </span>;
 }
 
@@ -108,7 +118,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
 
   // A draft is local to this object. Delay serialization, history and board layout
   // until a pause or departure. Never write an unmounted editor into another board.
-  const save = (final: boolean) => {
+  const save = (final: boolean, structureChanged = false) => {
     if (!pending.current && !template.fieldLinks?.some(link => link.mode === "once")) return;
     const store = useCanvasStore.getState();
     if (store.board?.id !== boardId || !store.hasHydratedBoard) return;
@@ -116,16 +126,16 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     if (!pending.current && next.every((section, i) => section === draft.current[i])) return;
     draft.current = next;
     pending.current = false;
-    onChange(next);
+    onChange(next, structureChanged);
   };
-  const flush = () => {
-    save(true);
+  const flush = (structureChanged = false) => {
+    save(true, structureChanged);
     pendingTemplateEdits.flush(owner);
   };
-  const edit = (sectionId: string, change: (section: CardSection) => CardSection, immediate = false) => {
+  const edit = (sectionId: string, change: (section: CardSection) => CardSection, immediate: boolean | "structure" = false) => {
     draft.current = draft.current.map(section => section.id === sectionId ? change(section) : section);
     pending.current = true;
-    if (immediate) return flush();
+    if (immediate) return flush(immediate === "structure");
     // The native input already displays each keystroke. Rebuild the surrounding
     // rows, links and separators only at a save boundary.
     pendingTemplateEdits.schedule(owner, () => { if (pending.current) save(false); }, () => composing.current);
@@ -230,7 +240,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     // Publish the whole selection once, including selections across sections.
     draft.current = next;
     pending.current = true;
-    flush();
+    flush(true);
     if (selection && (action === "earlier" || action === "later")) {
       const moved = rowFocus(rows.find(row => row.key === selection.cursor) ?? rows[first]);
       repeats.record(before, useCanvasStore.getState(), moved, moved);
@@ -246,14 +256,17 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     setSelection(null);
     setFocus(to);
   };
-  const editPart = (target: OccurrenceTarget, remove: boolean) => {
+  const editPart = (target: OccurrenceTarget, action: PartAction) => {
     if (!active) return;
     const count = targetCount(active.values, target);
-    if (remove ? count < 2 : !canRepeatField(target.field, count)) return;
+    if (action === "remove" ? count < 2 : !canRepeatField(target.field, count)) return;
     flush();
-    const id = remove ? undefined : crypto.randomUUID();
+    const before = useCanvasStore.getState();
+    const from = document.activeElement?.closest<HTMLElement>("[data-template-control]")?.dataset.templateControl;
+    const id = action === "remove" ? undefined : crypto.randomUUID();
     const to = occurrenceFocus(active, target, id);
-    edit(active.sectionId, section => editOccurrence(section, active, target, id), true);
+    edit(active.sectionId, section => editOccurrence(section, active, target, id, action === "before" ? "before" : "after"), "structure");
+    repeats.record(before, useCanvasStore.getState(), { key: active.key, fieldId: from }, to);
     setFocus(to);
   };
   const repeat = (copy = true) => {
@@ -262,7 +275,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     flush();
     const before = useCanvasStore.getState();
     const id = crypto.randomUUID();
-    edit(active.sectionId, section => copyInlineRow(template, section, active, id, copy), true);
+    edit(active.sectionId, section => copyInlineRow(template, section, active, id, copy), "structure");
     const next = inlineRows(template, draft.current).find(row => row.repeatId === id);
     if (!next) return;
     const to = rowFocus(next);
@@ -338,7 +351,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     if (event.key === "Enter" && event.altKey && fieldId && active) {
       event.preventDefault();
       const target = occurrenceTarget(active, fieldId, event.shiftKey);
-      if (target && !event.repeat) editPart(target, false);
+      if (target && !event.repeat) editPart(target, "after");
       return;
     }
     if (element.closest("[data-inline-template-popup]")) return;
@@ -471,7 +484,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
         }} />)}
       {!!section.deletedRowIds?.length && <button type="button" className="text-xs underline" onClick={() => {
         setSelection(null);
-        edit(section.id, item => ({ ...item, deletedRowIds: undefined }), true);
+        edit(section.id, item => ({ ...item, deletedRowIds: undefined }), "structure");
         setFocus(entryFocus(inlineRows(template, draft.current), JSON.stringify([section.id, "", ""])));
       }}>Restore removed rows</button>}
     </div>)}

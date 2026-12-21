@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { BoardCardTemplate, CardFieldValues, CardTemplateField } from "../types";
-import { newHomeworkTemplate, normalizeCardTemplates, renderCardTemplate, repeatCardSectionRow } from "./card-templates";
+import { newHomeworkTemplate, normalizeCardTemplates, renderCardTemplate, repeatCardSectionRow, syncCardSectionLinks } from "./card-templates";
 import { insertOccurrence, occurrenceIds, removeOccurrence, repeatRowValues, valueKey } from "./field-occurrences";
 import { fieldEntries } from "./template-field-entries";
 
@@ -84,6 +84,49 @@ test("copy a multipart set independently with part repeats and scoped conditiona
   const promoted = removeOccurrence(copied, target(group));
   assert.equal(display(promoted, group), "[ A, D ] — one + two");
   assert.equal(values[valueKey("word", "", "b")].text, "B");
+});
+
+test("prepend and insert around any group without redirecting links to the new first answer", () => {
+  const pair = { ...group, copyOnFieldRepeat: true, maxOccurrences: 4 };
+  const design = template(pair);
+  design.rows.push({ id: "end", indent: 0, fields: [field("title")] });
+  design.fieldLinks = [{ from: "word", to: "title", mode: "live" }];
+  const original = { word: { text: "B" } };
+  let answers = insertOccurrence(original, target(pair), "first", "before");
+  answers[valueKey("word", "first")].text = "A";
+  answers = insertOccurrence(answers, target(pair), "last", "after");
+  answers[valueKey("word", "last")].text = "D";
+  answers = insertOccurrence(answers, target(pair, "last"), "mid", "before");
+  assert.equal(answers[valueKey("word", "mid")].text, "D");
+  answers[valueKey("word", "mid")].text = "C";
+  assert.equal(insertOccurrence(answers, target(pair), "extra", "before"), answers);
+  assert.deepEqual(original, { word: { text: "B" } });
+  const saved = syncCardSectionLinks(design, { id: "one", extraRows: [], values: JSON.parse(JSON.stringify(answers)) });
+  assert.equal(saved.values.title.text, "B");
+  assert.deepEqual(occurrenceIds(saved.values, "pair"), ["first", "", "mid", "last"]);
+  const repeated = repeatRowValues([pair], saved.values);
+  assert.equal(display(repeated, pair), "[ A ] / [ B ] / [ C ] / [ D ]");
+  assert.deepEqual(occurrenceIds(repeatRowValues([{ ...pair, rowRepeatMode: "structure" }], answers), "pair"), ["first", "", "mid", "last"]);
+  assert.equal(display(removeOccurrence(answers, target(pair, "first")), pair), "[ B ] / [ C ] / [ D ]");
+  const promoted = removeOccurrence(answers, target(pair));
+  assert.equal(promoted.word.text, "C");
+  assert.equal(display(promoted, pair), "[ A ] / [ C ] / [ D ]");
+});
+
+test("a blank group before the original preserves slots and can take its place on deletion", () => {
+  const fields = { ...group, parts: [word, field("rule", { kind: "sutra" })] };
+  const values = { word: { text: "B" }, rule: { text: "rule", href: "https://example.org", sutraSlots: 3 } };
+  const inserted = insertOccurrence(values, target(fields), "new", "before");
+  assert.equal(inserted[valueKey("rule", "new")].sutraSlots, 3);
+  assert.equal(inserted[valueKey("rule", "new")].href, undefined);
+  assert.equal(inserted[valueKey("word", "new")], undefined);
+  inserted[valueKey("word", "new")] = { text: "A" };
+  const lastRemoved = removeOccurrence(inserted, target(fields));
+  assert.equal(lastRemoved.word.text, "A");
+  assert.equal(lastRemoved.pair.primaryGroupIndex, undefined);
+  assert.equal(lastRemoved.pair.occurrenceIds, undefined);
+  assert.equal(lastRemoved[valueKey("word", "new")], undefined);
+  assert.equal(display(lastRemoved, fields), "[ A ]");
 });
 
 test("a repeated row inherits the source structure, with part-level copy, structure and fresh choices", () => {

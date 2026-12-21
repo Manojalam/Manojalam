@@ -351,8 +351,10 @@ export interface BoardCardTemplate {
 
 export type CardFieldValues = Record<string, {
   text: string; href?: string; richText?: string; paragraphStyle?: string;
-  /** Ordered IDs after the original occurrence. Stored separately from display punctuation. */
+  /** Extra occurrence IDs in display order, separate from punctuation. */
   occurrenceIds?: string[];
+  /** Position of the original multipart group. Its linked fields keep their historic keys. */
+  primaryGroupIndex?: number;
   sutraSlots?: number;
   sutraSeparator?: string;
   /** During an idle save, a one-time copy still follows its source until the field loses focus. */

@@ -154,6 +154,53 @@ async function testOccurrences() {
   await page.waitForSelector(row + " [data-field-instance]");
   assert.match(await read(), /पठ् \[ इ, महे \]\n+पठ् \[ इ, महे \]/);
   console.log("Field and group insertion, order, limits, deletion, row copy, shared brackets and reload passed.");
+
+  // Prepending must leave the original linked identity on the existing group.
+  const roots = active + ' textarea[aria-label="Dhatu"]';
+  const checkGroups = async (expected, focused) => {
+    await page.waitForFunction((selector, count) => document.querySelectorAll(selector).length === count, {}, roots, expected.length);
+    const state = await page.$$eval(roots, fields => ({
+      words: fields.map(field => field.value),
+      focus: fields.indexOf(document.activeElement),
+    }));
+    assert.deepEqual(state.words, expected);
+    if (focused !== undefined) assert.equal(state.focus, focused);
+    assert.deepEqual(await answers(), expected.flatMap(() => ["इ", "महे"]));
+    assert.equal(await page.$eval(first, field => field.value), "पठ्");
+  };
+  await page.click(row + " [data-field-instance]");
+  await page.waitForSelector(first, { visible: true });
+  await clickVisible("Add group before Step");
+  await checkGroups(["पठ्", "पठ्"], 0);
+  await historyKey();
+  await checkGroups(["पठ्"]);
+  await historyKey(true);
+  await checkGroups(["पठ्", "पठ्"], 0);
+  await type("गम्");
+  await page.focus(first);
+  await clickVisible("Add group after Step");
+  await checkGroups(["गम्", "पठ्", "पठ्"], 2);
+  await type("भू");
+  await page.focus(first);
+  await clickVisible("Add group before Step");
+  await checkGroups(["गम्", "पठ्", "पठ्", "भू"], 1);
+  await type("कृ");
+  await clickVisible("Add group after Step");
+  await checkGroups(["गम्", "कृ", "कृ", "पठ्", "भू"], 2);
+  await clickVisible("Remove group Step");
+  const final = ["गम्", "कृ", "पठ्", "भू"];
+  await checkGroups(final);
+  await press("Escape");
+  await page.waitForSelector(active, { hidden: true });
+  await page.waitForFunction(() => document.body.innerText.includes("Saved on this device"));
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForSelector(row + " [data-field-instance]", { visible: true });
+  const sentence = final.map(word => word + " [ इ, महे ]").join(" / ");
+  assert.ok((await read()).replace(/\s+/g, " ").includes(sentence + " पठ् [ इ, महे ]"));
+  await page.click(row + " [data-field-instance]");
+  await checkGroups(final);
+  await press("Escape");
+  console.log("Group insertion on either side, focus, copy settings, undo/redo, removal and reload passed.");
 }
 
 async function testBulkRows(kind) {
@@ -278,11 +325,14 @@ async function testBulkRows(kind) {
 
 try {
   await page.goto(base, { waitUntil: "domcontentloaded" });
-  await testBulkRows("table");
-  await testBulkRows("shape");
-  await testBulkRows("matrix");
+  const groupsOnly = process.env.INLINE_GROUPS_ONLY === "1";
+  if (!groupsOnly) {
+    await testBulkRows("table");
+    await testBulkRows("shape");
+    await testBulkRows("matrix");
+  }
   await testOccurrences();
-  for (const kind of ["table", "shape", "matrix", "text", "sticky", "mindmap"]) {
+  for (const kind of groupsOnly ? [] : ["table", "shape", "matrix", "text", "sticky", "mindmap"]) {
     console.log("Checking", kind);
     await seed(kind);
     const target = host + (kind === "table" ? ' [data-cell-row="row"]' : "");
@@ -344,7 +394,7 @@ try {
     }
   }
   assert.deepEqual(errors, []);
-  console.log("Inline navigation, row undo/redo, native text undo, linked fields and persistence passed.");
+  if (!groupsOnly) console.log("Inline navigation, row undo/redo, native text undo, linked fields and persistence passed.");
 } catch (error) {
   console.error(errors, await focus(), await page.evaluate(() => document.body.innerText.slice(0, 550)));
   if (process.env.INLINE_TEST_SCREENSHOT) await page.screenshot({ path: process.env.INLINE_TEST_SCREENSHOT });
