@@ -96,19 +96,22 @@ test("a matching template with new IDs remaps nested fields, multiple groups, li
   });
   const from = make("from"), to = make("to");
   const [row] = inlineRows(from, [{ id: "a", extraRows: [], values: {
-    "from-parts": { text: "", occurrenceIds: ["g"] }, "from-word": { text: "कृ" },
+    "from-parts": { text: "", occurrenceIds: ["g"], primaryGroupIndex: 1 }, "from-word": { text: "कृ" },
     [valueKey("from-word", "g")]: { text: "गम्", occurrenceIds: ["w"] },
     [valueKey("from-word", "g", "w")]: { text: "भू" }, [valueKey("from-rule", "g")]: link,
   } }]);
-  const block = copyTemplateRows(from, [row], new Set([row.key]));
+  const block = parseTemplateRows(JSON.stringify(copyTemplateRows(from, [row], new Set([row.key]))))!;
   const section = { id: "b", values: {}, extraRows: [] };
   const [anchor] = inlineRows(to, [section]);
   const inserted = pasteTemplateRows(to, [section], anchor, "before", block, ids())!;
   const [result] = inlineRows(to, inserted.sections);
   assert.equal(result.row.id, "to-row");
+  assert.equal(result.values["to-parts"].primaryGroupIndex, 1);
   assert.deepEqual(result.values[valueKey("to-rule", "g")], link);
   assert.equal(result.values[valueKey("to-word", "g", "w")].text, "भू");
   assert.equal(renderCardSections(to, inserted.sections).text, renderCardSections(from, [{ ...section, values: row.values }]).text);
+  block.rows[0].values["from-parts"].primaryGroupIndex = 2;
+  assert.equal(parseTemplateRows(JSON.stringify(block)), null);
 });
 
 test("destination live links follow local answers while explicit copies keep one-time values", () => {

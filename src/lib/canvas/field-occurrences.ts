@@ -1,7 +1,7 @@
 import type { CardFieldValues, CardTemplateField } from "../types";
 import { emptySutraStructure } from "./append-sutra-field";
 
-/** The first answer keeps its historic key. Extra answers need both a group
+/** The original answer keeps its historic key. Extra answers need both a group
  * and a leaf identity, independent of the row repeat that contains them. */
 export function valueKey(fieldId: string, groupId = "", occurrenceId = "") {
   return groupId || occurrenceId ? "@occ:" + JSON.stringify([fieldId, groupId, occurrenceId]) : fieldId;
@@ -21,8 +21,12 @@ export function decodeValueKey(key: string) {
 
 /** Object key order is not durable across JSON database round trips. */
 export function occurrenceIds(values: CardFieldValues, fieldId: string, groupId = ""): string[] {
-  const ids = values[valueKey(fieldId, groupId)]?.occurrenceIds;
-  return Array.isArray(ids) ? ["", ...new Set(ids.filter(id => typeof id === "string" && !!id))] : [""];
+  const entry = values[valueKey(fieldId, groupId)];
+  if (!Array.isArray(entry?.occurrenceIds)) return [""];
+  const ids = [...new Set(entry.occurrenceIds.filter(id => typeof id === "string" && !!id))];
+  const index = entry.primaryGroupIndex ?? 0;
+  ids.splice(Number.isSafeInteger(index) && index > 0 && index <= ids.length ? index : 0, 0, "");
+  return ids;
 }
 
 export function valueKeys(values: CardFieldValues, fieldId: string, parentId?: string): string[] {
@@ -38,13 +42,16 @@ export function canRepeatField(field: CardTemplateField, count: number) {
   return field.kind !== "constant" && field.repeatable !== false && (field.maxOccurrences === undefined || count < field.maxOccurrences);
 }
 
-function setOrder(out: CardFieldValues, key: string, ids: string[]) {
-  if (ids.length) out[key] = { ...(out[key] ?? { text: "" }), occurrenceIds: ids };
-  else if (out[key]?.occurrenceIds) {
-    const next = { ...out[key] };
-    delete next.occurrenceIds;
-    out[key] = next;
-  }
+/** The empty ID identifies the original, even when new groups precede it. */
+function setOrder(out: CardFieldValues, key: string, order: string[]) {
+  if (order.length <= 1 && !out[key]?.occurrenceIds) return;
+  const next = { ...(out[key] ?? { text: "" }) };
+  const primary = order.indexOf("");
+  if (primary > 0) next.primaryGroupIndex = primary;
+  else delete next.primaryGroupIndex;
+  if (order.length > 1) next.occurrenceIds = order.filter(Boolean);
+  else delete next.occurrenceIds;
+  out[key] = next;
 }
 
 type Mode = "copy" | "structure" | "fresh";
@@ -57,7 +64,7 @@ function copyLeaf(source: CardFieldValues, out: CardFieldValues, field: CardTemp
     const target = valueKey(field.id, to, id);
     if (mode === "copy") out[target] = structuredClone(input);
     else if (field.kind === "sutra") out[target] = emptySutraStructure(input);
-    else if (!id && input.occurrenceIds?.length) setOrder(out, target, [...input.occurrenceIds]);
+    else if (!id && input.occurrenceIds?.length) setOrder(out, target, ["", ...input.occurrenceIds]);
   }
 }
 
@@ -73,7 +80,7 @@ export function repeatRowValues(fields: CardTemplateField[], source: CardFieldVa
       continue;
     }
     const groups = occurrenceIds(source, field.id);
-    setOrder(values, field.id, groups.slice(1));
+    setOrder(values, field.id, groups);
     for (const group of groups) for (const part of field.parts ?? []) {
       const partMode = rowRepeatMode(part);
       copyLeaf(source, values, part, group, group, mode === "structure" && partMode === "copy" ? "structure" : partMode);
@@ -93,8 +100,8 @@ export function targetCount(values: CardFieldValues, target: OccurrenceTarget) {
   return occurrenceIds(values, target.field.id, target.groupId).length;
 }
 
-/** Insert directly after the active occurrence, including in the middle of a set. */
-export function insertOccurrence(values: CardFieldValues, target: OccurrenceTarget, newId: string) {
+/** Copy from the selected group on either side, even when inserting before the original. */
+export function insertOccurrence(values: CardFieldValues, target: OccurrenceTarget, newId: string, groupSide: "before" | "after" = "after") {
   const { field, groupId, occurrenceId } = target;
   const order = occurrenceIds(values, field.id, groupId);
   const index = order.indexOf(occurrenceId);
@@ -113,18 +120,19 @@ export function insertOccurrence(values: CardFieldValues, target: OccurrenceTarg
       out[valueKey(field.id, groupId, newId)] = copy;
     }
   }
-  order.splice(index + 1, 0, newId);
-  setOrder(out, valueKey(field.id, groupId), order.slice(1));
+  order.splice(field.kind === "multipart" && groupSide === "before" ? index : index + 1, 0, newId);
+  setOrder(out, valueKey(field.id, groupId), order);
   return out;
 }
 
 export function removeOccurrence(values: CardFieldValues, target: OccurrenceTarget) {
   const { field, groupId, occurrenceId } = target;
   const order = occurrenceIds(values, field.id, groupId);
-  if (order.length === 1 || !order.includes(occurrenceId)) return values;
+  const index = order.indexOf(occurrenceId);
+  if (order.length === 1 || index < 0) return values;
   const out = { ...values };
-  // Removing the first occurrence promotes its neighbour to the original ID.
-  const removed = occurrenceId || order[1];
+  // Only removing the original promotes a neighbour to its linked identity.
+  const removed = occurrenceId || (order[index + 1] ?? order[index - 1]);
   if (field.kind === "multipart") {
     for (const part of field.parts ?? []) {
       for (const id of occurrenceIds(values, part.id, removed)) delete out[valueKey(part.id, removed, id)];
@@ -138,6 +146,6 @@ export function removeOccurrence(values: CardFieldValues, target: OccurrenceTarg
     if (!occurrenceId) out[valueKey(field.id, groupId)] = { ...(values[key] ?? { text: "" }) };
     delete out[key];
   }
-  setOrder(out, valueKey(field.id, groupId), order.slice(1).filter(id => id !== removed));
+  setOrder(out, valueKey(field.id, groupId), order.filter(id => id !== removed));
   return out;
 }

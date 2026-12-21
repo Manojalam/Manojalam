@@ -40,7 +40,7 @@ const shortcuts = [
   ["Previous field", "Shift+Tab"],
   ["Next template row", "Ctrl+Enter"],
   ["Repeat field", "Alt+Enter"],
-  ["Repeat group", "Alt+Shift+Enter"],
+  ["Add group after", "Alt+Shift+Enter"],
   ["Cycle sūtra results", "Tab or ↑/↓"],
   ["Choose sūtra", "Enter"],
   ["Finish editing", "Esc"],

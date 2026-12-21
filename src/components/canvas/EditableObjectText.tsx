@@ -17,21 +17,15 @@ export function FieldTemplateEditor({ nodeId, field, card, point, onBlur }: {
 }) {
   const history = useRef(false);
   const { template } = card;
-  return <InlineTemplateEditor template={template} sections={card.sections} initialFocusPoint={point} onBlur={onBlur} onChange={sections => {
+  return <InlineTemplateEditor template={template} sections={card.sections} initialFocusPoint={point} onBlur={onBlur} onChange={(sections, structureChanged) => {
     const state = useCanvasStore.getState();
     const owner = state.nodes.find(item => item.id === nodeId);
     if (!owner || owner.data.locked || state.board?.accessRole === "viewer" || state.layers.some(layer => layer.id === owner.data.layerId && layer.locked) || useUIStore.getState().presentationMode) return;
     const templates = readFieldTemplates(owner.data);
     if (templates[field]?.template.id !== template.id) return;
-    // Row actions get their own undo step between batches of ordinary typing.
-    const rowsChanged = sections.some((section, i) => {
-      const previous = templates[field].sections[i];
-      return (section.rowRepeats?.length ?? 0) !== (previous?.rowRepeats?.length ?? 0)
-        || (section.deletedRowIds?.length ?? 0) !== (previous?.deletedRowIds?.length ?? 0)
-        || JSON.stringify(section.rowOrder) !== JSON.stringify(previous?.rowOrder);
-    });
-    if (!history.current || rowsChanged) state.pushHistory();
-    history.current = !rowsChanged;
+    // Row and group actions get their own undo step between batches of ordinary typing.
+    if (!history.current || structureChanged) state.pushHistory();
+    history.current = !structureChanged;
     state.updateNodeData(nodeId, { fieldTemplates: { ...templates, [field]: {
       template, independent: true, sections: sections.map(section => syncCardSectionLinks(template, section, "preserve")),
     } } });
