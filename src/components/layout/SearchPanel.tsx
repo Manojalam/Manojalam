@@ -90,6 +90,8 @@ function OpenSearchPanel({ showReplace, toggleReplace, replacement, setReplaceme
   const [field, setField] = useState<SearchField>();
   const [mode, setMode] = useState<Mode>("text");
   const linkEdit = useLinkReplacement(mode, showReplace);
+  const removing = linkEdit.replacement?.removeSutra === true;
+  const hint = removing ? "Removes the matched sūtra, its attached meaning and the extra separator. Keeps the row." : hints[mode];
   const linkSearch = useMemo<LinkSearch | undefined>(() => mode === "text" ? undefined :
     { mode, query: searchQuery, cells, field }, [mode, searchQuery, cells, field]);
   const fieldOptions = useMemo(() => templateSearchOptions(
@@ -227,6 +229,10 @@ function OpenSearchPanel({ showReplace, toggleReplace, replacement, setReplaceme
       }
     }
     if (changed) {
+      if (all && removing) {
+        const where = scope === "board" ? "the entire board" : cells ? "the selected cells" : tableScope ? "the entire table" : "the selected objects";
+        if (!window.confirm(`Remove ${changed} matching sūtra${changed === 1 ? "" : "s"} from ${where}?\n\nThis also removes attached meanings and extra separators. The rows and other sūtras will stay in place.`)) return;
+      }
       clearHighlight();
       afterReplace.current = all ? 0 : activeIndex + (linkSearch ? 0 : searchTextOffsets(replacement, searchQuery).length);
       store.pushHistory();
@@ -235,7 +241,8 @@ function OpenSearchPanel({ showReplace, toggleReplace, replacement, setReplaceme
         ? { ...edge, label: edgePatches.get(edge.id), data: { ...edge.data, label: edgePatches.get(edge.id) } } : edge));
       setCounts({});
     }
-    setReplaceMessage(`${changed} replacement${changed === 1 ? "" : "s"}.${skipped ? ` ${skipped} locked or unchanged.` : ""}${changed ? " Undo restores the previous content." : ""}`);
+    const summary = removing ? `Removed ${changed} sūtra${changed === 1 ? "" : "s"}.` : `${changed} replacement${changed === 1 ? "" : "s"}.`;
+    setReplaceMessage(`${summary}${skipped ? ` ${skipped} locked or unchanged.` : ""}${changed ? " Undo restores the previous content." : ""}`);
   };
 
   useEffect(() => {
@@ -323,15 +330,17 @@ function OpenSearchPanel({ showReplace, toggleReplace, replacement, setReplaceme
       {linkSearch ? linkEdit.controls :
         <Input className="mr-8 w-52" placeholder="Replace with (empty deletes)" aria-label="Replace with" value={replacement} onChange={event => setReplacement(event.target.value)}
           onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); replace(false); } }} />}
-      <button disabled={!active || !ready} className="rounded bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-40" onClick={() => replace(false)}>Replace</button>
-      <button disabled={!ready} className="rounded border px-3 py-1.5 disabled:opacity-40" onClick={() => replace(true)}>Replace all</button>
+      <button disabled={!active || !ready} className={`rounded px-3 py-1.5 disabled:opacity-40 ${removing ? "border border-destructive/50 text-destructive" : "bg-primary text-primary-foreground"}`}
+        onClick={() => replace(false)}>{removing ? "Remove sūtra" : "Replace"}</button>
+      <button disabled={!ready} className={`rounded border px-3 py-1.5 disabled:opacity-40 ${removing ? "border-destructive/50 text-destructive" : ""}`}
+        onClick={() => replace(true)}>{removing ? "Remove all" : "Replace all"}</button>
       <span aria-live="polite" className="text-xs text-muted-foreground">{replaceMessage || (cells
-        ? cellSelection?.count === 1 ? "Replace all affects only this cell." : `Replace all affects only the ${cellSelection?.count} selected cells.`
-        : hints[mode])}</span>
+        ? `${removing ? "Remove all" : "Replace all"} affects only ${cellSelection?.count === 1 ? "this cell" : "the " + cellSelection?.count + " selected cells"}.`
+        : hint)}</span>
     </div>}
     {linkSearch && (currentLabel || !showReplace || cells || replaceMessage) && <div className="flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground">
       {currentLabel && <span className="max-w-80 truncate" title={currentLabel}>Found <strong className="font-medium text-foreground">{currentLabel}</strong></span>}
-      {(!showReplace || cells || replaceMessage) && hints[mode]}
+      {(!showReplace || cells || replaceMessage) && hint}
     </div>}
   </div>;
 }

@@ -3,7 +3,9 @@ import { normalizeLinkDisplayText, normalizeLinkHref } from "./rich-text-link";
 import { searchTextOffsets } from "./search-highlight";
 
 export type LinkSearchMode = "url" | "link" | "sutra";
-export type LinkReplacement = { href: string; label?: string; meaning?: string };
+export type LinkReplacement =
+  | { href: string; label?: string; meaning?: string; removeSutra?: never }
+  | { removeSutra: true; href?: never; label?: never; meaning?: never };
 
 function sutraNumber(href: string) {
   return normalizeLinkHref(href)?.match(/^https?:\/\/(?:www\.)?ashtadhyayi\.com\/sutraani\/([1-8])\/([1-4])\/(\d{1,3})\/?(?:[?#].*)?$/)?.slice(1).join(".");
@@ -131,13 +133,61 @@ function replaceLabel(element: Element, label: string) {
   return true;
 }
 
-export function searchLinkHtml(html: string, mode: LinkSearchMode, query: string, replacement?: LinkReplacement, occurrence?: number) {
+/** A list may share inline marks, or style the separators separately. Keep
+ * exactly one separator between surviving references without flattening HTML.
+ * Prose, other links, field boundaries and paragraphs start a new list. */
+function removeSutraLinks(body: HTMLElement, selected: Set<Element>, separator?: string) {
+  let previous: Element | undefined;
+  let kept = false;
+  let between: ChildNode[] = [];
+  const reset = () => { previous = undefined; kept = false; between = []; };
+  const gap = () => between.map(node => node.nodeName === "BR" ? "\n" : node.textContent).join("");
+  const removeGap = () => between.forEach(node => node.remove());
+  const visit = (element: Element) => {
+    if (element.matches("a[href]")) {
+      if (!sutraNumber(element.getAttribute("href")!)) { reset(); return; }
+      const removing = selected.has(element);
+      if (previous) {
+        const text = gap();
+        if (text === separator || (!/[\r\n]/.test(text) && /^[\s,;|/·•।॥+—–-]*$/u.test(text))) {
+          if (removing || !kept) removeGap();
+        } else kept = false;
+      }
+      previous = element;
+      between = [];
+      if (removing) element.remove();
+      else kept = true;
+      return;
+    }
+    if (element.hasAttribute("data-sutra-meaning")) {
+      if (!previous || !/^\s*[—–-]?\s*$/.test(gap())) { reset(); return; }
+      if (selected.has(previous)) {
+        removeGap();
+        element.remove();
+      }
+      between = [];
+      return;
+    }
+    if (element.matches(skip)) { reset(); return; }
+    const boundary = element.matches(block + ",[data-field-instance]");
+    if (boundary) reset();
+    for (const child of Array.from(element.childNodes)) {
+      if (child.nodeType === 3 || child.nodeName === "BR") {
+        if (previous) between.push(child);
+      } else if (child.nodeType === 1) visit(child as Element);
+    }
+    if (boundary) reset();
+  };
+  visit(body);
+}
+
+export function searchLinkHtml(html: string, mode: LinkSearchMode, query: string, replacement?: LinkReplacement, occurrence?: number, separator?: string) {
   const matches: string[] = [];
   let count = 0;
   if (!html || !query.trim() || typeof DOMParser === "undefined") return { html, matches, count };
   const body = new DOMParser().parseFromString("", "text/html").body;
   body.innerHTML = html;
-  const href = replacement && normalizeLinkHref(replacement.href);
+  const href = replacement?.href && normalizeLinkHref(replacement.href);
   const chosen = (index: number) => occurrence === undefined || occurrence === index;
   if (mode === "link") {
     const hits = unlinkedHits(body, query);
@@ -151,12 +201,18 @@ export function searchLinkHtml(html: string, mode: LinkSearchMode, query: string
   } else {
     const label = replacement?.label && normalizeLinkDisplayText(replacement.label);
     const parts = body.querySelectorAll("a[href],[data-sutra-meaning]");
+    const removals = new Set<Element>();
     parts.forEach((anchor, i) => {
       const old = anchor.getAttribute("href");
       const text = anchor.textContent ?? "";
       if (!old || !matchesLink(old, text, mode, query)) return;
       matches.push(text);
-      if (!href || !chosen(matches.length - 1) || (mode === "sutra" && !label)) return;
+      if (!chosen(matches.length - 1)) return;
+      if (mode === "sutra" && replacement?.removeSutra) {
+        removals.add(anchor);
+        return;
+      }
+      if (!href || (mode === "sutra" && !label)) return;
       let changed = old !== href;
       if (changed) anchor.setAttribute("href", href);
       if (mode === "sutra" && label) {
@@ -169,6 +225,10 @@ export function searchLinkHtml(html: string, mode: LinkSearchMode, query: string
       }
       if (changed) count++;
     });
+    if (removals.size) {
+      removeSutraLinks(body, removals, separator);
+      count = removals.size;
+    }
   }
   return { html: count ? body.innerHTML : html, matches, count };
 }

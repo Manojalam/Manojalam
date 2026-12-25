@@ -28,18 +28,18 @@ export function searchNodeLinks(node: Node, definitions: BoardCardTemplate[], se
   const matches: string[] = [];
   const patch: Record<string, unknown> = {};
   let count = 0;
-  const visit = (html: string) => {
+  const visit = (html: string, separator?: string) => {
     if (!html || (mode !== "link" && !/<a\b/i.test(html))) return;
     const at = occurrence === undefined ? undefined : occurrence - matches.length;
-    const result = searchLinkHtml(html, mode, query, replacement, at);
+    const result = searchLinkHtml(html, mode, query, replacement, at, separator);
     matches.push(...result.matches);
     count += result.count;
-    if (result.count) return result.html;
+    if (result.count) return result;
   };
   const ordinary = (plain: string, rich: string | undefined, update: (next: { plain: string; rich: string }) => void) => {
     if (field || (!rich && mode !== "link")) return;
-    const html = visit(rich || plainTextToRichText(plain));
-    if (html !== undefined) update({ plain: mode === "sutra" ? nodeRichTextPlainText(html) : plain, rich: html });
+    const result = visit(rich || plainTextToRichText(plain));
+    if (result) update({ plain: mode === "sutra" ? nodeRichTextPlainText(result.html) : plain, rich: result.html });
   };
 
   // Callers supply independent sections on edits, and shared read-only views for counts.
@@ -52,8 +52,9 @@ export function searchNodeLinks(node: Node, definitions: BoardCardTemplate[], se
         if (field && decodeValueKey(input.id).fieldId !== field.fieldId) continue;
         const answer = row.values[input.id];
         if (!answer?.text || (mode !== "link" && !answer.href && !answer.richText)) continue;
-        const html = visit(linkedFieldHtml(answer));
-        if (html === undefined) continue;
+        const result = visit(linkedFieldHtml(answer), answer.sutraSeparator ?? input.separator);
+        if (!result) continue;
+        const { html } = result;
         const section = sections.find(part => part.id === row.sectionId)!;
         const values = row.repeatId ? section.rowRepeats!.find(part => part.id === row.repeatId)!.values : section.values;
         const body = new DOMParser().parseFromString(html, "text/html").body;
@@ -65,6 +66,7 @@ export function searchNodeLinks(node: Node, definitions: BoardCardTemplate[], se
         if (wholeLink) links[0].replaceWith(...Array.from(links[0].childNodes));
         values[input.id] = {
           ...answer, pendingCopyFrom: undefined, text: templateValueText(html),
+          ...(replacement?.removeSutra && answer.sutraSlots && { sutraSlots: Math.max(1, answer.sutraSlots - result.count) }),
           richText: wholeLink && !body.childElementCount ? undefined : body.innerHTML,
           href: wholeLink || input.kind === "sutra" ? singleHref : undefined,
         };

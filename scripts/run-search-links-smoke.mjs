@@ -9,8 +9,11 @@ const refs = ["भूवादयो धातवः १.३.१", "उपदे
 const oldURL = "https://example.org/old";
 const newURL = "https://example.org/revised";
 const target = "https://example.org/note";
+const keep = ["परस्मैपदानां णलतुसुस्थलथुसणल्वमाः ३.४.८२", "https://ashtadhyayi.com/sutraani/3/4/82"];
+const remove = ["असंयोगाल्लिट् कित् १.२.५", "https://ashtadhyayi.com/sutraani/1/2/5"];
+const meaning = "अर्थः, उदाहरणम्";
 
-async function seed({ id, refs, oldURL }) {
+async function seed({ id, refs, oldURL, deletion }) {
   const template = {
     id: "practice", name: "Prakriya", style: { fontSize: 19, lineSpacing: 1.4, width: 900 },
     rows: [{ id: "step", indent: 0, fields: [
@@ -41,6 +44,19 @@ async function seed({ id, refs, oldURL }) {
       richText: `<p><strong>वार्तिकम्</strong> <a href="${oldURL}">वार्तिकम्</a> वार्तिकम्</p>`,
     } },
   ];
+  if (deletion) {
+    const { keep, remove, meaning } = deletion;
+    // The target is last in one list, in the middle of another, and outside the table.
+    for (const row of table.rows) {
+      const items = row.id === "first" ? [keep, remove] : [keep, remove, refs[3]];
+      row.templates.col.sections[0].values = { ...values, refs: {
+        text: items.map(([label, href]) => label + (href === remove[1] ? " — " + meaning : "")).join(", "),
+        richText: items.map(([label, href]) => `<a href="${href}">${label}</a>`
+          + (href === remove[1] ? ` — <span data-sutra-meaning="true">${meaning}</span>` : "")).join(", "),
+      } };
+    }
+    nodes[1].data = { text: remove[0], richText: `<p><a href="${remove[1]}">${remove[0]}</a></p>` };
+  }
   const db = await new Promise((resolve, reject) => {
     const r = indexedDB.open("manojalam-guest-boards", 1);
     r.onupgradeneeded = () => r.result.createObjectStore("boards", { keyPath: "id" });
@@ -107,6 +123,26 @@ async function checkFinal() {
   assert.equal(await page.$eval(note + " strong", el => el.textContent), "वार्तिकम्");
 }
 
+async function checkDeletion(first, second) {
+  for (const [row, items] of [["first", first], ["second", second]]) {
+    await verify(cell(row), [...items, ["व्याख्या", oldURL]]);
+    const text = await page.$eval(cell(row) + ' [data-field-label="root"]', el => el.closest("p").textContent.replace(/\s+/g, " ").trim());
+    const labels = items.map(([label, href]) => label + (href === remove[1] ? " — " + meaning : ""));
+    assert.equal(text, "पठ् [ " + labels.join(", ") + " ] व्याख्या");
+  }
+  await verify(note, [remove]);
+}
+
+async function removeEveryMatch(accept) {
+  let confirmed = false;
+  page.once("dialog", dialog => {
+    confirmed = dialog.type() === "confirm";
+    return accept ? dialog.accept() : dialog.dismiss();
+  });
+  await button("Remove all");
+  assert.ok(confirmed, "Removing all sūtras must prompt before changing the table");
+}
+
 try {
   await page.setViewport({ width: 1600, height: 1050 });
   await page.goto(base, { waitUntil: "domcontentloaded" });
@@ -147,8 +183,46 @@ try {
   await page.waitForFunction(() => document.body.innerText.includes("Saved on this device"));
   await page.reload({ waitUntil: "domcontentloaded" });
   await checkFinal();
+
+  const deletionId = id + "-remove";
+  await page.evaluate(seed, { id: deletionId, refs, oldURL, deletion: { keep, remove, meaning } });
+  await page.goto(base + "/app/boards/" + deletionId, { waitUntil: "domcontentloaded" });
+  const original = () => checkDeletion([keep, remove], [keep, remove, refs[3]]);
+  const removed = () => checkDeletion([keep], [keep, refs[3]]);
+  await original();
+  await openFromCell();
+  await search("sutra", "३.४.८२", 1);
+  await button("Remove sūtra");
+  await checkDeletion([remove], [keep, remove, refs[3]]);
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(panel, { hidden: true });
+  await ctrl("z");
+  await original();
+
+  await openFromCell();
+  await page.select(scope, "selection");
+  const newRule = await search("sutra", remove[1], 2);
+  await newRule.fill("9.9.999");
+  assert.equal(await page.$eval(panel, el => [...el.querySelectorAll("button")]
+    .some(b => !b.disabled && /^(Remove all|Replace all)$/.test(b.textContent))), false);
+  await newRule.click();
+  await ctrl("a");
+  await page.keyboard.press("Backspace");
+  await removeEveryMatch(false);
+  await original();
+  await removeEveryMatch(true);
+  await removed();
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(panel, { hidden: true });
+  await ctrl("z");
+  await original();
+  await page.locator('button[title^="Redo"], button[aria-label^="Redo"]').click();
+  await removed();
+  await page.waitForFunction(() => document.body.innerText.includes("Saved on this device"));
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await removed();
   assert.deepEqual(errors, []);
-  console.log("PASS cell, table and board link edits, adjacent sūtras, undo, URL safety, styling and reload");
+  console.log("PASS cell, table and board link edits, sūtra removal, separators, meanings, scope, cancel, undo/redo, URL safety, styling and reload");
 } catch (error) {
   console.error(errors, await page.evaluate(() => document.querySelector('[role="search"]')?.innerText));
   throw error;
