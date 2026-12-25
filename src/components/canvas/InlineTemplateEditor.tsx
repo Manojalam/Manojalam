@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { create } from "zustand";
 import type { BoardCardTemplate, CardFieldValues, CardSection, CardTemplateField } from "@/lib/types";
 import { syncCardSectionLinks } from "@/lib/canvas/card-templates";
+import { rowSutraChoices } from "@/lib/canvas/table-template-rows";
 import { inlineValueHtml } from "@/lib/canvas/template-value-html";
 import { changeField, changeInlineRows, copyInlineRow, editOccurrence, entryFocus, InlineRepeatHistory, inlineRows, moveField, moveInlineRows, occurrenceFocus, occurrenceTarget, rowFocus, rowMoveOptions, type InlineRow, type RowFocus } from "@/lib/canvas/inline-template";
 import { canRepeatField, targetCount, type OccurrenceTarget } from "@/lib/canvas/field-occurrences";
@@ -30,7 +31,7 @@ type Props = {
   template: BoardCardTemplate;
   sections: CardSection[];
   onChange: (sections: CardSection[], structureChanged: boolean) => void;
-  prepareTableDeletion?: (numbers: ReadonlySet<number>) => {
+  prepareTableDeletion?: (numbers: ReadonlySet<number>, bySutra?: { key: string; delimiter: string }) => {
     cellCount: number;
     rowCount: number;
     templateCount: number;
@@ -509,15 +510,23 @@ export function InlineTemplateEditor({ template, sections, onChange, prepareTabl
     </div>)}
     {selection && <TemplateRowActions anchor={numberButton} id={actionBarId} count={selection.keys.size} copiedCount={copiedCount}
       moves={rowMoveOptions(rows, selection.keys)}
-      prepareTableDeletion={prepareTableDeletion && (() => {
+      prepareTableDeletion={prepareTableDeletion && ((sutraKey?: string) => {
         flush();
-        const numbers = rows.filter(row => selection.keys.has(row.key)).map(row => row.number);
-        const plan = prepareTableDeletion(new Set(numbers));
+        const selected = rows.filter(row => selection.keys.has(row.key));
+        const numbers = selected.map(row => row.number);
+        const delimiter = useUIStore.getState().appSettings.sutraDelimiter;
+        const sutras = rowSutraChoices(selected, delimiter);
+        const sutra = sutras.find(item => item.key === sutraKey);
+        if (sutraKey && !sutra) {
+          toast.error("The selected sūtra changed. Select the template rows again.");
+          return;
+        }
+        const plan = prepareTableDeletion(new Set(numbers), sutra && { key: sutra.key, delimiter });
         if (!plan?.cellCount) {
           toast.error("The table changed. Select the template rows again.");
           return;
         }
-        return { ...plan, numbers, confirm: () => {
+        return { ...plan, numbers, sutras, sutra, confirm: () => {
           const before = useCanvasStore.getState();
           const next = before.hasHydratedBoard && before.board?.id === boardId && plan.apply();
           if (!next) {

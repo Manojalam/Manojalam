@@ -1,4 +1,4 @@
-// Only the temporary browser profile sees these two guest tables.
+// Only the temporary browser profile sees these guest boards.
 import assert from "node:assert/strict";
 import puppeteer from "puppeteer-core";
 
@@ -7,7 +7,7 @@ const id = "guest-delete-template-rows";
 const left = ["धातुः", "पठ्", "पठ् + लिट्", "पपाठ"];
 const right = ["प्रक्रिया", "गम्", "गम् + लिट्", "जगाम"];
 
-async function seed({ id, left, right }) {
+async function seed({ id, left, right, withSutras = false }) {
   const template = {
     id: "practice", name: "Prakriya", style: { fontSize: 18, lineSpacing: 1.4, width: 400 },
     rows: ["title", "step", "result"].map(id => ({ id: id + "-row", indent: 0, fields: [{ id, label: id, kind: "text" }] })),
@@ -34,6 +34,22 @@ async function seed({ id, left, right }) {
       ],
     } },
   }));
+  if (withSutras) {
+    template.rows[1].fields.push({ id: "sutra", label: "Sūtra", kind: "sutra" });
+    for (const node of nodes) {
+      const { left, right } = node.data.table.rows[0].templates;
+      // One linked rule in a pair on row 2 also occurs as a plain reference on row 3.
+      left.sections[0].values.sutra = {
+        text: "भूवादयो धातवः १.३.१, परोक्षे लिट् ३.२.११५",
+        richText: '<a href="https://ashtadhyayi.com/sutraani/1/3/1">भूवादयो धातवः १.३.१</a>, '
+          + '<a href="https://ashtadhyayi.com/sutraani/3/2/115">परोक्षे लिट् ३.२.११५</a>',
+      };
+      right.sections[0].values.sutra = { text: "परोक्षे लिट् 3.2.115" };
+      for (const card of [left, right]) {
+        card.sections[0].rowRepeats[0].values.sutra = { text: "कर्मणि द्वितीया २.३.२" };
+      }
+    }
+  }
   const db = await new Promise((resolve, reject) => {
     const request = indexedDB.open("manojalam-guest-boards", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("boards", { keyPath: "id" });
@@ -82,22 +98,38 @@ async function closePreview(button) {
   await click(dialog, button);
   await page.waitForSelector(dialog, { hidden: true });
 }
-async function check(removed = []) {
-  const expected = words => words.filter((_, i) => !removed.includes(i + 1));
+async function check(removed = [], removedRight = removed) {
+  const expected = (words, rows) => words.filter((_, i) => !rows.includes(i + 1));
   // A cell in edit mode also has a hidden read view. Check the active inputs instead.
   for (const [selector, words] of [
-    [cell("left"), expected(left)], [cell("right"), expected(right)], [cell("left", "more"), ["Only heading"]],
+    [cell("left"), expected(left, removed)], [cell("right"), expected(right, removedRight)], [cell("left", "more"), ["Only heading"]],
     [cell("left", "body", "other"), left], [cell("right", "body", "other"), right],
   ]) {
     await page.waitForFunction((selector, words) => {
       const host = document.querySelector(selector);
       if (!host) return false;
       const editor = host.querySelector("[data-inline-template]");
-      const fields = editor ? editor.querySelectorAll("[data-row-field],[data-template-control]") : host.querySelectorAll("[data-field-label]");
-      return fields.length === words.length && [...fields].every((field, i) => (field.value ?? field.textContent).trim() === words[i]);
+      // Ignore the automatic spacing spans between each step and its sūtras.
+      const fields = [...(editor ?? host).querySelectorAll(editor ? "[data-row-field],[data-template-control]" : "[data-field-label]")]
+        .filter(el => ["title", "step", "result"].includes(el.dataset.rowField ?? el.dataset.templateControl ?? el.dataset.fieldLabel));
+      return fields.length === words.length && fields.every((field, i) => (field.value ?? field.textContent).trim() === words[i]);
     }, {}, selector, words);
   }
   assert.match(await page.$eval(cell("right", "more"), el => el.innerText), /Ordinary text/);
+}
+
+async function previewSutra() {
+  await preview();
+  const select = dialog + ' select[aria-label="Match rows by"]';
+  const options = await page.$eval(select, el => [...el.options].map(option => ({ text: option.text, value: option.value })));
+  assert.equal(options.length, 3);
+  for (const [name, count] of [["भूवादयो", 1], ["परोक्षे", 2]]) {
+    const option = options.find(item => item.text.includes(name));
+    assert.ok(option, name + " should be selectable separately");
+    await page.select(select, option.value);
+    await page.waitForFunction((scope, count) => document.querySelector(scope)?.innerText.includes(count + " cell"), {}, dialog, count);
+    assert.match(await page.$eval(dialog, el => el.innerText), /all other sūtras and text on that row/i);
+  }
 }
 
 try {
@@ -127,8 +159,35 @@ try {
   await page.waitForFunction(() => document.body.innerText.includes("Saved on this device"));
   await page.reload({ waitUntil: "networkidle0" });
   await check([2, 3]);
+
+  const sutraId = id + "-sutras";
+  await page.evaluate(seed, { id: sutraId, left, right, withSutras: true });
+  await page.goto(base + "/app/boards/" + sutraId, { waitUntil: "networkidle0" });
+  await check();
+  await page.locator(cell("left") + ' [data-field-label="step"]').click();
+  await previewSutra();
+  await closePreview("Cancel");
+  await check();
+  await previewSutra();
+  await closePreview("Delete across table");
+  await check([2], [3]);
+  await shortcut("Control", "z");
+  await check();
+  assert.match(await page.$eval(cell("left") + " [data-inline-template]", el => el.innerText), /भूवादयो.*परोक्षे/s);
+  await shortcut("Control", "y");
+  await check([2], [3]);
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("[data-inline-template]", { hidden: true });
+  await page.waitForFunction(() => document.body.innerText.includes("Saved on this device"));
+  await page.reload({ waitUntil: "networkidle0" });
+  await check([2], [3]);
+  for (const column of ["left", "right"]) {
+    const text = await page.$eval(cell(column), el => el.innerText);
+    assert.doesNotMatch(text, /भूवादयो|परोक्षे/);
+    assert.match(text, /कर्मणि द्वितीया/);
+  }
   assert.deepEqual(errors, []);
-  console.log("PASS table-wide template deletion, preview, cancellation, repeats, undo/redo, ranges, table isolation and reload");
+  console.log("PASS table-wide template deletion by number and sūtra, preview, cancellation, repeats, undo/redo, ranges, table isolation and reload");
 } catch (error) {
   console.error(errors, await page.evaluate(() => [
     document.querySelector("[data-table-row-delete]")?.innerText, document.querySelector('[data-id="grid"]')?.innerText,

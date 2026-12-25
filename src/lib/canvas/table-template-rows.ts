@@ -1,16 +1,38 @@
 import type { BoardCardTemplate } from "../types";
-import { expandedSectionRows, syncCardSectionLinks } from "./card-templates";
-import { removeSectionRows } from "./inline-template";
+import { readSutraItems } from "./append-sutra-field";
+import { expandedSectionRows, fieldEntries, syncCardSectionLinks } from "./card-templates";
+import { removeSectionRows, type InlineRow } from "./inline-template";
 import { TABLE_LABEL, type CanvasTable, type TableTemplateContent } from "./table";
 
-/** Resolve the editor's row numbers independently in each cell, before any
- * removals. Only expand row identities here, without building field controls. */
-export function planTableRowDeletion(table: CanvasTable, numbers: ReadonlySet<number>, library: BoardCardTemplate[] = []) {
+export type SutraChoice = { key: string; label: string };
+
+/** Match individual references as shown by the editor. Never search through
+ * explanations, meanings or unrelated text for a number to delete. */
+export function rowSutraChoices(rows: readonly Pick<InlineRow, "row" | "values">[], delimiter: string): SutraChoice[] {
+  const choices = new Map<string, SutraChoice>();
+  for (const { row, values } of rows) {
+    for (const { field, value } of fieldEntries(row, values)) {
+      if (field.kind !== "sutra") continue;
+      for (const item of readSutraItems(value, field.separator ?? delimiter)) {
+        const label = item.text.trim();
+        if (!label) continue;
+        const key = item.number ? "number:" + item.number : "text:" + label.normalize("NFC");
+        if (!choices.has(key)) choices.set(key, { key, label });
+      }
+    }
+  }
+  return [...choices.values()];
+}
+
+/** Resolve either the displayed row numbers or a chosen sūtra independently
+ * in each cell before any removals. Numbered deletion never parses fields. */
+export function planTableRowDeletion(table: CanvasTable, numbers: ReadonlySet<number>, library: BoardCardTemplate[] = [],
+  bySutra?: { key: string; delimiter: string }) {
   const designs = new Map(library.map(template => [template.id, template]));
   const affectedDesigns = new Set<string>();
   let cellCount = 0, rowCount = 0;
   const update = (cells?: Record<string, TableTemplateContent>) => {
-    if (!cells || !numbers.size) return cells;
+    if (!cells || (!bySutra && !numbers.size)) return cells;
     let next = cells;
     for (const [column, card] of Object.entries(cells)) {
       if (column === TABLE_LABEL && !table.showRowLabels) continue;
@@ -18,7 +40,9 @@ export function planTableRowDeletion(table: CanvasTable, numbers: ReadonlySet<nu
       let number = 0;
       const before = rowCount;
       const sections = card.sections.map(section => {
-        const selected = expandedSectionRows(template, section).filter(() => numbers.has(++number));
+        const selected = expandedSectionRows(template, section).filter(entry => bySutra
+          ? rowSutraChoices([entry], bySutra.delimiter).some(choice => choice.key === bySutra.key)
+          : numbers.has(++number));
         if (!selected.length) return section;
         rowCount += selected.length;
         return syncCardSectionLinks(template, removeSectionRows(section, selected));

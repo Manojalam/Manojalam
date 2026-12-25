@@ -161,9 +161,9 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     }
     return true;
   };
-  const prepareRowDeletion = (source: TableAddress, numbers: ReadonlySet<number>) => {
+  const prepareRowDeletion = (source: TableAddress, numbers: ReadonlySet<number>, bySutra?: { key: string; delimiter: string }) => {
     const library = settings.cardTemplates;
-    const plan = planTableRowDeletion(table, numbers, library);
+    const plan = planTableRowDeletion(table, numbers, library, bySutra);
     const cell = getCellTemplate(plan.table, source.columnId, source.rowId);
     if (!cell || cell === getCellTemplate(table, source.columnId, source.rowId)) return;
     return {
@@ -567,7 +567,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
                   className="[&_p]:m-0 [&_a]:underline [&_a]:decoration-current" onChange={() => {}} />
               </div>
               {editable && cellEditing && <InlineTemplateEditor key={template.id} template={template} sections={card.sections} initialFocusPoint={editFocusPoint}
-                prepareTableDeletion={numbers => prepareRowDeletion(source, numbers)}
+                prepareTableDeletion={(numbers, bySutra) => prepareRowDeletion(source, numbers, bySutra)}
                 onChange={sections => {
                   const latest = readTable(useCanvasStore.getState().nodes.find(node => node.id === id)?.data.table);
                   const content = getCellTemplate(latest, source.columnId, source.rowId);
