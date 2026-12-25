@@ -7,7 +7,7 @@ const id = "guest-delete-template-rows";
 const left = ["धातुः", "पठ्", "पठ् + लिट्", "पपाठ"];
 const right = ["प्रक्रिया", "गम्", "गम् + लिट्", "जगाम"];
 
-async function seed({ id, left, right, withSutras = false }) {
+async function seed({ id, left, right, withSutras = false, repeatSutra = false }) {
   const template = {
     id: "practice", name: "Prakriya", style: { fontSize: 18, lineSpacing: 1.4, width: 400 },
     rows: ["title", "step", "result"].map(id => ({ id: id + "-row", indent: 0, fields: [{ id, label: id, kind: "text" }] })),
@@ -48,6 +48,8 @@ async function seed({ id, left, right, withSutras = false }) {
       for (const card of [left, right]) {
         card.sections[0].rowRepeats[0].values.sutra = { text: "कर्मणि द्वितीया २.३.२" };
       }
+      // The repeat on the right comes before the original in display order.
+      if (repeatSutra) right.sections[0].rowRepeats[0].values.sutra = { text: "परोक्षे लिट् ३.२.११५" };
     }
   }
   const db = await new Promise((resolve, reject) => {
@@ -118,7 +120,7 @@ async function check(removed = [], removedRight = removed) {
   assert.match(await page.$eval(cell("right", "more"), el => el.innerText), /Ordinary text/);
 }
 
-async function previewSutra() {
+async function previewSutra(expectOccurrence = false) {
   await preview();
   const select = dialog + ' select[aria-label="Match rows by"]';
   const options = await page.$eval(select, el => [...el.options].map(option => ({ text: option.text, value: option.value })));
@@ -127,7 +129,9 @@ async function previewSutra() {
     const option = options.find(item => item.text.includes(name));
     assert.ok(option, name + " should be selectable separately");
     await page.select(select, option.value);
+    if (expectOccurrence && name === "परोक्षे") return;
     await page.waitForFunction((scope, count) => document.querySelector(scope)?.innerText.includes(count + " cell"), {}, dialog, count);
+    assert.equal(await page.$(dialog + ' select[aria-label="Occurrence"]'), null);
     assert.match(await page.$eval(dialog, el => el.innerText), /all other sūtras and text on that row/i);
   }
 }
@@ -186,8 +190,37 @@ try {
     assert.doesNotMatch(text, /भूवादयो|परोक्षे/);
     assert.match(text, /कर्मणि द्वितीया/);
   }
+  const repeatedId = id + "-occurrences";
+  await page.evaluate(seed, { id: repeatedId, left, right, withSutras: true, repeatSutra: true });
+  await page.goto(base + "/app/boards/" + repeatedId, { waitUntil: "networkidle0" });
+  await check();
+  await page.locator(cell("left") + ' [data-field-label="step"]').click();
+  const occurrence = dialog + ' select[aria-label="Occurrence"]';
+  for (const [choice, removedLeft, removedRight] of [
+    ["1", [2], [2]], // The first match includes the only match in the source cell.
+    ["2", [], [3]], // The source stays intact when only the other cell has a second match.
+    ["all", [2], [2, 3]],
+  ]) {
+    await previewSutra(true);
+    await page.waitForSelector(occurrence, { visible: true });
+    assert.ok(await page.$eval(occurrence, select => select.selectedOptions[0].disabled));
+    assert.ok(await page.$eval(dialog, el => [...el.querySelectorAll("button")]
+      .some(button => button.textContent.trim() === "Delete across table" && button.disabled)));
+    await page.select(occurrence, choice);
+    const rowCount = removedLeft.length + removedRight.length;
+    const cellCount = [removedLeft, removedRight].filter(rows => rows.length).length;
+    await page.waitForFunction((scope, rows, cells) => {
+      const text = document.querySelector(scope)?.innerText;
+      return text?.includes(rows + " template row") && text.includes(cells + " cell");
+    }, {}, dialog, rowCount, cellCount);
+    await closePreview("Delete across table");
+    await check(removedLeft, removedRight);
+    if (choice !== "all") assert.match(await page.$eval(cell("right"), el => el.innerText), /परोक्षे/);
+    await shortcut("Control", "z");
+    await check();
+  }
   assert.deepEqual(errors, []);
-  console.log("PASS table-wide template deletion by number and sūtra, preview, cancellation, repeats, undo/redo, ranges, table isolation and reload");
+  console.log("PASS table-wide template deletion by number and sūtra occurrence, preview, cancellation, repeats, undo/redo, ranges, table isolation and reload");
 } catch (error) {
   console.error(errors, await page.evaluate(() => [
     document.querySelector("[data-table-row-delete]")?.innerText, document.querySelector('[data-id="grid"]')?.innerText,

@@ -67,3 +67,40 @@ test("unnumbered sūtra labels require a full match and work without row numbers
   const result = planTableRowDeletion(table, new Set(), [], { key: choice.key, delimiter });
   assert.deepEqual(result.table.rows[0].templates![column].sections[0].deletedRowIds, ["answer_row"]);
 });
+
+test("a chosen occurrence counts matching rows per cell in display order across sections", () => {
+  const table = createTable(1, 2);
+  const [a, b] = table.columns.map(column => column.id);
+  const template = newHomeworkTemplate("steps");
+  const one = { id: "one", values: { sutram: { text: target + delimiter + target } }, extraRows: [] };
+  table.rows[0].templates = {
+    [a]: { template, sections: [one] },
+    [b]: { template, sections: [
+      { ...one, deletedRowIds: ["answer_row"] },
+      { ...one, id: "two", rowOrder: ["copy", "answer_row", "question_row"],
+        rowRepeats: [{ id: "copy", rowId: "answer_row", values: { sutram: { text: "1.3.1" } } }] },
+      { id: "three", values: { explanation_sutra: { text: target } }, extraRows: [] },
+    ] },
+  };
+  const [choice] = rowSutraChoices(inlineRows(template, [one]), delimiter);
+  const plan = (occurrence?: number | "all") =>
+    planTableRowDeletion(table, new Set([2]), [], { key: choice.key, delimiter, occurrence });
+
+  const first = plan(1);
+  assert.deepEqual([first.maxOccurrences, first.cellCount, first.rowCount], [3, 2, 2]);
+  assert.deepEqual(first.table.rows[0].templates![a].sections[0].deletedRowIds, ["answer_row"]);
+  assert.deepEqual(first.table.rows[0].templates![b].sections[1].rowRepeats, []);
+
+  const second = plan(2);
+  assert.deepEqual([second.maxOccurrences, second.cellCount, second.rowCount], [3, 1, 1]);
+  assert.equal(second.table.rows[0].templates![a], table.rows[0].templates[a]);
+  assert.deepEqual(second.table.rows[0].templates![b].sections[1].deletedRowIds, ["answer_row"]);
+  assert.equal(second.table.rows[0].templates![b].sections[1].rowRepeats?.length, 1);
+  assert.deepEqual(plan(3).table.rows[0].templates![b].sections[2].deletedRowIds, ["explanation_row"]);
+
+  const absent = plan(4);
+  assert.equal(absent.table, table);
+  assert.deepEqual([absent.maxOccurrences, absent.cellCount, absent.rowCount], [3, 0, 0]);
+  assert.equal(plan("all").rowCount, 4);
+  assert.deepEqual(plan("all"), plan());
+});

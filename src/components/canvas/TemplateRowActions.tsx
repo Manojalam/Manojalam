@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDown, ArrowUp, Copy, CopyPlus, Rows3, Table2, Trash2 } from "lucide-react";
-import type { SutraChoice } from "@/lib/canvas/table-template-rows";
+import type { SutraChoice, SutraMatch } from "@/lib/canvas/table-template-rows";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
@@ -11,6 +11,8 @@ type TableDeletion = {
   numbers: number[];
   sutras: SutraChoice[];
   sutra?: SutraChoice;
+  occurrence?: SutraMatch["occurrence"];
+  maxOccurrences: number;
   cellCount: number;
   rowCount: number;
   templateCount: number;
@@ -23,7 +25,7 @@ type Props = {
   count: number;
   copiedCount: number;
   moves: { earlier: boolean; later: boolean };
-  prepareTableDeletion?: (sutraKey?: string) => TableDeletion | undefined;
+  prepareTableDeletion?: (sutraKey?: string, occurrence?: SutraMatch["occurrence"]) => TableDeletion | undefined;
   onAction: (action: "duplicate" | "copy" | "copyRows" | "before" | "after" | "earlier" | "later" | "delete" | "cancel") => void;
 };
 
@@ -65,7 +67,8 @@ export function TemplateRowActions({ anchor, id, count, copiedCount, moves, onAc
   });
 
   if (deletion) {
-    const { numbers, sutras, sutra, cellCount, rowCount, templateCount } = deletion;
+    const { numbers, sutras, sutra, cellCount, rowCount, templateCount, maxOccurrences, occurrence } = deletion;
+    const needsChoice = maxOccurrences > 1 && occurrence === undefined;
     const label = numbers.length === 1 ? "row " + numbers[0] : "rows " + numbers.join(", ");
     return <Dialog open onOpenChange={open => { if (!open) setDeletion(undefined); }}>
       <DialogContent data-table-row-delete="" data-inline-template-popup="" data-export-ignore
@@ -77,7 +80,8 @@ export function TemplateRowActions({ anchor, id, count, copiedCount, moves, onAc
             {sutra ? "Delete rows containing this sūtra across this table?" : "Delete template " + label + " across this table?"}
           </DialogTitle>
           <DialogDescription aria-live="polite" aria-atomic="true">
-            This will remove <strong className="text-foreground">{rowCount} template {rowCount === 1 ? "row" : "rows"}</strong> from{" "}
+            {needsChoice ? "Found" : "This will remove"} <strong className="text-foreground">{rowCount} template {rowCount === 1 ? "row" : "rows"}</strong>{" "}
+            {needsChoice ? "in" : "from"}{" "}
             <strong className="text-foreground">{cellCount} {cellCount === 1 ? "cell" : "cells"}</strong>.
             {templateCount > 1 && " These cells use " + templateCount + " different templates."}
           </DialogDescription>
@@ -92,14 +96,34 @@ export function TemplateRowActions({ anchor, id, count, copiedCount, moves, onAc
             </optgroup>
           </select>
         </label>}
-        {sutra ? <p className="break-words text-sm">Every template row containing <strong className="text-base">{sutra.label}</strong> in a sūtra field
-          will be deleted, whatever its row number. <strong>This includes all other sūtras and text on that row.</strong></p>
+        {sutra && maxOccurrences > 1 && <label className="grid min-w-0 gap-1.5 text-sm font-medium">
+          Occurrence
+          <select aria-label="Occurrence" required className="w-full min-w-0 rounded-md border bg-background px-2 py-2 text-base"
+            value={occurrence ?? ""} onChange={event => {
+              const value = event.target.value;
+              setDeletion(prepareTableDeletion?.(sutra.key, value === "all" ? "all" : Number(value)));
+            }}>
+            <option value="" disabled>Choose which match to delete…</option>
+            {Array.from({ length: maxOccurrences }, (_, index) => <option key={index} value={index + 1}>
+              {["First match", "Second match", "Third match"][index] ?? "Match " + (index + 1)} in each cell
+            </option>)}
+            <option value="all">All matching rows in each cell</option>
+          </select>
+          <span className="text-xs font-normal text-muted-foreground">
+            {needsChoice ? "Some cells have more than one matching row. Matches are counted from the top of each cell."
+              : occurrence === 1 ? "This includes cells with only one matching row."
+              : occurrence === "all" ? "Every matching row will be removed."
+              : "Cells with fewer than " + occurrence + " matching rows are skipped."}
+          </span>
+        </label>}
+        {sutra ? <p className="break-words text-sm">Each deletion removes the entire row containing <strong className="text-base">{sutra.label}</strong>
+          {" "}in a sūtra field. <strong>This includes all other sūtras and text on that row.</strong></p>
           : <p className="text-sm">Each visible cell uses its own row numbers, including repeats. Missing numbers are skipped.
             The table layout, separate notes and saved templates stay in place.</p>}
         <p className="text-sm text-muted-foreground">Undo restores all affected cells together.</p>
         <div className="flex flex-wrap justify-end gap-2">
           <DialogClose asChild><Button type="button" variant="outline">Cancel</Button></DialogClose>
-          <Button type="button" variant="destructive" onClick={() => {
+          <Button type="button" variant="destructive" disabled={needsChoice} onClick={() => {
             setDeletion(undefined);
             deletion.confirm();
           }}>Delete across table</Button>

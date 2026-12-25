@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { create } from "zustand";
 import type { BoardCardTemplate, CardFieldValues, CardSection, CardTemplateField } from "@/lib/types";
 import { syncCardSectionLinks } from "@/lib/canvas/card-templates";
-import { rowSutraChoices } from "@/lib/canvas/table-template-rows";
+import { rowSutraChoices, type SutraMatch } from "@/lib/canvas/table-template-rows";
 import { inlineValueHtml } from "@/lib/canvas/template-value-html";
 import { changeField, changeInlineRows, copyInlineRow, editOccurrence, entryFocus, InlineRepeatHistory, inlineRows, moveField, moveInlineRows, occurrenceFocus, occurrenceTarget, rowFocus, rowMoveOptions, type InlineRow, type RowFocus } from "@/lib/canvas/inline-template";
 import { canRepeatField, targetCount, type OccurrenceTarget } from "@/lib/canvas/field-occurrences";
@@ -31,10 +31,11 @@ type Props = {
   template: BoardCardTemplate;
   sections: CardSection[];
   onChange: (sections: CardSection[], structureChanged: boolean) => void;
-  prepareTableDeletion?: (numbers: ReadonlySet<number>, bySutra?: { key: string; delimiter: string }) => {
+  prepareTableDeletion?: (numbers: ReadonlySet<number>, bySutra?: SutraMatch) => {
     cellCount: number;
     rowCount: number;
     templateCount: number;
+    maxOccurrences: number;
     apply: () => CardSection[] | undefined;
   } | undefined;
   onBlur?: () => void;
@@ -438,7 +439,9 @@ export function InlineTemplateEditor({ template, sections, onChange, prepareTabl
       event.stopPropagation();
       changeRows("after", selection.keys, event.clipboardData);
     }}
-    onKeyDownCapture={keyDownCapture} onInputCapture={() => repeats.clear()}
+    onKeyDownCapture={keyDownCapture} onInputCapture={event => {
+      if (!(event.target instanceof HTMLSelectElement)) repeats.clear();
+    }}
     onFocusCapture={event => {
       if (sections.length < 2) return;
       const nodeId = event.currentTarget.closest<HTMLElement>(".react-flow__node")?.dataset.id;
@@ -510,7 +513,7 @@ export function InlineTemplateEditor({ template, sections, onChange, prepareTabl
     </div>)}
     {selection && <TemplateRowActions anchor={numberButton} id={actionBarId} count={selection.keys.size} copiedCount={copiedCount}
       moves={rowMoveOptions(rows, selection.keys)}
-      prepareTableDeletion={prepareTableDeletion && ((sutraKey?: string) => {
+      prepareTableDeletion={prepareTableDeletion && ((sutraKey, occurrence) => {
         flush();
         const selected = rows.filter(row => selection.keys.has(row.key));
         const numbers = selected.map(row => row.number);
@@ -521,12 +524,12 @@ export function InlineTemplateEditor({ template, sections, onChange, prepareTabl
           toast.error("The selected sūtra changed. Select the template rows again.");
           return;
         }
-        const plan = prepareTableDeletion(new Set(numbers), sutra && { key: sutra.key, delimiter });
+        const plan = prepareTableDeletion(new Set(numbers), sutra && { key: sutra.key, delimiter, occurrence });
         if (!plan?.cellCount) {
           toast.error("The table changed. Select the template rows again.");
           return;
         }
-        return { ...plan, numbers, sutras, sutra, confirm: () => {
+        return { ...plan, numbers, sutras, sutra, occurrence, confirm: () => {
           const before = useCanvasStore.getState();
           const next = before.hasHydratedBoard && before.board?.id === boardId && plan.apply();
           if (!next) {

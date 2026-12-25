@@ -6,7 +6,7 @@ import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, typ
 import { toast } from "sonner";
 import { advanceSutraTableCell } from "@/lib/canvas/sutra-next-cell";
 import { tableTextTemplate } from "@/lib/canvas/table-text-format";
-import { planTableRowDeletion } from "@/lib/canvas/table-template-rows";
+import { planTableRowDeletion, type SutraMatch } from "@/lib/canvas/table-template-rows";
 import { moveTableRow, readTable, insertTableColumn, setTableRowLabels } from "@/lib/canvas/table";
 import { resizeTableGrid } from "@/lib/canvas/table-resize";
 import { TableGridResizeHandles } from "./TableGridResizeHandles";
@@ -161,14 +161,18 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     }
     return true;
   };
-  const prepareRowDeletion = (source: TableAddress, numbers: ReadonlySet<number>, bySutra?: { key: string; delimiter: string }) => {
+  const prepareRowDeletion = (source: TableAddress, numbers: ReadonlySet<number>, bySutra?: SutraMatch) => {
     const library = settings.cardTemplates;
     const plan = planTableRowDeletion(table, numbers, library, bySutra);
     const cell = getCellTemplate(plan.table, source.columnId, source.rowId);
-    if (!cell || cell === getCellTemplate(table, source.columnId, source.rowId)) return;
+    // A later occurrence may exist only in other cells of this table.
+    if (!cell || !plan.cellCount) return;
+    const laterMatch = typeof bySutra?.occurrence === "number" && bySutra.occurrence > 1;
+    if (!laterMatch && cell === getCellTemplate(table, source.columnId, source.rowId)) return;
     return {
-      cellCount: plan.cellCount, rowCount: plan.rowCount, templateCount: plan.templateCount,
+      cellCount: plan.cellCount, rowCount: plan.rowCount, templateCount: plan.templateCount, maxOccurrences: plan.maxOccurrences,
       apply: () => {
+        if (plan.maxOccurrences > 1 && !bySutra?.occurrence) return;
         // Never replay an old preview over a newer edit or a changed template.
         const state = useCanvasStore.getState();
         const owner = state.nodes.find(node => node.id === id);
