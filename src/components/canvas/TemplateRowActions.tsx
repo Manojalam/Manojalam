@@ -3,11 +3,14 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDown, ArrowUp, Copy, CopyPlus, Rows3, Table2, Trash2 } from "lucide-react";
+import type { SutraChoice } from "@/lib/canvas/table-template-rows";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 type TableDeletion = {
   numbers: number[];
+  sutras: SutraChoice[];
+  sutra?: SutraChoice;
   cellCount: number;
   rowCount: number;
   templateCount: number;
@@ -20,7 +23,7 @@ type Props = {
   count: number;
   copiedCount: number;
   moves: { earlier: boolean; later: boolean };
-  prepareTableDeletion?: () => TableDeletion | undefined;
+  prepareTableDeletion?: (sutraKey?: string) => TableDeletion | undefined;
   onAction: (action: "duplicate" | "copy" | "copyRows" | "before" | "after" | "earlier" | "later" | "delete" | "cancel") => void;
 };
 
@@ -62,22 +65,37 @@ export function TemplateRowActions({ anchor, id, count, copiedCount, moves, onAc
   });
 
   if (deletion) {
-    const { numbers, cellCount, rowCount, templateCount } = deletion;
+    const { numbers, sutras, sutra, cellCount, rowCount, templateCount } = deletion;
     const label = numbers.length === 1 ? "row " + numbers[0] : "rows " + numbers.join(", ");
     return <Dialog open onOpenChange={open => { if (!open) setDeletion(undefined); }}>
       <DialogContent data-table-row-delete="" data-inline-template-popup="" data-export-ignore
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto"
         onKeyDown={event => event.stopPropagation()}
         onCloseAutoFocus={event => { event.preventDefault(); anchor.current?.focus({ preventScroll: true }); }}>
         <DialogHeader>
-          <DialogTitle className="mr-5 max-h-28 overflow-auto">Delete template {label} across this table?</DialogTitle>
-          <DialogDescription>
+          <DialogTitle className="mr-5 max-h-28 overflow-auto leading-snug">
+            {sutra ? "Delete rows containing this sūtra across this table?" : "Delete template " + label + " across this table?"}
+          </DialogTitle>
+          <DialogDescription aria-live="polite" aria-atomic="true">
             This will remove <strong className="text-foreground">{rowCount} template {rowCount === 1 ? "row" : "rows"}</strong> from{" "}
             <strong className="text-foreground">{cellCount} {cellCount === 1 ? "cell" : "cells"}</strong>.
             {templateCount > 1 && " These cells use " + templateCount + " different templates."}
           </DialogDescription>
         </DialogHeader>
-        <p className="text-sm">Each visible cell uses its own row numbers, including repeats. Missing numbers are skipped.
-          The table layout, separate notes and saved templates stay in place.</p>
+        {sutras.length > 0 && <label className="grid min-w-0 gap-1.5 text-sm font-medium">
+          Match rows by
+          <select aria-label="Match rows by" className="w-full min-w-0 rounded-md border bg-background px-2 py-2 text-base"
+            value={sutra?.key ?? ""} onChange={event => setDeletion(prepareTableDeletion?.(event.target.value || undefined))}>
+            <option value="">Row {numbers.length === 1 ? "number" : "numbers"} · {numbers.join(", ")}</option>
+            <optgroup label="Sūtras in selected rows">
+              {sutras.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
+            </optgroup>
+          </select>
+        </label>}
+        {sutra ? <p className="break-words text-sm">Every template row containing <strong className="text-base">{sutra.label}</strong> in a sūtra field
+          will be deleted, whatever its row number. <strong>This includes all other sūtras and text on that row.</strong></p>
+          : <p className="text-sm">Each visible cell uses its own row numbers, including repeats. Missing numbers are skipped.
+            The table layout, separate notes and saved templates stay in place.</p>}
         <p className="text-sm text-muted-foreground">Undo restores all affected cells together.</p>
         <div className="flex flex-wrap justify-end gap-2">
           <DialogClose asChild><Button type="button" variant="outline">Cancel</Button></DialogClose>
@@ -114,7 +132,7 @@ export function TemplateRowActions({ anchor, id, count, copiedCount, moves, onAc
         title={prepareTableDeletion ? "Delete selected rows in this cell only" : "Delete selected rows"}
         onClick={() => onAction("delete")}><Trash2 size={15} />Delete</button>
       {prepareTableDeletion && <button type="button" aria-haspopup="dialog"
-        className="text-destructive hover:bg-destructive/10" title="Delete the same numbered template rows in every visible cell"
+        className="text-destructive hover:bg-destructive/10" title="Match template rows across visible cells by row number or sūtra"
         onClick={() => setDeletion(prepareTableDeletion())}><Table2 size={15} />Delete across table…</button>}
       <button type="button" className="hover:bg-accent" aria-keyshortcuts="Escape" onClick={() => onAction("cancel")}>Cancel</button>
       {copiedCount > 0 && <div className="flex basis-full flex-wrap items-center gap-1 border-t pt-1">

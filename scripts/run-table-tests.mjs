@@ -4,7 +4,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 const workspace = dirname(dirname(fileURLToPath(import.meta.url)));
 const output = join(workspace, ".table-test");
-const tests = ["table", "table-cell-clipboard", "table-text-format", "clipboard", "template-clipboard", "selection-text-style",
+const tests = ["table", "table-template-rows", "table-cell-clipboard", "table-text-format", "clipboard", "template-clipboard", "selection-text-style",
   "board-search", "search-navigation", "search-highlight", "search-replace", "template-field-search", "link-search"];
 if (relative(workspace, output) !== ".table-test") throw new Error("Unexpected test output path");
 try {
