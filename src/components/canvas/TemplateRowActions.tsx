@@ -1,8 +1,18 @@
 "use client";
 
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ArrowUp, Copy, CopyPlus, Rows3, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, CopyPlus, Rows3, Table2, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+
+type TableDeletion = {
+  numbers: number[];
+  cellCount: number;
+  rowCount: number;
+  templateCount: number;
+  confirm: () => void;
+};
 
 type Props = {
   anchor: RefObject<HTMLButtonElement | null>;
@@ -10,12 +20,14 @@ type Props = {
   count: number;
   copiedCount: number;
   moves: { earlier: boolean; later: boolean };
+  prepareTableDeletion?: () => TableDeletion | undefined;
   onAction: (action: "duplicate" | "copy" | "copyRows" | "before" | "after" | "earlier" | "later" | "delete" | "cancel") => void;
 };
 
 /** Keep actions at screen size even in a zoomed or scrollable cell. */
-export function TemplateRowActions({ anchor, id, count, copiedCount, moves, onAction }: Props) {
+export function TemplateRowActions({ anchor, id, count, copiedCount, moves, onAction, prepareTableDeletion }: Props) {
   const bar = useRef<HTMLDivElement>(null);
+  const [deletion, setDeletion] = useState<TableDeletion>();
   useLayoutEffect(() => {
     const button = anchor.current, panel = bar.current;
     if (!button || !panel) return;
@@ -49,6 +61,35 @@ export function TemplateRowActions({ anchor, id, count, copiedCount, moves, onAc
     };
   });
 
+  if (deletion) {
+    const { numbers, cellCount, rowCount, templateCount } = deletion;
+    const label = numbers.length === 1 ? "row " + numbers[0] : "rows " + numbers.join(", ");
+    return <Dialog open onOpenChange={open => { if (!open) setDeletion(undefined); }}>
+      <DialogContent data-table-row-delete="" data-inline-template-popup="" data-export-ignore
+        onKeyDown={event => event.stopPropagation()}
+        onCloseAutoFocus={event => { event.preventDefault(); anchor.current?.focus({ preventScroll: true }); }}>
+        <DialogHeader>
+          <DialogTitle className="mr-5 max-h-28 overflow-auto">Delete template {label} across this table?</DialogTitle>
+          <DialogDescription>
+            This will remove <strong className="text-foreground">{rowCount} template {rowCount === 1 ? "row" : "rows"}</strong> from{" "}
+            <strong className="text-foreground">{cellCount} {cellCount === 1 ? "cell" : "cells"}</strong>.
+            {templateCount > 1 && " These cells use " + templateCount + " different templates."}
+          </DialogDescription>
+        </DialogHeader>
+        <p className="text-sm">Each visible cell uses its own row numbers, including repeats. Missing numbers are skipped.
+          The table layout, separate notes and saved templates stay in place.</p>
+        <p className="text-sm text-muted-foreground">Undo restores all affected cells together.</p>
+        <div className="flex flex-wrap justify-end gap-2">
+          <DialogClose asChild><Button type="button" variant="outline">Cancel</Button></DialogClose>
+          <Button type="button" variant="destructive" onClick={() => {
+            setDeletion(undefined);
+            deletion.confirm();
+          }}>Delete across table</Button>
+        </div>
+      </DialogContent>
+    </Dialog>;
+  }
+
   return createPortal(
     <div ref={bar} id={id} role="group" aria-label="Template row actions" data-template-row-actions
       data-inline-template-popup data-export-ignore
@@ -70,7 +111,11 @@ export function TemplateRowActions({ anchor, id, count, copiedCount, moves, onAc
       <button type="button" className="hover:bg-accent" title="Copy only the text and links"
         onClick={() => onAction("copy")}><Copy size={15} />Copy text</button>
       <button type="button" className="text-destructive hover:bg-destructive/10" aria-keyshortcuts="Delete"
+        title={prepareTableDeletion ? "Delete selected rows in this cell only" : "Delete selected rows"}
         onClick={() => onAction("delete")}><Trash2 size={15} />Delete</button>
+      {prepareTableDeletion && <button type="button" aria-haspopup="dialog"
+        className="text-destructive hover:bg-destructive/10" title="Delete the same numbered template rows in every visible cell"
+        onClick={() => setDeletion(prepareTableDeletion())}><Table2 size={15} />Delete across table…</button>}
       <button type="button" className="hover:bg-accent" aria-keyshortcuts="Escape" onClick={() => onAction("cancel")}>Cancel</button>
       {copiedCount > 0 && <div className="flex basis-full flex-wrap items-center gap-1 border-t pt-1">
         <span role="status" className="mr-auto px-2 text-muted-foreground">{copiedCount} {copiedCount === 1 ? "row" : "rows"} copied</span>

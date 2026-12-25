@@ -149,7 +149,7 @@ export function copyInlineRow(template: BoardCardTemplate, section: CardSection,
   return repeatCardSectionRow(template, section, row.row.id, anchorId, "after", id, copyValues, row.repeatId);
 }
 
-function removeRows(section: CardSection, rows: InlineRow[]): CardSection {
+export function removeSectionRows(section: CardSection, rows: Pick<InlineRow, "row" | "repeatId">[]): CardSection {
   const hidden = rows.filter(row => !row.repeatId).map(row => row.row.id);
   const removed = new Set(rows.map(row => row.repeatId).filter(Boolean));
   return {
@@ -161,7 +161,7 @@ function removeRows(section: CardSection, rows: InlineRow[]): CardSection {
 }
 
 export function removeInlineRow(section: CardSection, row: InlineRow): CardSection {
-  return removeRows(section, [row]);
+  return removeSectionRows(section, [row]);
 }
 
 /** Linked answers belong to their own section. Never move a partial selection
@@ -221,7 +221,7 @@ export function changeInlineRows(template: BoardCardTemplate, sections: CardSect
   return sections.map(section => {
     const rows = bySection.get(section.id);
     if (!rows) return section;
-    if (action === "delete") return syncCardSectionLinks(template, removeRows(section, rows));
+    if (action === "delete") return syncCardSectionLinks(template, removeSectionRows(section, rows));
 
     // Repeats belong to a definition. Insert a block after its last selected
     // occurrence, even when the selection straddles the original row.
