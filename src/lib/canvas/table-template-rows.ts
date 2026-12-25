@@ -5,6 +5,7 @@ import { removeSectionRows, type InlineRow } from "./inline-template";
 import { TABLE_LABEL, type CanvasTable, type TableTemplateContent } from "./table";
 
 export type SutraChoice = { key: string; label: string };
+export type SutraMatch = { key: string; delimiter: string; occurrence?: number | "all" };
 
 /** Match individual references as shown by the editor. Never search through
  * explanations, meanings or unrelated text for a number to delete. */
@@ -27,26 +28,32 @@ export function rowSutraChoices(rows: readonly Pick<InlineRow, "row" | "values">
 /** Resolve either the displayed row numbers or a chosen sūtra independently
  * in each cell before any removals. Numbered deletion never parses fields. */
 export function planTableRowDeletion(table: CanvasTable, numbers: ReadonlySet<number>, library: BoardCardTemplate[] = [],
-  bySutra?: { key: string; delimiter: string }) {
+  bySutra?: SutraMatch) {
   const designs = new Map(library.map(template => [template.id, template]));
   const affectedDesigns = new Set<string>();
-  let cellCount = 0, rowCount = 0;
+  const occurrence = bySutra?.occurrence ?? "all";
+  let cellCount = 0, rowCount = 0, maxOccurrences = 0;
   const update = (cells?: Record<string, TableTemplateContent>) => {
     if (!cells || (!bySutra && !numbers.size)) return cells;
     let next = cells;
     for (const [column, card] of Object.entries(cells)) {
       if (column === TABLE_LABEL && !table.showRowLabels) continue;
       const template = designs.get(card.template.id) ?? card.template;
-      let number = 0;
+      let number = 0, matches = 0;
       const before = rowCount;
       const sections = card.sections.map(section => {
-        const selected = expandedSectionRows(template, section).filter(entry => bySutra
-          ? rowSutraChoices([entry], bySutra.delimiter).some(choice => choice.key === bySutra.key)
-          : numbers.has(++number));
+        const selected = expandedSectionRows(template, section).filter(entry => {
+          if (!bySutra) return numbers.has(++number);
+          if (!rowSutraChoices([entry], bySutra.delimiter).some(choice => choice.key === bySutra.key)) return false;
+          // Count matching rows once across all sections in this cell's display order.
+          matches++;
+          return occurrence === "all" || matches === occurrence;
+        });
         if (!selected.length) return section;
         rowCount += selected.length;
         return syncCardSectionLinks(template, removeSectionRows(section, selected));
       });
+      maxOccurrences = Math.max(maxOccurrences, matches);
       if (rowCount === before) continue;
       cellCount++;
       affectedDesigns.add(template.id);
@@ -64,6 +71,6 @@ export function planTableRowDeletion(table: CanvasTable, numbers: ReadonlySet<nu
   });
   return {
     table: cellCount ? { ...table, rows, headerTemplates } : table,
-    cellCount, rowCount, templateCount: affectedDesigns.size,
+    cellCount, rowCount, templateCount: affectedDesigns.size, maxOccurrences,
   };
 }
