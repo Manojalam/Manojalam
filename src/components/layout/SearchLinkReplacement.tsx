@@ -49,24 +49,27 @@ export function useLinkReplacement(mode: LinkSearchMode | "text", enabled: boole
   const meaning = selected && includeMeaning ? custom[selected.number] || meanings?.[selected.number] : undefined;
   const href = mode === "url" || mode === "link" ? normalizeLinkHref(input) : null;
   let replacement: LinkReplacement | undefined;
-  if (selected && (!includeMeaning || meaning)) {
+  const removing = lookup && input === "";
+  if (removing) {
+    replacement = { removeSutra: true };
+  } else if (selected && (!includeMeaning || meaning)) {
     const value = sutraFieldValue(selected);
     replacement = { label: value.text, href: value.href, meaning };
   } else if (href) replacement = { href };
 
   const controls = mode === "sutra" ? <>
-    <Input className="mr-8 w-52" aria-label="Replacement sūtra" placeholder="New sūtra number or text"
+    <Input className="mr-8 w-64" aria-label="Replacement sūtra" placeholder="New sūtra (empty removes)"
       value={input} onChange={event => setInput(event.target.value)} onPaste={event => pasteDestination(event, setInput)} />
-    {selected ? <span className="max-w-80 truncate font-medium" title={selected.text}>{sutraFieldValue(selected).text}</span>
+    {!removing && (selected ? <span className="max-w-80 truncate font-medium" title={selected.text}>{sutraFieldValue(selected).text}</span>
       : results.length ? <select aria-label="Choose replacement sūtra" className="max-w-80 rounded border bg-card p-2" value=""
         onChange={event => setInput(event.target.value)}>
         <option value="" disabled>Choose a sūtra…</option>
         {results.map(entry => <option key={entry.number} value={entry.number}>{sutraFieldValue(entry).text}</option>)}
-      </select> : <span className="text-xs text-muted-foreground">{!catalog ? "Loading sūtras…" : !catalog.length ? "Sūtra lookup unavailable" : input.trim() ? "No matching sūtra" : "Enter a number or search by name"}</span>}
-    <label className="flex items-center gap-1 text-xs">
+      </select> : <span className="text-xs text-muted-foreground">{!catalog ? "Loading sūtras…" : !catalog.length ? "Sūtra lookup unavailable" : input.trim() ? "No matching sūtra" : "Enter a number or search by name"}</span>)}
+    {!removing && <label className="flex items-center gap-1 text-xs">
       <input type="checkbox" checked={includeMeaning} onChange={event => setIncludeMeaning(event.target.checked)} />
       Update existing sūtrārtha
-    </label>
+    </label>}
     {selected && includeMeaning && <span className="max-w-72 truncate text-xs" title={meaning}>
       {meaning || (meanings ? "No meaning available for this sūtra" : "Loading meaning…")}
     </span>}

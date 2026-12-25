@@ -4,6 +4,7 @@ import { DOMParser, parseHTML } from "linkedom";
 import { cardSections, cardTemplateNodeData, newHomeworkTemplate } from "./card-templates";
 import { searchNodeLinks } from "./link-search";
 import { searchLinkHtml } from "./link-search-html";
+import { createTable, type CanvasTable } from "./table";
 
 const { document } = parseHTML("<html><body></body></html>");
 class BrowserParser {
@@ -13,6 +14,8 @@ Object.assign(globalThis, { document, DOMParser: BrowserParser, NodeFilter: { SH
 const body = (html: string) => new BrowserParser().parseFromString(html).body;
 const rule = (n: number) => "https://ashtadhyayi.com/sutraani/1/3/" + n;
 const replacement = { label: "हलन्त्यम् १.३.३", href: rule(3) };
+const removeSutra = { removeSutra: true } as const;
+const reference = (n: number, label: string) => `<a href="${rule(n)}">${label}</a>`;
 
 test("linking unlinked words spans marks without changing adjacent links, paragraphs or field boundaries", () => {
   const html = '<p><strong>Before वार्ति</strong><em>कम् after</em> <a href="/old">वार्तिकम्</a> वार्तिकम्</p>'
@@ -64,6 +67,90 @@ test("replacing the middle sūtra keeps custom glosses unless explicitly updated
   assert.equal(root.textContent, `A, ${replacement.label} — mine (note), C — other`);
   const updated = searchLinkHtml(html, "sutra", "1.3.2", { ...replacement, meaning: "new" });
   assert.equal(body(updated.html).textContent, `A, ${replacement.label} — new (note), C — other`);
+});
+
+test("removing a first, middle or last sūtra preserves the list and the remaining links", () => {
+  const labels = ["A", "B", "C"];
+  const html = "<p>पठ् [ " + labels.map((label, i) => reference(i + 1, label)).join(", ") + " ]</p>";
+  for (const n of [1, 2, 3]) {
+    const result = searchLinkHtml(html, "sutra", rule(n), removeSutra);
+    const root = body(result.html);
+    assert.equal(result.count, 1);
+    assert.deepEqual(result.matches, [labels[n - 1]]);
+    assert.equal(root.textContent, "पठ् [ " + labels.filter((_, i) => i + 1 !== n).join(", ") + " ]");
+    assert.deepEqual([...root.querySelectorAll("a")].map(a => a.getAttribute("href")), [1, 2, 3].filter(i => i !== n).map(rule));
+  }
+});
+
+test("removing a specific occurrence or all adjacent duplicates leaves no dangling separator", () => {
+  const html = [reference(1, "A"), reference(2, "B"), reference(2, "B again"), reference(3, "C")].join(", ");
+  const one = searchLinkHtml(html, "sutra", "१.३.२", removeSutra, 1);
+  assert.equal(one.count, 1);
+  assert.deepEqual(one.matches, ["B", "B again"]);
+  assert.equal(body(one.html).textContent, "A, B, C");
+  const all = searchLinkHtml(html, "sutra", "1.3.2", removeSutra);
+  assert.equal(all.count, 2);
+  assert.equal(body(all.html).textContent, "A, C");
+  assert.equal(body(searchLinkHtml(reference(2, "B") + ", " + reference(2, "B"), "sutra", rule(2), removeSutra).html).textContent, "");
+});
+
+test("sūtra deletion removes its attached meaning and spaced comma, preserving styling, notes and other lines", () => {
+  const first = reference(1, "<strong>A</strong>") + ' — <span data-sutra-meaning="true">gloss, one</span>';
+  const note = '<p>note, <a href="/other">B</a> — <span data-sutra-meaning="true">independent</span></p>';
+  for (const joiner of [" — ", "<br>"]) {
+    const html = `<p>[ ${first}  ,  ${reference(2, "<em>B</em>")}${joiner}<span data-sutra-meaning="true">gloss, two</span> ]</p>${note}`;
+    const root = body(searchLinkHtml(html, "sutra", rule(2), removeSutra).html);
+    assert.equal(root.firstElementChild?.textContent, "[ A — gloss, one ]");
+    assert.equal(root.lastElementChild?.textContent, body(note).textContent);
+    assert.equal(root.querySelector("strong")?.textContent, "A");
+    assert.equal(root.querySelectorAll("br").length, 0);
+    assert.equal(root.querySelectorAll("[data-sutra-meaning]").length, 2);
+  }
+});
+
+test("a sūtra removal request cannot delete URLs, prose or a link in another mode", () => {
+  const html = `<p>note, ${reference(2, "B")} (comment)</p><p>more, prose</p>`;
+  for (const mode of ["url", "link"] as const) {
+    const result = searchLinkHtml(html, mode, mode === "url" ? rule(2) : "note", removeSutra);
+    assert.equal(result.count, 0);
+    assert.equal(result.html, html);
+  }
+  const root = body(searchLinkHtml(html, "sutra", rule(2), removeSutra).html);
+  assert.equal(root.firstElementChild?.textContent?.replace(/\s+/g, " "), "note, (comment)");
+  assert.equal(root.lastElementChild?.textContent, "more, prose");
+  assert.equal(searchLinkHtml(html, "sutra", rule(2), { href: "" }).html, html);
+});
+
+test("table-wide sūtra deletion respects custom separators and keeps answers and repeated rows intact", () => {
+  const template = newHomeworkTemplate("practice");
+  const separator = " ∙ ";
+  template.rows[1].fields[1].separator = separator;
+  const table = createTable(1, 2);
+  const [a, b] = table.columns.map(column => column.id);
+  const refs = { text: "A" + separator + "B", richText: reference(1, "A") + separator + reference(2, "B"), sutraSlots: 2 };
+  const values = { answer: { text: "पठ्" }, sutram: refs };
+  table.rows[0].templates = {
+    [a]: { template, independent: true, sections: [{ id: "first", values, extraRows: ["note"] }] },
+    [b]: { template, independent: true, sections: [{ id: "second", values: { answer: { text: "गम्" }, sutram: { text: "B", href: rule(2) } }, extraRows: [],
+      rowRepeats: [{ id: "repeat", rowId: "answer_row", values }] }] },
+  };
+  const node = { id: "table", type: "table", position: { x: 0, y: 0 }, data: { table } };
+  const original = structuredClone(table);
+  const result = searchNodeLinks(node, [template], { mode: "sutra", query: rule(2) }, removeSutra);
+  assert.equal(result.count, 3);
+  const cells = (result.patch.table as CanvasTable).rows[0].templates!;
+  assert.deepEqual(cells[a].sections[0].extraRows, ["note"]);
+  assert.equal(cells[b].sections[0].values.answer.text, "गम्");
+  assert.equal(cells[b].sections[0].values.sutram?.text ?? "", "");
+  assert.equal(cells[b].sections[0].values.sutram?.href, undefined);
+  for (const updated of [cells[a].sections[0].values, cells[b].sections[0].rowRepeats![0].values]) {
+    assert.equal(updated.answer.text, "पठ्");
+    assert.equal(updated.sutram.text, "A");
+    assert.equal(updated.sutram.href, rule(1));
+    assert.equal(updated.sutram.sutraSlots ?? 1, 1);
+    assert.equal(body(updated.sutram.richText!).querySelector("a")?.getAttribute("href"), rule(1));
+  }
+  assert.deepEqual(table, original);
 });
 
 test("a single field match in a repeated template row updates both caches and leaves the original board intact", () => {
