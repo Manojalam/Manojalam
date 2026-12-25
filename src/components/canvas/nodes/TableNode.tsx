@@ -6,6 +6,7 @@ import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, typ
 import { toast } from "sonner";
 import { advanceSutraTableCell } from "@/lib/canvas/sutra-next-cell";
 import { tableTextTemplate } from "@/lib/canvas/table-text-format";
+import { planTableRowDeletion } from "@/lib/canvas/table-template-rows";
 import { moveTableRow, readTable, insertTableColumn, setTableRowLabels } from "@/lib/canvas/table";
 import { resizeTableGrid } from "@/lib/canvas/table-resize";
 import { TableGridResizeHandles } from "./TableGridResizeHandles";
@@ -158,6 +159,23 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     if (Number(node.style?.width) < minWidth) {
       state.setNodes(nodes => nodes.map(item => item.id === id ? { ...item, style: { ...item.style, width: Math.max(Number(item.style?.width) || 600, minWidth) } } : item));
     }
+    return true;
+  };
+  const prepareRowDeletion = (source: TableAddress, numbers: ReadonlySet<number>) => {
+    const library = settings.cardTemplates;
+    const plan = planTableRowDeletion(table, numbers, library);
+    const cell = getCellTemplate(plan.table, source.columnId, source.rowId);
+    if (!cell || cell === getCellTemplate(table, source.columnId, source.rowId)) return;
+    return {
+      cellCount: plan.cellCount, rowCount: plan.rowCount, templateCount: plan.templateCount,
+      apply: () => {
+        // Never replay an old preview over a newer edit or a changed template.
+        const state = useCanvasStore.getState();
+        const owner = state.nodes.find(node => node.id === id);
+        if (!owner || readTable(owner.data.table) !== table || state.settings.cardTemplates !== library) return;
+        if (write(plan.table)) return cell.sections;
+      },
+    };
   };
   const convert = (operation: TableConversion) => {
     if (!editable) return;
@@ -549,6 +567,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
                   className="[&_p]:m-0 [&_a]:underline [&_a]:decoration-current" onChange={() => {}} />
               </div>
               {editable && cellEditing && <InlineTemplateEditor key={template.id} template={template} sections={card.sections} initialFocusPoint={editFocusPoint}
+                prepareTableDeletion={numbers => prepareRowDeletion(source, numbers)}
                 onChange={sections => {
                   const latest = readTable(useCanvasStore.getState().nodes.find(node => node.id === id)?.data.table);
                   const content = getCellTemplate(latest, source.columnId, source.rowId);

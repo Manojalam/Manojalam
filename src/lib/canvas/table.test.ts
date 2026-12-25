@@ -1,6 +1,7 @@
 import { convertTableLayout } from "./table-transform";
 import { removeCellTemplate, clearTableCells, tableRowOrder, moveTableColumn, moveTableRow, addTableFooter, readTable, canMoveTableAxis, insertTableColumn, setTableRowLabels, hasTableCell } from "./table";
 import { newHomeworkTemplate } from "./card-templates";
+import { planTableRowDeletion } from "./table-template-rows";
 import { removeAppliedTemplateData, templatedCellCount } from "./remove-applied-template";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -560,6 +561,87 @@ test("removing a cell template empties only that cell and preserves design and l
   assert.deepEqual(result.columns, original.columns);
   assert.deepEqual(table, original);
   assert.equal(removeCellTemplate(result, column, row), result);
+});
+
+test("delete template lines by displayed position in each merged source, preserving notes and shorter cells", () => {
+  const table = createTable(2, 3);
+  const [a, b, c] = table.columns.map(col => col.id);
+  const [row, plain] = table.rows;
+  const template = newHomeworkTemplate("linked");
+  template.fieldLinks = [{ from: "answer", to: "question", mode: "live" }];
+  row.cells[0] = "Cell note";
+  plain.cells[0] = "Plain cell";
+  row.templates = {
+    [a]: { template, independent: true, sections: [{ id: "one", extraRows: ["Section note"],
+      values: { question: { text: "Old" }, answer: { text: "Old" }, explanation: { text: "Keep A" } } }] },
+    [b]: { template: newHomeworkTemplate("different"), independent: true, sections: [{ id: "two", extraRows: [],
+      values: { answer: { text: "Keep B" }, explanation: { text: "Remove explanation" } },
+      rowRepeats: [{ id: "copy", rowId: "answer_row", values: { answer: { text: "Remove copy" } } }],
+      rowOrder: ["question_row", "copy", "answer_row", "explanation_row"] }] },
+    [c]: { template, independent: true, sections: [{ id: "short", values: {}, extraRows: [],
+      deletedRowIds: ["answer_row", "explanation_row"] }] },
+  };
+  const merged = mergeTableCells(table, { rowId: row.id, columnId: a }, { rowId: row.id, columnId: b });
+  const snapshot = structuredClone(merged);
+  const { table: next, cellCount, rowCount } = planTableRowDeletion(merged, new Set([2, 4]));
+  assert.equal(cellCount, 2);
+  assert.equal(rowCount, 3);
+  assert.deepEqual(merged, snapshot);
+  assert.deepEqual(next.merges, merged.merges);
+  assert.deepEqual(next.rows[1], plain);
+  const cells = next.rows[0].templates!;
+  assert.deepEqual(cells[c], row.templates[c]);
+  assert.deepEqual(cells[a].template, template);
+  assert.deepEqual(cells[a].sections[0].deletedRowIds, ["answer_row"]);
+  assert.equal(cells[a].sections[0].values.question.text, "");
+  assert.deepEqual(cells[b].sections[0].rowRepeats, []);
+  assert.deepEqual(cells[b].sections[0].deletedRowIds, ["explanation_row"]);
+  const text = tablePlainText(readTable(JSON.parse(JSON.stringify(next))));
+  assert.match(text, /Cell note[\s\S]*Keep A[\s\S]*Section note[\s\S]*Keep B[\s\S]*Plain cell/);
+  assert.doesNotMatch(text, /Old|Remove copy|Remove explanation/);
+});
+
+test("table-wide deletion uses the active board design when a cell snapshot has an older row order", () => {
+  const table = createTable(1, 1);
+  const column = table.columns[0].id;
+  const template = newHomeworkTemplate("live");
+  const library = structuredClone(template);
+  library.rows.reverse();
+  table.rows[0].templates = { [column]: { template, independent: true, sections: [{
+    id: "step", values: { question: { text: "Keep" }, explanation: { text: "Remove" } }, extraRows: [],
+  }] } };
+  const plan = planTableRowDeletion(table, new Set([1]), [library]);
+  const cell = plan.table.rows[0].templates![column];
+  assert.deepEqual(cell.sections[0].deletedRowIds, [library.rows[0].id]);
+  assert.equal(cell.template.rows[0].id, library.rows[0].id);
+  assert.match(tablePlainText(plan.table), /Keep/);
+  assert.doesNotMatch(tablePlainText(plan.table), /Remove/);
+});
+
+test("template row numbers span sections and skip hidden headers and labels", () => {
+  const table = createTable(1, 1);
+  const column = table.columns[0].id;
+  const card = { template: newHomeworkTemplate("sections"), independent: true as const, sections: [
+    { id: "first", values: {}, deletedRowIds: ["question_row", "answer_row"], extraRows: ["Unnumbered"] },
+    { id: "second", values: {}, extraRows: [] },
+  ] };
+  table.headerTemplates = { [column]: card, [TABLE_LABEL]: card };
+  table.rows[0].templates = { [column]: card, [TABLE_LABEL]: card };
+  const visible = planTableRowDeletion({ ...table, showRowLabels: true }, new Set([2]));
+  assert.equal(visible.cellCount, 4);
+  const hidden = planTableRowDeletion({ ...table, showHeaderRow: false, showRowLabels: false }, new Set([2]));
+  assert.equal(hidden.cellCount, 1);
+  assert.deepEqual(hidden.table.headerTemplates, table.headerTemplates);
+  assert.deepEqual(hidden.table.rows[0].templates![TABLE_LABEL], card);
+  const sections = hidden.table.rows[0].templates![column].sections;
+  assert.deepEqual(sections[0], card.sections[0]);
+  assert.deepEqual(sections[1].deletedRowIds, ["question_row"]);
+  for (const numbers of [new Set<number>(), new Set([5])]) {
+    const noop = planTableRowDeletion(table, numbers);
+    assert.equal(noop.table, table);
+    assert.equal(noop.cellCount, 0);
+    assert.equal(noop.rowCount, 0);
+  }
 });
 
 test("whole-table removal empties only templated cells and preserves merged layout and plain text for export", () => {

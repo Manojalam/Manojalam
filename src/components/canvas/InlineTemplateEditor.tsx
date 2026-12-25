@@ -30,6 +30,12 @@ type Props = {
   template: BoardCardTemplate;
   sections: CardSection[];
   onChange: (sections: CardSection[], structureChanged: boolean) => void;
+  prepareTableDeletion?: (numbers: ReadonlySet<number>) => {
+    cellCount: number;
+    rowCount: number;
+    templateCount: number;
+    apply: () => CardSection[] | undefined;
+  } | undefined;
   onBlur?: () => void;
   className?: string;
   initialFocusPoint?: TextEntryTarget | null;
@@ -81,7 +87,7 @@ function RepeatButtons({ row, target, onEdit }: {
   </span>;
 }
 
-export function InlineTemplateEditor({ template, sections, onChange, onBlur, className = "", initialFocusPoint }: Props) {
+export function InlineTemplateEditor({ template, sections, onChange, prepareTableDeletion, onBlur, className = "", initialFocusPoint }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [owner] = useState(() => ({}));
   const [boardId] = useState(() => useCanvasStore.getState().board?.id);
@@ -207,6 +213,14 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     try { clipboard.setData(TEMPLATE_ROWS_MIME, JSON.stringify(payload)); }
     catch { /* The in-app copy and standard text formats are still available. */ }
   };
+  const finishRows = (before: ReturnType<typeof useCanvasStore.getState>, first: number, firstCopy?: string) => {
+    const updated = inlineRows(template, draft.current);
+    const target = firstCopy ? updated.find(row => row.repeatId === firstCopy) : updated[first] ?? updated.at(-1);
+    const to = target ? rowFocus(target) : { key: "" };
+    repeats.record(before, useCanvasStore.getState(), focus, to);
+    setSelection(null);
+    setFocus(to);
+  };
   const changeRows = (action: "duplicate" | "delete" | "before" | "after" | "earlier" | "later", keys: ReadonlySet<string>, clipboard?: DataTransfer) => {
     flush();
     const before = useCanvasStore.getState();
@@ -249,12 +263,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
       setFocus(moved);
       return;
     }
-    const updated = inlineRows(template, draft.current);
-    const target = firstCopy ? updated.find(row => row.repeatId === firstCopy) : updated[first] ?? updated.at(-1);
-    const to = target ? rowFocus(target) : { key: "" };
-    repeats.record(before, useCanvasStore.getState(), focus, to);
-    setSelection(null);
-    setFocus(to);
+    finishRows(before, first, firstCopy);
   };
   const editPart = (target: OccurrenceTarget, action: PartAction) => {
     if (!active) return;
@@ -292,6 +301,7 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     else if (direction === "next" || direction === "nextDefined") { flush(); onBlur?.(); }
   };
   const keyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
+    if ((event.target as Element).closest("[data-table-row-delete]")) return;
     if (event.defaultPrevented || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
     // Catch this before the sūtra popup handles arrows. Selected row numbers
     // have their own shortcuts for moving the rows themselves.
@@ -499,6 +509,26 @@ export function InlineTemplateEditor({ template, sections, onChange, onBlur, cla
     </div>)}
     {selection && <TemplateRowActions anchor={numberButton} id={actionBarId} count={selection.keys.size} copiedCount={copiedCount}
       moves={rowMoveOptions(rows, selection.keys)}
+      prepareTableDeletion={prepareTableDeletion && (() => {
+        flush();
+        const numbers = rows.filter(row => selection.keys.has(row.key)).map(row => row.number);
+        const plan = prepareTableDeletion(new Set(numbers));
+        if (!plan?.cellCount) {
+          toast.error("The table changed. Select the template rows again.");
+          return;
+        }
+        return { ...plan, numbers, confirm: () => {
+          const before = useCanvasStore.getState();
+          const next = before.hasHydratedBoard && before.board?.id === boardId && plan.apply();
+          if (!next) {
+            toast.error("The table changed. Review the rows before deleting.");
+            return;
+          }
+          // The whole table was written together. Never save this cell a second time.
+          draft.current = next;
+          finishRows(before, numbers[0] - 1);
+        } };
+      })}
       onAction={action => {
         if (action === "copy") void copyText(selectedRowText(template, rows, selection.keys));
         else if (action === "copyRows") copyRows(selection.keys);
