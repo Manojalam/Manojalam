@@ -361,10 +361,14 @@ async function testBulkRows(kind) {
   await rows(copies);
   await historyKey();
   await rows(initial);
-  await historyKey(true);
-  await rows(copies);
-  await historyKey();
-  await rows(initial);
+  // Exercise both quick undo and undo after the table has been remeasured.
+  for (const pause of kind === "table" ? [0, 250, 0] : [0]) {
+    await historyKey(true);
+    await rows(copies);
+    if (pause) await wait(pause);
+    await historyKey();
+    await rows(initial);
+  }
 
   await choose(2);
   await choose(4, "Control");

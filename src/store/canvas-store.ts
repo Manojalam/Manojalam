@@ -337,6 +337,7 @@ interface CanvasState {
   setRelationshipFanVisible: (sourceNodeId: string, relationType: string, visible: boolean) => void;
   pushHistory: () => void;
   undo: () => void;
+  undoRestoredStep: (position: { history: readonly unknown[]; historyIndex: number }) => void;
   redo: () => void;
   copySelected: () => void;
   paste: (payload?: Pick<ManojalamClipboardPayload, "nodes" | "edges" | "selectedNodeIds">, options?: { includeDescendants?: boolean; parentId?: string | null }) => boolean;
@@ -487,6 +488,42 @@ function cloneState(
 
 function sameHistoryEntry(a: HistoryEntry, b: HistoryEntry): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function undoBoardEdit(
+  get: () => CanvasState,
+  set: (patch: Partial<CanvasState>) => void,
+  restored?: { history: readonly unknown[]; historyIndex: number },
+) {
+  pendingTemplateEdits.flush();
+  const { history, historyIndex, nodes, edges, relationships, relationshipFans, layers, settings } = get();
+  // Only an editor that still owns the exact restored step can identify its
+  // predecessor directly. A pending edit may have changed branches on flush.
+  if (restored && (history !== restored.history || historyIndex !== restored.historyIndex)) return;
+  cancelPendingLayoutReflows();
+  if (historyIndex < 0) return;
+  const current = cloneState(nodes, edges, relationships, relationshipFans, layers, settings);
+  const atSnapshot = restored || sameHistoryEntry(history[historyIndex], current);
+  const targetIndex = atSnapshot ? historyIndex - 1 : historyIndex;
+  if (targetIndex < 0) return;
+  const nextHistory = history.slice();
+  nextHistory[targetIndex + 1] = current;
+  const entry = nextHistory[targetIndex];
+  const restoredNodes = structuredClone(entry.nodes);
+  const restoredEdges = structuredClone(entry.edges);
+  set({
+    nodes: restoredNodes,
+    edges: restoredEdges,
+    relationships: structuredClone(entry.relationships),
+    relationshipFans: structuredClone(entry.relationshipFans),
+    layers: structuredClone(entry.layers),
+    settings: structuredClone(entry.settings),
+    selectedNodeIds: restoredNodes.filter((node) => node.selected).map((node) => node.id),
+    selectedEdgeIds: restoredEdges.filter((edge) => edge.selected).map((edge) => edge.id),
+    history: nextHistory,
+    historyIndex: targetIndex,
+    saveStatus: "unsaved",
+  });
 }
 
 function relationshipGroupKey(sourceNodeId: string, relationType: string): string {
@@ -3101,34 +3138,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set({ history: newHistory, historyIndex: newHistory.length - 1 });
   },
 
-  undo: () => {
-    pendingTemplateEdits.flush();
-    cancelPendingLayoutReflows();
-    const { history, historyIndex, nodes, edges, relationships, relationshipFans, layers, settings } = get();
-    if (historyIndex < 0) return;
-    const current = cloneState(nodes, edges, relationships, relationshipFans, layers, settings);
-    let targetIndex = historyIndex;
-    if (history[targetIndex] && sameHistoryEntry(history[targetIndex], current)) targetIndex -= 1;
-    if (targetIndex < 0) return;
-    const nextHistory = history.slice();
-    nextHistory[targetIndex + 1] = current;
-    const entry = nextHistory[targetIndex];
-    const restoredNodes = structuredClone(entry.nodes);
-    const restoredEdges = structuredClone(entry.edges);
-    set({
-      nodes: restoredNodes,
-      edges: restoredEdges,
-      relationships: structuredClone(entry.relationships),
-      relationshipFans: structuredClone(entry.relationshipFans),
-      layers: structuredClone(entry.layers),
-      settings: structuredClone(entry.settings),
-      selectedNodeIds: restoredNodes.filter((node) => node.selected).map((node) => node.id),
-      selectedEdgeIds: restoredEdges.filter((edge) => edge.selected).map((edge) => edge.id),
-      history: nextHistory,
-      historyIndex: targetIndex,
-      saveStatus: "unsaved",
-    });
-  },
+  undo: () => undoBoardEdit(get, set),
+  undoRestoredStep: position => undoBoardEdit(get, set, position),
 
   redo: () => {
     pendingTemplateEdits.flush();

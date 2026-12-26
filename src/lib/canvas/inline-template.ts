@@ -24,7 +24,7 @@ type HistoryPosition = { history: readonly unknown[]; historyIndex: number };
 /** The board owns undo data. Keep only focus destinations and verify that
  * the current history branch still belongs to this editor's row repeats. */
 export class InlineRepeatHistory {
-  private position?: HistoryPosition;
+  private position?: HistoryPosition & { restored: boolean };
   private steps: { source: RowFocus; copy: RowFocus }[] = [];
   private cursor = 0;
 
@@ -46,18 +46,25 @@ export class InlineRepeatHistory {
     this.steps.push({ source, copy });
     if (this.steps.length > after.history.length) this.steps.shift();
     this.cursor = this.steps.length;
-    this.position = { history: after.history, historyIndex: after.historyIndex };
+    this.position = { history: after.history, historyIndex: after.historyIndex, restored: false };
   }
 
-  restore(command: "undo" | "redo", rowKey: string, getState: () => HistoryPosition & { undo(): void; redo(): void }) {
+  restore(command: "undo" | "redo", rowKey: string, getState: () => HistoryPosition & {
+    undo(): void; undoRestoredStep(position: HistoryPosition): void; redo(): void;
+  }) {
     const before = getState();
     const undo = command === "undo";
     const step = this.steps[undo ? this.cursor - 1 : this.cursor];
-    if (!step || !this.matches(before) || rowKey !== (undo ? step.copy.key : step.source.key)) return;
-    before[command]();
+    if (!step || !this.position || !this.matches(before) || rowKey !== (undo ? step.copy.key : step.source.key)) return;
+    // A new edit pushes its pre-edit snapshot. After undo or redo the index
+    // instead points at the displayed snapshot, even if layout has changed.
+    const undoIndex = this.position.restored ? before.historyIndex - 1 : before.historyIndex;
+    const targetIndex = undo ? undoIndex : before.historyIndex + 1;
+    if (undo && this.position.restored) before.undoRestoredStep(this.position);
+    else before[command]();
     const { history, historyIndex } = getState();
-    if (this.matches({ history, historyIndex })) return this.clear();
-    this.position = { history, historyIndex };
+    if (historyIndex !== targetIndex || this.matches({ history, historyIndex })) return this.clear();
+    this.position = { history, historyIndex, restored: true };
     this.cursor += undo ? -1 : 1;
     return undo ? step.source : step.copy;
   }
