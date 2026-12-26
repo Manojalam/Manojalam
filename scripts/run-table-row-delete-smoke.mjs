@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer-core';
+import { tableAction } from './table-properties.mjs';
 const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
 const page = await browser.newPage();
 const base = process.env.BOARD_TEST_URL ?? 'http://localhost:3096';
@@ -14,7 +15,7 @@ try {
       { id: 'heading', aboveHeader: true, header: true, cells: ['Heading', ''] },
       { id: 'r1', cells: ['First', 'First B'] }, { id: 'r2', cells: ['Second', 'Second B'] },
       { id: 'footer', footer: true, cells: ['Footer', ''] }
-    ], merges: [{ rowIds: ['r1','r2'], columnIds: ['a'] }] };
+    ], merges: [{ rowIds: ['heading'], columnIds: ['a','b'] }, { rowIds: ['r1','r2'], columnIds: ['a'] }] };
     const nodes = [{ id: 'table', type: 'table', position: { x: 200, y: 200 }, style: { width: 550, height: 300 }, data: { table } }];
     const r = indexedDB.open('manojalam-guest-boards', 1); r.onupgradeneeded = () => r.result.createObjectStore('boards', { keyPath: 'id' });
     const db = await new Promise(resolve => { r.onsuccess = () => resolve(r.result); });
@@ -42,6 +43,25 @@ try {
   await page.click('[data-id="table"] [data-cell-row="r2"][data-cell-column="b"]');
   assert.ok((await page.$eval(table, e => e.textContent)).includes('Second B'));
   console.log('PASS row icons, merged rows, unchanged width, deletion and Undo');
+  const heading = '[data-cell-row="heading"][colspan="2"]';
+  const confirm = '#properties-table-tools [data-table-group="row"] [data-table-confirm]';
+  await page.click(heading);
+  await tableAction(page, 'row', 'Delete heading 1');
+  await page.waitForSelector(confirm, { visible: true });
+  await tableAction(page, 'row', 'Cancel');
+  assert.ok(await page.$(heading));
+  await tableAction(page, 'row', 'Delete heading 1');
+  await page.click(confirm);
+  await page.waitForSelector('[data-cell-row="heading"]', { hidden: true });
+  assert.deepEqual(await page.$$eval('[data-id="table"] tr[data-grid-row]', rows => rows.map(row => row.dataset.gridRow)),
+    ['$table-header', 'r1', 'r2', 'footer']);
+  assert.ok((await page.$eval(table, e => e.textContent)).includes('Second B'));
+  await page.mouse.click(1000, 150);
+  await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control');
+  await page.waitForSelector(heading);
+  await page.click(heading);
+  assert.ok((await page.$eval(heading, e => e.textContent)).includes('Heading'));
+  console.log('PASS cancel, delete only the merged heading from its row controls, and Undo');
   for (const id of ['heading','footer','r2']) {
     await page.click('[data-delete-row-id="'+id+'"]');
     await page.waitForFunction(id => !document.querySelector('[data-delete-row-id="'+id+'"]'), {}, id);

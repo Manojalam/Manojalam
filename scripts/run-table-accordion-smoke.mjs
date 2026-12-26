@@ -34,11 +34,58 @@ async function checkGroup(name) {
 const hasText = (selector, text) => page.waitForFunction((selector,text) => document.querySelector(selector)?.textContent.includes(text), {}, selector,text);
 const addBand = async (actionName, selector, text) => {
   await action("whole", actionName);
-  await page.waitForSelector(selector + " [contenteditable=true]", {visible:true});
+  await page.waitForSelector(selector + " [contenteditable=true]:focus", {visible:true});
   await page.keyboard.sendCharacter(text);
   await hasText(selector, text);
   await page.keyboard.press("Escape");
 };
+async function checkFitAllRows() {
+  const grid = "[data-id=practice] table";
+  const setSize = async (label, value) => {
+    const input = tool + ` input[aria-label="${label}"]`;
+    await page.focus(input);
+    await page.keyboard.down("Control");
+    await page.keyboard.press("a");
+    await page.keyboard.up("Control");
+    await page.keyboard.type(String(value));
+    assert.equal(await page.$eval(input, el => el.valueAsNumber), value);
+    await page.keyboard.press("Enter");
+  };
+  for (const [selector, height] of [["thead tr:first-child", 110], ["tfoot tr", 100]]) {
+    await page.click(grid + " " + selector + " [data-row]");
+    await tab("row");
+    await setSize("Row minimum height", height);
+    await page.waitForFunction((selector, height) => document.querySelector(selector).style.height === height + "px",
+      {}, grid + " " + selector, height);
+  }
+  await tab("whole");
+  await setSize("Selected item height", 680);
+  await page.waitForFunction(grid => document.querySelector(grid).offsetHeight >= 670, {}, grid);
+  const snapshot = () => page.$eval(grid, table => ({
+    height: table.style.height,
+    minimums: Array.from(table.rows, row => row.style.height),
+    widths: Array.from(table.querySelectorAll("col"), col => col.offsetWidth),
+    cells: Array.from(table.querySelectorAll("[data-cell-row]"), el => [el.textContent, el.rowSpan, el.colSpan]),
+  }));
+  const before = await snapshot();
+  assert.ok(before.height && before.minimums.length === 6 && before.minimums.every(Boolean));
+  const fitted = {...before, height:"", minimums:before.minimums.map(() => "")};
+  const verifyFit = async () => {
+    await page.waitForFunction(grid => {
+      const table = document.querySelector(grid);
+      return !table.style.height && table.offsetHeight < 670 && Array.from(table.rows).every(row => !row.style.height);
+    }, {}, grid);
+    assert.deepEqual(await snapshot(), fitted);
+  };
+  await action("whole","Fit all rows");
+  await verifyFit();
+  await page.click('button[title="Undo (⌘Z)"]');
+  await page.waitForFunction((grid, height) => document.querySelector(grid).style.height === height, {}, grid, before.height);
+  assert.deepEqual(await snapshot(), before);
+  await page.click('button[title="Redo (⌘⇧Z)"]');
+  await verifyFit();
+  console.log("PASS fit all rows, merged heading and footer, column widths, template answers and single-step undo/redo");
+}
 try {
   mkdirSync(".tmp", {recursive:true});
   await page.setViewport({width:1560,height:960});
@@ -49,7 +96,7 @@ try {
       rows:[{id:"line",indent:0,fields:[{id:"answer",label:"Result",kind:"text",color:"#6385ff"}]}],
     };
     const table = {
-      showRowLabels:true, labelHeader:"पुरुषः",
+      showRowLabels:true, labelHeader:"पुरुषः", headerMinHeight:80,
       columns:["एकवचनम्","द्विवचनम्","बहुवचनम्"].map((name,i) => ({id:"c"+i, name, width:180})),
       rows:[
         {id:"a", label:"प्रथमपुरुषः", cells:["","पठतः","पठन्ति"], templates:{c0:{template:card,independent:true,sections:[{id:"one",values:{answer:{text:"पठति"}},extraRows:[]}]}}},
@@ -57,6 +104,7 @@ try {
         {id:"c", label:"उत्तमपुरुषः", cells:["पठामि","पठावः","पठामः"]},
       ],
     };
+    table.rows.forEach((row, i) => { row.minHeight = 85 + i * 5; });
     const now = new Date().toISOString();
     const db = await new Promise((resolve,reject) => {
       const req = indexedDB.open("manojalam-guest-boards",1);
@@ -115,6 +163,7 @@ try {
   await page.waitForFunction(old => document.querySelector("[data-id=practice] table").offsetWidth === old,{},originalWidth);
   await addBand("Add heading","thead tr:first-child","अभ्यासः");
   await addBand("Add footer","tfoot tr","समाप्तम्");
+  await checkFitAllRows();
   await pick("b","c1");
   await action("column","Insert column left");
   await page.waitForSelector('tfoot [colspan="5"]');
@@ -123,7 +172,7 @@ try {
   await page.waitForSelector('thead [colspan="6"]');
   assert.equal(await page.$eval(cell("b","c1"),e=>e.cellIndex),4);
   await tab("whole");
-  await page.click(tool+' [aria-label="Header row"]');
+  await page.click(tool+' [aria-label="Column headers"]');
   await page.click(tool+' [aria-label="Row labels"]');
   await page.waitForSelector('tfoot [colspan="5"]');
   await hasText("thead","अभ्यासः");
@@ -140,7 +189,7 @@ try {
   await pick("b","c1");
   await tab("whole");
   assert.equal(await count('thead [data-grid-row="$table-header"]'),0);
-  await page.click(tool+' [aria-label="Header row"]');
+  await page.click(tool+' [aria-label="Column headers"]');
   await page.click(tool+' [aria-label="Row labels"]');
   await hasText(cell("$table-header","c1"),"द्विवचनम्");
   await hasText(cell("b","$row-label"),"मध्यमपुरुषः");
