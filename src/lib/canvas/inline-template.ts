@@ -89,20 +89,48 @@ export function entryFocus(rows: InlineRow[], instance?: string): RowFocus {
   return first ? rowFocus(first) : { key: "" };
 }
 
-export function moveField(rows: InlineRow[], current: InlineRow, fieldId: string, move: "next" | "back" | "up" | "down" | "nextDefined"): RowFocus | "repeat" | undefined {
+function verticalInput(current: InlineRow, target: InlineRow, source?: CardTemplateField) {
+  if (!source) return;
+  const exact = target.inputs.find(input => input.id === source.id);
+  if (exact) return exact;
+
+  // Independently added repeats have different keys. Follow their visible order
+  // and use the last available occurrence if the next row has fewer copies.
+  const byOrder = (matches: (field: CardTemplateField) => boolean) => {
+    const candidates = target.inputs.filter(matches);
+    if (candidates.length < 2) return candidates[0];
+    const index = current.inputs.filter(matches).indexOf(source);
+    return candidates[index] ?? candidates.at(-1);
+  };
+  const base = decodeValueKey(source.id).fieldId;
+  const sameField = byOrder(input => decodeValueKey(input.id).fieldId === base);
+  if (sameField) return sameField;
+
+  // Separately defined template rows have their own field IDs.
+  const label = (field: CardTemplateField) => field.label.trim().replace(/\s+/g, " ").normalize().toLowerCase();
+  const name = label(source);
+  if (name) return byOrder(input => input.kind === source.kind && label(input) === name);
+}
+
+export function moveField(rows: InlineRow[], current: InlineRow, fieldId: string,
+  move: "next" | "back" | "up" | "down" | "nextDefined" | "previousMatch" | "nextMatch"): RowFocus | "repeat" | undefined {
   const index = rows.indexOf(current);
   const field = current.inputs.findIndex(input => input.id === fieldId);
   if (move === "next") {
     return current.inputs[field + 1] ? rowFocus(current, current.inputs[field + 1]) : "repeat";
   }
   if (move === "back" && field > 0) return rowFocus(current, current.inputs[field - 1]);
-  const backward = move === "back" || move === "up";
+  const backward = move === "back" || move === "up" || move === "previousMatch";
   for (let i = index + (backward ? -1 : 1); rows[i]; i += backward ? -1 : 1) {
     const target = rows[i];
     if (!target.inputs.length) continue;
-    if (move === "nextDefined" && (target.repeatId || (target.sectionId === current.sectionId && target.row.id === current.row.id))) continue;
+    if (move === "nextDefined") {
+      if (target.repeatId || (target.sectionId === current.sectionId && target.row.id === current.row.id)) continue;
+      return rowFocus(target);
+    }
     if (move === "back") return rowFocus(target, target.inputs.at(-1));
-    return rowFocus(target, move === "nextDefined" ? undefined : target.inputs.find(input => input.id === fieldId));
+    const match = verticalInput(current, target, current.inputs[field]);
+    if (match || move === "up" || move === "down") return rowFocus(target, match);
   }
 }
 

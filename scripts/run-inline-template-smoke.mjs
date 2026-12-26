@@ -35,9 +35,9 @@ const host = '[data-id="target"]';
 const active = host + ' [data-inline-template]';
 const first = active + ' [data-template-control="root"]';
 
-async function seed(kind, { repeat = false, bulk = false } = {}) {
-  const id = "guest-inline-template-" + kind + (repeat ? "-repeat" : bulk ? "-bulk" : "");
-  await page.evaluate(async ({ id, kind, repeat, bulk }) => {
+async function seed(kind, { repeat = false, bulk = false, navigation = false } = {}) {
+  const id = "guest-inline-template-" + kind + (repeat ? "-repeat" : navigation ? "-navigation" : bulk ? "-bulk" : "");
+  await page.evaluate(async ({ id, kind, repeat, bulk, navigation }) => {
     const field = (id, label, props = {}) => ({ id, label, kind: "text", color: "#2563eb", ...props });
     const template = {
       id: "inline-practice", name: "Hidden template title",
@@ -63,6 +63,17 @@ async function seed(kind, { repeat = false, bulk = false } = {}) {
         values: { root: { text }, suffix: { text: "महे" } },
       }));
     }
+    if (navigation) {
+      // Push the second Pratyaya past the canvas edge when Properties opens.
+      sections[0].rowRepeats[0].values.root.text = "धातु ".repeat(9).trim();
+      template.rows.splice(1, 0,
+        { id: "r4", indent: 0, fields: [field("root2", "Dhatu"), field("suffix2", "Pratyaya")] },
+        { id: "r5", indent: 0, fields: [field("note", "Explanation")] },
+        { id: "r6", indent: 0, fields: [field("root3", "Dhatu"), field("suffix3", "Pratyaya")] });
+      Object.assign(sections[0].values, {
+        suffix: { text: "इ" }, suffix2: { text: "महे" }, note: { text: "अर्थः" }, suffix3: { text: "त" },
+      });
+    }
     const card = { template, sections, independent: true };
     const data = kind === "table" ? { text: "", table: {
       columns: [{ id: "col", name: "Class", width: 600 }], headerTemplates: { col: card }, rows: [
@@ -84,15 +95,61 @@ async function seed(kind, { repeat = false, bulk = false } = {}) {
       tx.onerror = () => reject(tx.error);
       tx.objectStore("boards").put({ id, title: "Inline template tests", storageMode: "local", accessRole: "owner",
         createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), content: {
-          nodes: [{ id: "target", type: kind === "matrix" ? "shape" : kind, position: { x: 140, y: 140 }, style: { width: 650, height: 330 }, data }],
+          nodes: [{ id: "target", type: kind === "matrix" ? "shape" : kind, position: { x: navigation ? 920 : 140, y: 140 }, style: { width: 650, height: 330 }, data }],
           edges: [], settings: { cardTemplates: [template] }, viewport: { x: 0, y: 0, zoom: 1 },
         } });
     });
     db.close();
-  }, { id, kind, repeat, bulk });
+  }, { id, kind, repeat, bulk, navigation });
   await page.goto(base + "/app/boards/" + id, { waitUntil: "domcontentloaded" });
   await page.waitForSelector(host + " [data-field-instance]", { visible: true });
   await wait(500);
+}
+
+async function testFieldNavigation() {
+  await seed("table", { bulk: true, navigation: true });
+  const cell = host + ' [data-cell-row="row"]';
+  await page.click(cell + " [data-field-instance]");
+  await page.waitForSelector('#board-properties [data-properties-header]', { visible: true });
+  await page.click(active + ' [data-template-control="suffix"]');
+  const check = async (row, value) => {
+    assert.deepEqual(await page.evaluate(() => {
+      const el = document.activeElement;
+      return [el.closest("[data-inline-row]")?.dataset.inlineRow, el.getAttribute("aria-label"), el.value];
+    }), [String(row), "Pratyaya", value]);
+    const bounds = await page.evaluate(() => {
+      const field = document.activeElement.getBoundingClientRect();
+      const panel = document.querySelector("#board-properties").getBoundingClientRect();
+      return { right: field.right, panel: panel.left };
+    });
+    assert.ok(bounds.right <= bounds.panel, JSON.stringify(bounds));
+  };
+  const jump = async (modifier, key, row, value) => {
+    await page.keyboard.down(modifier);
+    try { await page.keyboard.press(key); } finally { await page.keyboard.up(modifier); }
+    await wait(120);
+    await check(row, value);
+  };
+  await check(1, "इ");
+  await jump("Alt", "ArrowDown", 2, "महे");
+  await page.keyboard.sendCharacter("अ");
+  await jump("Alt", "ArrowDown", 3, "महे");
+  await jump("Alt", "ArrowDown", 4, "महे");
+  await jump("Alt", "ArrowDown", 5, "महे");
+  await page.keyboard.sendCharacter("थि");
+  await jump("Control", "ArrowDown", 7, "त");
+  await jump("Control", "ArrowDown", 7, "त");
+  await jump("Control", "ArrowUp", 5, "थि");
+  await jump("Control", "ArrowUp", 4, "महे");
+  await jump("Control", "ArrowUp", 3, "महे");
+  await jump("Control", "ArrowUp", 2, "अ");
+  await jump("Control", "ArrowUp", 1, "इ");
+  await jump("Control", "ArrowUp", 1, "इ");
+  assert.equal(await page.$$eval(active + " [data-inline-row]", rows => rows.length), 9);
+  await press("Escape");
+  await page.waitForSelector(active, { hidden: true });
+  assert.ok((await page.$eval(cell, node => node.innerText)).includes("अर्थः"));
+  console.log("Same-field navigation across existing repeats and separate row definitions with Properties open passed.");
 }
 
 async function testOccurrences() {
@@ -350,13 +407,15 @@ async function testBulkRows(kind) {
 try {
   await page.goto(base, { waitUntil: "domcontentloaded" });
   const groupsOnly = process.env.INLINE_GROUPS_ONLY === "1";
-  if (!groupsOnly) {
+  const navigationOnly = process.env.INLINE_NAVIGATION_ONLY === "1";
+  if (!groupsOnly) await testFieldNavigation();
+  if (!groupsOnly && !navigationOnly) {
     await testBulkRows("table");
     await testBulkRows("shape");
     await testBulkRows("matrix");
   }
-  await testOccurrences();
-  for (const kind of groupsOnly ? [] : ["table", "shape", "matrix", "text", "sticky", "mindmap"]) {
+  if (!navigationOnly) await testOccurrences();
+  for (const kind of groupsOnly || navigationOnly ? [] : ["table", "shape", "matrix", "text", "sticky", "mindmap"]) {
     console.log("Checking", kind);
     await seed(kind);
     const target = host + (kind === "table" ? ' [data-cell-row="row"]' : "");
@@ -418,7 +477,7 @@ try {
     }
   }
   assert.deepEqual(errors, []);
-  if (!groupsOnly) console.log("Inline navigation, row undo/redo, native text undo, linked fields and persistence passed.");
+  if (!groupsOnly && !navigationOnly) console.log("Inline navigation, row undo/redo, native text undo, linked fields and persistence passed.");
 } catch (error) {
   console.error(errors, await focus(), await page.evaluate(() => document.body.innerText.slice(0, 550)));
   if (process.env.INLINE_TEST_SCREENSHOT) await page.screenshot({ path: process.env.INLINE_TEST_SCREENSHOT });
