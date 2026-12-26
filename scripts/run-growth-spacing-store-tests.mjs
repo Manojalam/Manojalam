@@ -100,6 +100,46 @@ function fixture(nodes) {
 }
 
 {
+  const { InlineRepeatHistory } = transpile("src/lib/canvas/inline-template.ts");
+  const repeats = new InlineRepeatHistory();
+  const source = { key: "step", fieldId: "suffix" }, copy = { key: "copy", fieldId: "root" };
+  const values = { root: { text: "खाद्" }, suffix: { text: "महे" } };
+  const data = rowRepeats => ({ table: { rows: [{ templates: { col: { sections: [{ values, rowRepeats }] } } }] } });
+  const original = data([]), duplicated = data([{ id: copy.key, rowId: source.key, values }]);
+  const store = fixture([{ ...node("table", 0, 0), type: "table", data: original }]);
+  const get = store.getState;
+  const before = get();
+  before.pushHistory();
+  get().setNodes(([table]) => [{ ...table, data: duplicated }]);
+  repeats.record(before, get(), source, copy);
+
+  // React Flow and the table observer can each measure the copy after Redo.
+  for (const measurement of ["initial", "dimensions", "height"]) {
+    if (measurement === "dimensions") store.setState({ nodes: applySynchronizedNodeChanges([
+      { type: "dimensions", id: "table", dimensions: { width: 280, height: 156 } },
+    ], get().nodes) });
+    if (measurement === "height") get().setNodes(([table]) => [{ ...table, style: { ...table.style, height: 163 } }]);
+    assert.deepEqual(repeats.restore("undo", copy.key, get), source);
+    assert.deepEqual(get().nodes[0].data, original, `Undo after ${measurement} must remove the copy and keep the typed answer`);
+    assert.deepEqual(repeats.restore("redo", source.key, get), copy);
+    assert.deepEqual(get().nodes[0].data, duplicated);
+    assert.equal(get().history.length, 2, "measurements must not add history entries");
+  }
+
+  // A different edit committed by the flush must keep its own undo step.
+  const { pendingTemplateEdits } = pureModule("src/lib/canvas/text-editing-session.ts");
+  const restored = get();
+  pendingTemplateEdits.schedule({}, () => {
+    get().pushHistory();
+    get().setNodes(([table]) => [{ ...table, data: { ...table.data, text: "new answer" } }]);
+  }, () => false);
+  restored.undoRestoredStep(restored);
+  assert.equal(get().nodes[0].data.text, "new answer");
+  get().undo();
+  assert.deepEqual(get().nodes[0].data, duplicated);
+}
+
+{
   const initial = [node("table", 80, 140), node("right", 410, 140), node("chain", 740, 140), node("below", 80, 330)];
   const store = fixture(initial);
   store.getState().setNodes(nodes => nodes.map(n => n.id === "table" ? { ...n, style: { width: 552, height: 95 } } : n));

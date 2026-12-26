@@ -104,6 +104,7 @@ test("row repeat undo and redo restore the original last field and the copy's fi
   const state = () => ({
     ...current,
     undo: () => { current = { history: [...current.history, "row repeated"], historyIndex: 1 }; },
+    undoRestoredStep: () => { current = { ...current, historyIndex: 1 }; },
     redo: () => { current = { ...current, historyIndex: 2 }; },
   });
   repeats.record(before, current, source, copy);
@@ -114,6 +115,9 @@ test("row repeat undo and redo restore the original last field and the copy's fi
   assert.equal(repeats.restore("undo", source.key, state), undefined);
   assert.deepEqual(repeats.restore("redo", source.key, state), copy);
   assert.equal(current.history[current.historyIndex], "row repeated");
+  assert.deepEqual(repeats.restore("undo", copy.key, state), source);
+  assert.equal(current.history.length, 3);
+  assert.deepEqual(repeats.restore("redo", source.key, state), copy);
   repeats.clear(); // Native input now owns Undo, even before the debounced save.
   assert.equal(repeats.restore("undo", copy.key, state), undefined);
 });
@@ -124,7 +128,7 @@ test("row repeats cannot undo rejected writes, a different history branch or an 
   const after = { history: ["answer"], historyIndex: 0 };
   const source = { key: "row" }, copy = { key: "copy" };
   const unexpected = () => assert.fail("unrelated board history must be left alone");
-  const actions = { undo: unexpected, redo: unexpected };
+  const actions = { undo: unexpected, undoRestoredStep: unexpected, redo: unexpected };
   repeats.record(after, after, source, copy);
   assert.equal(repeats.restore("undo", copy.key, () => ({ ...after, ...actions })), undefined);
   repeats.record(before, after, source, copy);
@@ -141,10 +145,8 @@ test("consecutive repeats can step back to the original row without undoing anyt
   repeats.record(first, current, one, two);
   const state = () => ({
     ...current,
-    undo: () => {
-      current = current.history.length === 3 ? { history: [...current.history, "two"], historyIndex: 2 }
-        : { history: [...current.history], historyIndex: current.historyIndex - 1 };
-    },
+    undo: () => { current = { history: [...current.history, "two"], historyIndex: 2 }; },
+    undoRestoredStep: () => { current = { ...current, historyIndex: current.historyIndex - 1 }; },
     redo: () => { current = { ...current, historyIndex: current.historyIndex + 1 }; },
   });
   assert.deepEqual(repeats.restore("undo", two.key, state), one);
