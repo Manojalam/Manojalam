@@ -1,5 +1,16 @@
 import type { CanvasTable } from "./table";
 
+/** Let the browser size all visible rows to their contents, including merged cells. */
+export function fitTableRows(table: CanvasTable): CanvasTable {
+  const headerMinHeight = table.showHeaderRow === false ? table.headerMinHeight : undefined;
+  if (headerMinHeight === table.headerMinHeight && table.rows.every(row => row.minHeight === undefined)) return table;
+  return {
+    ...table,
+    headerMinHeight,
+    rows: table.rows.map(row => row.minHeight === undefined ? row : { ...row, minHeight: undefined }),
+  };
+}
+
 /** Resize the grid's authored dimensions, rather than leaving old column/row
  * minimums behind to force the outer node back to its previous size. */
 export function resizeTableGrid(table: CanvasTable, width: number, heightScale: number): CanvasTable {

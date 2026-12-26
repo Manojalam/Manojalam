@@ -86,11 +86,12 @@ function CellCopy({ address, current, write, label }: {
   </div>;
 }
 
-function RemovalActions({ nodeId, actions, onRemove, docked }: {
+function RemovalActions({ nodeId, actions, onRemove, docked, children }: {
   nodeId: string;
   actions: { id: Removal; title: string; label: string; disabled?: boolean }[];
   onRemove: (key: Removal) => void;
   docked: boolean;
+  children?: ReactNode;
 }) {
   const [pending, setPending] = useState<Removal | null>(null);
   const selectedText = useUIStore(state => state.activeTextSelection?.nodeId === nodeId && state.activeTextSelection.hasSelection);
@@ -111,7 +112,8 @@ function RemovalActions({ nodeId, actions, onRemove, docked }: {
   return <>
     <div className={docked ? "grid grid-cols-2 gap-2" : "contents"}>
       {actions.map(({ id, title, label, disabled }) =>
-        <button key={id} type="button" aria-label={label} disabled={disabled} className={id === "cells" || id === "table" ? "col-span-2" : undefined}
+        <button key={id} type="button" aria-label={label} disabled={disabled}
+          className={id === "cells" || id === "table" ? "col-span-2" : actions.length === 1 ? "col-span-2 text-destructive" : undefined}
           onMouseDown={event => { if (id === "cells") event.preventDefault(); }}
           onClick={() => {
             const action = id === "cells" && selectedText ? "text" : id;
@@ -119,7 +121,7 @@ function RemovalActions({ nodeId, actions, onRemove, docked }: {
             else onRemove(action);
           }}>{id === "cells" && selectedText ? "Clear selected text" : title}</button>)}
     </div>
-    {docked && <RemoveTableTemplates nodeId={nodeId} compact />}
+    {children}
   </>;
 }
 
@@ -143,6 +145,7 @@ interface TablePropertiesProps {
   insertRow: (rowId: string, direction: "above" | "below") => void;
   setHeight: (rowId: string, height?: number) => void;
   selectedWidth: number;
+  fitAllRows: () => void;
   fitAllColumns: () => void;
   setWidth: (columnId: string, width?: number) => void;
   addBand: (band: "heading" | "footer") => void;
@@ -154,7 +157,7 @@ interface TablePropertiesProps {
 export function TableProperties({
   nodeId, table, current, write, panel, selection, selectedCount, wholeTable, pickingRange,
   setPickingRange, selectSingle, selectAxis, selectWholeTable, merge, addRow, addColumn, insertRow,
-  setHeight, selectedWidth, setWidth, fitAllColumns, addBand, setVisibility, remove, children,
+  setHeight, selectedWidth, setWidth, fitAllRows, fitAllColumns, addBand, setVisibility, remove, children,
 }: TablePropertiesProps) {
   const docked = !!panel;
   const pair = docked ? "grid grid-cols-2 gap-2" : "contents";
@@ -169,7 +172,7 @@ export function TableProperties({
   const header = cell?.rowId === TABLE_HEADER;
   const rowName = row?.aboveHeader ? "Heading " + (table.rows.filter(r => r.aboveHeader).indexOf(row) + 1)
     : row?.footer ? "Footer " + (table.rows.filter(r => r.footer).indexOf(row) + 1)
-    : bodyRow >= 0 ? "Row " + (bodyRow + 1) : header ? "Header row" : "Row";
+    : bodyRow >= 0 ? "Row " + (bodyRow + 1) : header ? "Column headers" : "Row";
   const column = labelColumn ? "Row labels" : col ? "Column " + tableColumnLetter(colIndex) : "Column";
   const merged = cell && tableMergeAt(table, cell);
   const single = cell && !wholeTable && selectedCount === 1 && !merged;
@@ -184,6 +187,11 @@ export function TableProperties({
   const source = [table.showRowLabels && row?.label, table.showHeaderRow !== false && col?.name].filter(Boolean).join(" · ");
   const selectedAlign = cell && single ? (header ? col?.textAlign : row?.cellAlign?.[cell.columnId]) : undefined;
   const rowTarget = !wholeTable && (row || header) && cell;
+  const band = row?.aboveHeader || row?.footer;
+  const deleteTitle = "Delete " + rowName.toLowerCase();
+  const rowRemoval = rowTarget && row ? {
+    id: "row" as const, title: deleteTitle, label: band ? deleteTitle : "Delete row", disabled: table.rows.length <= 1,
+  } : undefined;
   const columnTarget = !wholeTable && cell && (col || labelColumn) ? cell : undefined;
   const available = selectedCount > 1 || merged;
   return <>
@@ -213,7 +221,7 @@ export function TableProperties({
       {docked && !pickingRange && available && !merged && !canMerge && <p className="text-foreground/70">Choose cells within the same table section to merge them.</p>}
     </Group>
     <Group panel={panel} group="row" label={rowTarget ? rowName : "Row"} icon={Rows3}
-      description={header ? "Fit height or select the header" : "Insert, move or fit height"} summary={rowTarget ? minHeight ? `Min. ${Math.round(minHeight)} px` : "Auto" : undefined}>
+      description={header ? "Fit height or select column names" : band && rowTarget ? "Move, fit height or delete" : "Insert, move or fit height"} summary={rowTarget ? minHeight ? `Min. ${Math.round(minHeight)} px` : "Auto" : undefined}>
       {docked && rowTarget && table.showRowLabels && row?.label && <p className="break-words text-[13px] text-foreground/75">{row.label}</p>}
       {rowTarget && <div className={docked ? "space-y-2" : "contents"} role="group" aria-label="Row sizing and order">
         {row && <div className={pair}>
@@ -240,6 +248,8 @@ export function TableProperties({
           write({ ...source, rows: source.rows.map(item => item.id === row.id ? { ...item, header: event.target.checked, cellHeaders: undefined } : item) });
         }} />Style this row as a header
       </label>}
+      {docked && band && rowRemoval && selection?.start.rowId === selection?.end.rowId &&
+        <RemovalActions key={row.id} nodeId={nodeId} actions={[rowRemoval]} onRemove={remove} docked />}
     </Group>
     <Group panel={panel} group="column" label={columnTarget ? column : "Column"} icon={Columns3}
       description={labelColumn ? "Fit width or select the labels" : "Insert, move or fit width"} summary={columnTarget ? `${selectedWidth} px` : undefined}>
@@ -264,18 +274,19 @@ export function TableProperties({
         {columnTarget && <button type="button" disabled={!body.length} onClick={() => selectAxis("column")}>Select column</button>}
       </div>
     </Group>
-    <Group panel={panel} group="whole" label="Whole table" icon={Table2} description="Add heading or footer, labels and layout">
+    <Group panel={panel} group="whole" label="Whole table" icon={Table2} description="Headings, labels, sizing and layout">
       <div className={pair}>
         <button type="button" disabled={rowLimit} onClick={() => addBand("heading")}><PanelTop size={14} />Add heading</button>
         <button type="button" disabled={rowLimit} onClick={() => addBand("footer")}><PanelBottom size={14} />Add footer</button>
       </div>
       <div className={pair}>
-        <label className="flex items-center gap-2"><input type="checkbox" aria-label="Header row" checked={table.showHeaderRow !== false} onChange={event => setVisibility("header", event.target.checked)} />Header row</label>
+        <label className="flex items-center gap-2" title="Show or hide column names without changing the table heading"><input type="checkbox" aria-label="Column headers" checked={table.showHeaderRow !== false} onChange={event => setVisibility("header", event.target.checked)} />Column headers</label>
         <label className="flex items-center gap-2"><input type="checkbox" aria-label="Row labels" checked={!!table.showRowLabels} onChange={event => setVisibility("labels", event.target.checked)} />Row labels</label>
       </div>
       <div className={pair}>
-        <button type="button" aria-pressed={wholeTable} onClick={selectWholeTable}>Select whole table</button>
+        {docked && <button type="button" onClick={fitAllRows} title="Reset the table height and fit every visible row to its content">Fit all rows</button>}
         {docked && <button type="button" onClick={fitAllColumns}>Fit all columns</button>}
+        <button type="button" className="col-span-2" aria-pressed={wholeTable} onClick={selectWholeTable}>Select whole table</button>
       </div>
       {children}
       {docked && <TableDimensions nodeId={nodeId} />}
@@ -283,10 +294,12 @@ export function TableProperties({
     <Group panel={panel} group="danger" label="Clear or delete" icon={Trash2} description="Contents, rows, columns and templates">
       <RemovalActions nodeId={nodeId} key={JSON.stringify(selection)} onRemove={remove} docked={docked} actions={[
         ...cell && !wholeTable ? [{ id: "cells" as const, title: "Clear " + name[0].toLowerCase() + name.slice(1), label: "Clear selected content" }] : [],
-        ...rowTarget && row ? [{ id: "row" as const, title: "Delete " + rowName.toLowerCase(), label: "Delete row", disabled: table.rows.length <= 1 }] : [],
+        ...rowRemoval ? [rowRemoval] : [],
         ...columnTarget && col ? [{ id: "column" as const, title: "Delete column " + tableColumnLetter(colIndex), label: "Delete column", disabled: table.columns.length <= 1 }] : [],
         { id: "table", title: "Clear table contents", label: "Clear table contents" },
-      ]} />
+      ]}>
+        {docked && <RemoveTableTemplates nodeId={nodeId} compact />}
+      </RemovalActions>
     </Group>
   </>;
 }

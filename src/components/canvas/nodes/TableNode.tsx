@@ -8,7 +8,8 @@ import { advanceSutraTableCell } from "@/lib/canvas/sutra-next-cell";
 import { tableTextTemplate } from "@/lib/canvas/table-text-format";
 import { planTableRowDeletion, type SutraMatch } from "@/lib/canvas/table-template-rows";
 import { moveTableRow, readTable, insertTableColumn, setTableRowLabels } from "@/lib/canvas/table";
-import { resizeTableGrid } from "@/lib/canvas/table-resize";
+import { fitTableRows, resizeTableGrid } from "@/lib/canvas/table-resize";
+import { pendingTemplateEdits } from "@/lib/canvas/text-editing-session";
 import { TableGridResizeHandles } from "./TableGridResizeHandles";
 import { TableProperties, type TableGroup, type TableSelection } from "../TableProperties";
 import { createPortal } from "react-dom";
@@ -148,12 +149,12 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     useUIStore.setState({ fillingCardNodeId: null, fillingTableColumn: { nodeId: id, columnId, rowId } });
   };
   const current = () => normalizeTable(useCanvasStore.getState().nodes.find(node => node.id === id)?.data.table);
-  const write = (next: CanvasTable, history = true) => {
+  const write = (next: CanvasTable, history = true, size?: { tableMinHeight: number }) => {
     const state = useCanvasStore.getState();
     const node = state.nodes.find(node => node.id === id);
     if (!editable || !node || node.data.locked || state.board?.accessRole === "viewer" || state.layers.some(layer => layer.id === node.data.layerId && layer.locked) || useUIStore.getState().presentationMode) return;
     if (history) state.pushHistory();
-    state.updateNodeData(id, { table: next, text: tablePlainText(next) });
+    state.updateNodeData(id, { table: next, text: tablePlainText(next), ...size });
     if (typeof node.data.sampleDesignId === "string") state.updateSampleTemplate(node.data.sampleDesignId, { table: tableTemplateDesign(next) }, false);
     const minWidth = tableMinimumWidth(next, Number(node.data.fontSize) || settings.defaultFontSize);
     if (Number(node.style?.width) < minWidth) {
@@ -204,10 +205,18 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
     // one row does not redistribute spare height throughout the whole table.
     next.headerMinHeight = rowId === TABLE_HEADER ? clamped : heights[TABLE_HEADER] ?? next.headerMinHeight;
     next.rows = next.rows.map(row => ({ ...row, minHeight: row.id === rowId ? clamped : heights[row.id] ?? row.minHeight }));
-    write(next, history);
-    useCanvasStore.getState().updateNodeData(id, { tableMinHeight: 0 });
+    write(next, history, { tableMinHeight: 0 });
   };
   const fitRow = (rowId: string) => resizeRow(rowId, undefined, renderedRowHeights());
+  const fitAllRows = () => {
+    pendingTemplateEdits.flush();
+    const node = useCanvasStore.getState().nodes.find(item => item.id === id);
+    if (!node) return;
+    const source = readTable(node.data.table);
+    const next = fitTableRows(source);
+    if (next === source && !node.data.tableMinHeight) return;
+    write(next, true, { tableMinHeight: 0 });
+  };
   const applyWidths = (widths: Map<string, number>, history: boolean) => {
     const next = current();
     next.columns = next.columns.map(column => ({ ...column, width: widths.get(column.id) ?? columnWidth(column.id) }));
@@ -647,6 +656,7 @@ function TableNodeComponent({ id, data, selected, width: nodeWidth }: NodeProps)
       addRow={() => addRow()} insertRow={insertRow} addColumn={addColumn}
       setHeight={(rowId, height) => height === undefined ? fitRow(rowId) : resizeRow(rowId, height, renderedRowHeights())}
       selectedWidth={selectedWidth}
+      fitAllRows={fitAllRows}
       fitAllColumns={() => fitColumn()}
       setWidth={(columnId, width) => width === undefined ? fitColumn(columnId) : resizeColumn(columnId, width)}
       addBand={band => {

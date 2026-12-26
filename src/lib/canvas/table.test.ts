@@ -1,4 +1,5 @@
 import { convertTableLayout } from "./table-transform";
+import { fitTableRows } from "./table-resize";
 import { removeCellTemplate, clearTableCells, tableRowOrder, moveTableColumn, moveTableRow, addTableFooter, readTable, canMoveTableAxis, insertTableColumn, setTableRowLabels, hasTableCell } from "./table";
 import { newHomeworkTemplate } from "./card-templates";
 import { planTableRowDeletion } from "./table-template-rows";
@@ -10,6 +11,26 @@ import { normalizePersistedNode } from "./node-persistence";
 import { editableNodeText } from "../export/powerpoint-layout";
 import { clearNodeContent } from "./clipboard";
 import { buildOutlineDocument, serializeOutlineText } from "../export/outline";
+
+test("fit all rows releases visible minimums without changing contents, merges or widths", () => {
+  const table = addTableFooter(addTableHeading(createTable(2, 2)));
+  table.columns[0].width = 250;
+  table.rows[0].cells[0] = "अभ्यासः";
+  table.headerMinHeight = 86;
+  table.rows.forEach((row, i) => { row.minHeight = 100 + i; });
+  const fitted = fitTableRows(table);
+  assert.equal(fitted.headerMinHeight, undefined);
+  assert.ok(fitted.rows.every(row => row.minHeight === undefined));
+  assert.equal(fitted.columns, table.columns);
+  assert.equal(fitted.merges, table.merges);
+  assert.equal(tablePlainText(fitted), tablePlainText(table));
+  assert.equal(table.headerMinHeight, 86);
+  assert.deepEqual(table.rows.map(row => row.minHeight), [100, 101, 102, 103]);
+  assert.equal(fitTableRows(fitted), fitted);
+  const hidden = fitTableRows({ ...table, showHeaderRow: false });
+  assert.equal(hidden.headerMinHeight, 86);
+  assert.equal(fitTableRows(hidden), hidden);
+});
 
 test("selection spans header and body while merging still respects sections", () => {
   const table = createTable(2, 3);
