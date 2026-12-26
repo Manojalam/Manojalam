@@ -4,6 +4,7 @@ import { parseHTML } from "linkedom";
 import type { BoardCardTemplate, CardSection, CardTemplateField } from "../types";
 import { cardSections, cardTemplateNodeData, extraRowFieldId, newHomeworkTemplate, normalizeCardTemplates, renderCardSections } from "./card-templates";
 import { readFieldTemplates } from "./field-templates";
+import { valueKey } from "./field-occurrences";
 import { changeField, changeInlineRows, copyInlineRow, entryFocus, InlineRepeatHistory, inlineRows, moveField, moveInlineRows, removeInlineRow, rowFocus, rowMoveOptions } from "./inline-template";
 import { refreshConnectorTemplate } from "./refresh-template-content";
 
@@ -181,6 +182,52 @@ test("vertical navigation follows visible rows through repeats and skips linked 
   assert.deepEqual(moveField(rows, last, "result", "down"), rowFocus(second));
   assert.deepEqual(moveField(rows, second, "base", "up"), rowFocus(last));
   assert.equal(moveField(rows, rows.at(-1)!, "result", "down"), undefined);
+});
+
+test("vertical moves match editable fields by label and kind across separately defined rows", () => {
+  const design: BoardCardTemplate = { ...template, rows: [
+    { id: "one", indent: 0, fields: [field("base"), field("ending", { label: "Pratyaya" })] },
+    { id: "two", indent: 0, fields: [
+      field("root"), field("lookup", { kind: "sutra", label: "Pratyaya" }),
+      field("summary", { label: "Pratyaya" }), // Live destination, never editable.
+      field("suffix", { label: "  PRATYAYA  " }),
+    ] },
+  ] };
+  const rows = inlineRows(design, [section]);
+  const [one, two] = rows;
+  assert.deepEqual(moveField(rows, one, "ending", "down"), { key: two.key, fieldId: "suffix" });
+  assert.deepEqual(moveField(rows, two, "suffix", "up"), { key: one.key, fieldId: "ending" });
+  assert.deepEqual(moveField(rows, one, "ending", "nextMatch"), { key: two.key, fieldId: "suffix" });
+  assert.deepEqual(moveField(rows, two, "suffix", "previousMatch"), { key: one.key, fieldId: "ending" });
+  assert.deepEqual(moveField(rows, one, "ending", "nextDefined"), rowFocus(two));
+  assert.deepEqual(moveField(rows, two, "lookup", "up"), rowFocus(one));
+  assert.equal(moveField(rows, two, "lookup", "previousMatch"), undefined);
+});
+
+test("same-field navigation skips unrelated inputs and linked headings, then stops at either edge", () => {
+  const repeated = copyInlineRow(template, section, inlineRows(template, [section])[1], "copy");
+  const rows = inlineRows(template, [repeated, { ...section, id: "b" }]);
+  const [, first, copy, , , second] = rows;
+  assert.equal(moveField(rows, first, "ending", "previousMatch"), undefined);
+  assert.deepEqual(moveField(rows, first, "ending", "nextMatch"), { key: copy.key, fieldId: "ending" });
+  assert.deepEqual(moveField(rows, copy, "ending", "nextMatch"), { key: second.key, fieldId: "ending" });
+  assert.deepEqual(moveField(rows, second, "ending", "previousMatch"), { key: copy.key, fieldId: "ending" });
+  assert.equal(moveField(rows, second, "ending", "nextMatch"), undefined);
+  assert.equal(moveField(rows, first, "unknown", "nextMatch"), undefined);
+});
+
+test("vertical moves preserve repeated parts by identity, then position, even with independent groups", () => {
+  const groups = (...ids: string[]) => ({ parts: { text: "", occurrenceIds: ids } });
+  const rows = inlineRows(template, [{ ...section, values: groups("a", "shared"), rowRepeats: [
+    { rowId: "step", id: "copy", values: groups("b", "c", "shared") },
+    { rowId: "step", id: "single", values: {} },
+  ] }]);
+  const [, first, copy, single] = rows;
+  const ending = (id: string) => valueKey("ending", id);
+  assert.deepEqual(moveField(rows, first, ending("shared"), "down"), { key: copy.key, fieldId: ending("shared") });
+  assert.deepEqual(moveField(rows, first, ending("a"), "down"), { key: copy.key, fieldId: ending("b") });
+  assert.deepEqual(moveField(rows, copy, ending("b"), "up"), { key: first.key, fieldId: ending("a") });
+  assert.deepEqual(moveField(rows, copy, ending("c"), "down"), { key: single.key, fieldId: "ending" });
 });
 
 test("removing a defined row leaves independent repeats and other sections intact", () => {

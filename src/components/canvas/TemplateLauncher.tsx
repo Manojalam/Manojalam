@@ -34,7 +34,8 @@ function PanelSection({ name, icon: Icon, label, children }: {
 const shortcuts = [
   ["Next field or repeat row", "Tab"],
   ["Previous field", "Shift+Tab"],
-  ["Switch rows while editing a field", "Alt+↑/↓"],
+  ["Same field in another row", "Ctrl+↑/↓"],
+  ["Previous or next editable row", "Alt+↑/↓"],
   ["Next template row (skip repeats)", "Ctrl+Enter"],
   ["Change the selected row", "↑/↓"],
   ["Move selected rows", "Alt+↑/↓"],

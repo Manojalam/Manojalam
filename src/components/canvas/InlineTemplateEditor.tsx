@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useStoreApi } from "@xyflow/react";
 import { CopyPlus, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { create } from "zustand";
@@ -55,6 +56,29 @@ function fieldStyle(field: CardTemplateField): CSSProperties {
 
 const inputStyle = "mx-0.5 inline-block max-w-full min-w-[2.25em] resize-none rounded border border-foreground/25 bg-background px-1.5 align-middle text-foreground outline-none placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary [field-sizing:content]";
 
+// React Flow resets native scrolling on its wrapper. Scroll a fixed-size
+// object's own editor first, then pan just enough to clear the canvas edges.
+function revealControl(target: HTMLElement, editor: HTMLElement, flow: ReturnType<typeof useStoreApi>) {
+  const canvas = editor.closest(".react-flow");
+  if (!canvas) return target.scrollIntoView({ block: "nearest", inline: "nearest" });
+  const shift = (start: number, end: number, min: number, max: number) =>
+    start < min || end - start > max - min ? min - start : Math.min(0, max - end);
+  const { transform, panBy } = flow.getState();
+  if (editor.scrollHeight > editor.clientHeight || editor.scrollWidth > editor.clientWidth) {
+    const box = editor.getBoundingClientRect();
+    const rect = target.getBoundingClientRect();
+    editor.scrollBy({
+      left: -shift(rect.left, rect.right, box.left, box.right) / transform[2],
+      top: -shift(rect.top, rect.bottom, box.top, box.bottom) / transform[2],
+    });
+  }
+  const rect = target.getBoundingClientRect();
+  const view = canvas.getBoundingClientRect();
+  const x = shift(rect.left, rect.right, view.left + 16, view.right - 16);
+  const y = shift(rect.top, rect.bottom, view.top + 16, view.bottom - 16);
+  if (x || y) void panBy({ x, y });
+}
+
 type PartAction = "before" | "after" | "remove";
 
 function RepeatButtons({ row, target, onEdit }: {
@@ -91,6 +115,7 @@ function RepeatButtons({ row, target, onEdit }: {
 
 export function InlineTemplateEditor({ template, sections, onChange, prepareTableDeletion, onBlur, className = "", initialFocusPoint }: Props) {
   const root = useRef<HTMLDivElement>(null);
+  const flow = useStoreApi();
   const [owner] = useState(() => ({}));
   const [boardId] = useState(() => useCanvasStore.getState().board?.id);
   const composing = useRef(false);
@@ -182,8 +207,8 @@ export function InlineTemplateEditor({ template, sections, onChange, prepareTabl
     } else if (target instanceof HTMLButtonElement) target.focus({ preventScroll: true });
     else if (target) target.dispatchEvent(new CustomEvent("template-focus"));
     else root.current?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [selection, focus, focusAvailable, active?.key, inputKeys]);
+    if (target && root.current) revealControl(target, root.current, flow);
+  }, [selection, focus, focusAvailable, active?.key, inputKeys, flow]);
 
   const navigate = (to: RowFocus) => { flush(); setSelection(null); setFocus(to); };
   const [repeats] = useState(() => new InlineRepeatHistory());
@@ -307,13 +332,15 @@ export function InlineTemplateEditor({ template, sections, onChange, prepareTabl
     if (event.defaultPrevented || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
     // Catch this before the sūtra popup handles arrows. Selected row numbers
     // have their own shortcuts for moving the rows themselves.
-    if (active && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+    if (active && event.altKey !== event.ctrlKey && !event.metaKey && !event.shiftKey
       && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
       const id = (event.target as HTMLElement).closest<HTMLElement>("[data-template-control]")?.dataset.templateControl;
       if (id) {
         event.preventDefault();
         event.stopPropagation();
-        move(id, event.key === "ArrowUp" ? "up" : "down");
+        const up = event.key === "ArrowUp";
+        if (event.ctrlKey) move(id, up ? "previousMatch" : "nextMatch");
+        else move(id, up ? "up" : "down");
         return;
       }
     }
