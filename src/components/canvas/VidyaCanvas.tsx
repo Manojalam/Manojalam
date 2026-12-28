@@ -2,7 +2,7 @@
 import { rememberObjectStyle, withRememberedObjectStyle } from "@/lib/canvas/remembered-object-style";
 import { boardNodeRect, resizeAlignmentGuides } from "@/lib/canvas/resize-alignment-guides";
 import { useBoardAppearance } from "./useBoardAppearance";
-import { clearBoardSearchHighlight, highlightBoardSearch, observeBoardSearch, type SearchField } from "@/lib/canvas/search-highlight";
+import { clearBoardSearchHighlight, highlightBoardSearch, observeBoardSearch, type SearchFieldFilter } from "@/lib/canvas/search-highlight";
 import { backupKey, writeBoardBackup, acknowledgeBoardBackup, saveErrorMessage, type BoardBackup } from "@/lib/storage/board-backup";
 import { BoardBackupQueue } from "@/lib/storage/board-backup-queue";
 import { pendingTemplateEdits } from "@/lib/canvas/text-editing-session";
@@ -815,7 +815,7 @@ function VidyaCanvasInner({
         rootId?: string;
         forceFit?: boolean;
         searchFocus?: boolean;
-        field?: SearchField;
+        field?: SearchFieldFilter;
         cells?: readonly TableAddress[];
         query?: string;
         occurrence?: number;
@@ -907,10 +907,11 @@ function VidyaCanvasInner({
       });
     };
     window.addEventListener("vidya:fitview", handler);
-    const clear = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { searchGeneration++; stopWatching(); lastSearchTarget = ""; clearBoardSearchHighlight(); }
-    };
     const cancelSearch = () => { searchGeneration++; stopWatching(); lastSearchTarget = ""; clearBoardSearchHighlight(); };
+    const clear = (event: KeyboardEvent) => {
+      // A nested control such as the template picker can consume Escape without closing Find.
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) cancelSearch();
+    };
     window.addEventListener("vidya:clear-search", cancelSearch);
     window.addEventListener("keydown", clear);
     return () => {

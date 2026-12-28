@@ -28,9 +28,15 @@ async function seed(id) {
     rows: [{ id: "step", indent: 0, fields: [
       { id: "ending", label: "Pratyaya", kind: "text", color: "#2563eb" },
       { id: "note", label: "Explanation", kind: "text", color: "#334155" },
+      { id: "source", label: "Source", kind: "text", color: "#334155" },
+      { id: "verb", label: "Dhatu", kind: "text", color: "#334155" },
+    ] }, { id: "extra", indent: 0, fields: [
+      { id: "final-root", label: "Dhatu", kind: "text", color: "#334155" },
+      { id: "other", label: "Meaning", kind: "text", color: "#334155" },
     ] }],
   };
-  const values = { ending: { text: "महे" }, note: { text: "महे" } };
+  const values = { ending: { text: "महे" }, note: { text: "महे" }, source: { text: "महे" },
+    verb: { text: "नि" }, "final-root": { text: "नि" }, other: { text: "नि" } };
   const columns = ["left", "middle", "right"].map(id => ({ id, name: id, width: 260 }));
   const templates = Object.fromEntries(columns.map(column => [column.id, {
     independent: true, template,
@@ -38,12 +44,12 @@ async function seed(id) {
   }]));
   const table = { columns, rows: [
     { id: "plain", cells: ["कृतिः", "कृतिः कृतिः", "कृतिः"], richCells: { middle: "<p><strong>कृतिः</strong> कृतिः</p>" } },
-    { id: "practice", cells: ["", "Extra note", ""], templates },
+    { id: "practice", cells: ["", "Extra note नि", ""], templates },
     { id: "words", cells: ["मतिः मति", "मति, विमति", "मति। Pit pit Pitta"], richCells: { middle: "<p><strong>मति</strong>, विमति</p>" } },
   ] };
   const nodes = [
     { id: "grid", type: "table", position: { x: 160, y: 250 }, style: { width: 780, height: 225 }, data: { table, text: "" } },
-    { id: "outside", type: "shape", position: { x: 160, y: 590 }, style: { width: 240, height: 110 }, data: { text: "कृतिः" } },
+    { id: "outside", type: "shape", position: { x: 160, y: 750 }, style: { width: 240, height: 110 }, data: { text: "कृतिः" } },
   ];
   const db = await new Promise((resolve, reject) => {
     const request = indexedDB.open("manojalam-guest-boards", 1);
@@ -64,7 +70,8 @@ async function seed(id) {
 
 const panel = '[role="search"]';
 const scope = panel + ' [aria-label="Search scope"]';
-const fields = panel + ' [aria-label="Template field"]';
+const fields = panel + ' button[aria-label="Template fields"]';
+const fieldDialog = '[role="dialog"][aria-label="Filter template fields"]';
 const query = panel + ' input[name="board-search"]';
 const replacement = panel + ' [aria-label="Replace with"]';
 const cell = (column, row = "plain") => `[data-id="grid"] [data-cell-row="${row}"][data-cell-column="${column}"]`;
@@ -104,6 +111,93 @@ async function undo() {
   await page.waitForSelector(panel, { hidden: true });
   await control("z");
   await checkPlain("कृतिः कृतिः", "कृतिः");
+}
+
+async function filterFields(mode, ids = []) {
+  await page.locator(fields).click();
+  await page.waitForSelector(fieldDialog, { visible: true });
+  const action = label => page.locator(`${fieldDialog} ::-p-aria(${label}[role="button"])`).click();
+  if (mode === "All text") await action(mode);
+  else {
+    if (mode === "Exclude") await action(mode);
+    for (const id of ids) {
+      await page.locator(`${fieldDialog} input[data-template-id="prakriya"][data-field-id="${id}"]`).click();
+    }
+    await action("Apply");
+  }
+  await page.waitForSelector(fieldDialog, { hidden: true });
+}
+
+async function checkFieldFilters(ending) {
+  const columns = ["left", "middle", "right"];
+  const original = Array(6).fill("महे");
+  const readValues = column => page.$$eval(cell(column, "practice") + ' :is([data-field-label="ending"], [data-field-label="note"], [data-field-label="source"])',
+    els => els.map(el => el.textContent.trim()));
+  for (const mode of ["Include", "Exclude"]) {
+    const include = mode === "Include";
+    await page.locator(ending).click();
+    await page.waitForSelector('[data-inline-template] [aria-label="Pratyaya"]');
+    await open("महे");
+    await match("1 of 6", ending);
+    if (!include) await page.select(scope, "selection");
+    // Choose in reverse order. Navigation must still follow the rendered rows.
+    await filterFields(mode, ["note", "ending"]);
+    await match(include ? "1 of 4" : "1 of 6", include ? ending : cell("left", "practice") + ' [data-field-label="source"]');
+    const highlights = await page.evaluate(() => [...CSS.highlights.get("board-search-match")].map(range =>
+      range.startContainer.parentElement.closest("[data-field-label]").dataset.fieldLabel));
+    assert.deepEqual(highlights, include ? ["ending", "note", "ending", "note"] : Array(6).fill("source"));
+    await replace("महि", true);
+    await match("No matches");
+    const changed = include ? ["महि", "महि", "महे"] : ["महे", "महे", "महि"];
+    for (const column of columns) {
+      const expected = include && column !== "middle" ? original : [...changed, ...changed];
+      assert.deepEqual(await readValues(column), expected, mode + " " + column);
+    }
+    await undo();
+    for (const column of columns) assert.deepEqual(await readValues(column), original, mode + " undo " + column);
+  }
+  console.log("PASS multiple fields, exclusion, repeated row highlights, scoped replace all and Undo");
+}
+
+async function checkNamedFields(ending) {
+  const target = cell("middle", "practice");
+  const read = () => page.$$eval(target + ' :is([data-field-label="verb"],[data-field-label="final-root"],[data-field-label="other"])',
+    els => els.map(el => el.textContent.trim()));
+  await page.locator(ending).click();
+  await page.waitForSelector('[data-inline-template] [aria-label="Pratyaya"]');
+  await open("नि");
+  await page.locator(fields).click();
+  await page.locator(fieldDialog + " summary svg").click();
+  await page.locator(fieldDialog + ' input[data-field-id="final-root"]').click();
+  await page.locator(fieldDialog + ' ::-p-aria(Apply[role="button"])').click();
+  await match("1 of 1", target + ' [data-field-label="final-root"]');
+  await page.waitForSelector(query + ":focus");
+  await page.locator(fields).click();
+  await page.waitForSelector(fieldDialog, { visible: true });
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(fieldDialog, { hidden: true });
+  await match("1 of 1", target + ' [data-field-label="final-root"]');
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(panel, { hidden: true });
+  for (const mode of ["Include", "Exclude"]) {
+    await page.locator(ending).click();
+    await page.waitForSelector('[data-inline-template] [aria-label="Pratyaya"]');
+    await open("नि");
+    await page.locator(fields).click();
+    await page.waitForSelector(fieldDialog, { visible: true });
+    if (mode === "Exclude") await page.locator(fieldDialog + ' ::-p-aria(Exclude[role="button"])').click();
+    await page.locator(fieldDialog + ' summary input[data-field-name="Dhatu"]').click();
+    if (process.env.FIELD_PICKER_SCREENSHOT) await page.screenshot({path: process.env.FIELD_PICKER_SCREENSHOT});
+    await page.locator(fieldDialog + ' ::-p-aria(Apply[role="button"])').click();
+    await match(mode === "Include" ? "1 of 3" : "1 of 1", target);
+    await replace("पठ्", true);
+    await match("No matches");
+    assert.deepEqual(await read(), mode === "Include" ? ["पठ्", "पठ्", "पठ्", "नि"] : ["नि", "नि", "नि", "पठ्"]);
+    assert.equal(await page.$eval(target + " textarea[data-table-input]", el => el.value), "Extra note नि");
+    await undo();
+    assert.deepEqual(await read(), Array(4).fill("नि"));
+  }
+  console.log("PASS same named fields across template rows and repeats with notes unaffected");
 }
 
 async function checkWordFilters() {
@@ -180,17 +274,19 @@ try {
   await checkPlain("गतिः गतिः", "गतिः");
   await undo();
 
-  // Both fields and all three cells have the same answer, twice per cell.
+  // All three fields and all three cells have the same answer, twice per cell.
   const ending = cell("middle", "practice") + ' [data-field-label="ending"]';
+  await checkNamedFields(ending);
+  await checkFieldFilters(ending);
   await page.locator(ending).click();
   await page.waitForSelector('[data-inline-template] [aria-label="Pratyaya"]');
   await open("महे");
-  await match("1 of 4", ending);
+  await match("1 of 6", ending);
   await page.select(scope, "selection");
-  await match("1 of 12", cell("left", "practice"));
+  await match("1 of 18", cell("left", "practice"));
   await page.select(scope, "cells");
-  await match("1 of 4", ending);
-  await page.select(fields, JSON.stringify(["prakriya", "ending"]));
+  await match("1 of 6", ending);
+  await filterFields("Include", ["ending"]);
   await match("1 of 2", ending);
   await replace("महि", true);
   await match("No matches");
@@ -199,18 +295,18 @@ try {
     const expected = column === "middle" ? "महि" : "महे";
     assert.deepEqual(contents, [expected, "महे", expected, "महे"], column);
   }
-  await page.select(fields, "");
+  await filterFields("All text");
   await page.locator(query).fill("Extra note");
   await match("1 of 1", cell("middle", "practice"));
   await replace("Edited note", true);
   await match("No matches");
-  assert.equal(await page.$eval(cell("middle", "practice") + " textarea[data-table-input]", el => el.value), "Edited note");
+  assert.equal(await page.$eval(cell("middle", "practice") + " textarea[data-table-input]", el => el.value), "Edited note नि");
   // A new Ctrl+F from a different cell re-captures the selection. Search
   // navigation alone must never redirect a subsequent Replace all.
   await page.locator(cell("right", "practice") + ' [data-field-label="ending"]').click();
   await page.waitForSelector('[data-inline-template] [aria-label="Pratyaya"]');
   await open("महे");
-  await match("1 of 4", cell("right", "practice"));
+  await match("1 of 6", cell("right", "practice"));
   await replace("तिप्", true);
   await match("No matches");
   await page.keyboard.press("Escape");

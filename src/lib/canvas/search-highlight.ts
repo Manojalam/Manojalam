@@ -4,6 +4,19 @@ import { tableSearchScope } from "./table-search-scope";
 
 export const BOARD_SEARCH_HIGHLIGHT = "board-search-match";
 export interface SearchField { templateId: string; fieldId: string }
+/** Undefined searches all text. An empty list must never broaden a replacement. */
+export type SearchFieldFilter = SearchField | readonly SearchField[];
+
+export function matchesSearchField(filter: SearchFieldFilter, templateId: string, fieldId: string) {
+  const matches = (item: SearchField) => item.templateId === templateId && item.fieldId === fieldId;
+  return "fieldId" in filter ? matches(filter) : filter.some(matches);
+}
+
+export function matchesSearchSpan(filter: SearchFieldFilter, span: HTMLElement | null): span is HTMLElement {
+  const owner = span?.dataset.fieldOwner;
+  const label = span?.dataset.fieldLabel;
+  return !!owner?.startsWith("card:") && !!label && matchesSearchField(filter, owner.slice(5), label);
+}
 
 let graphemes: Intl.Segmenter | undefined;
 
@@ -74,11 +87,11 @@ const excluded = 'button,script,style,textarea[data-table-input],[aria-hidden="t
 
 /** Inline marks can split a single word. Cells, paragraphs and line breaks
  * always separate words even when textContent has no intervening space. */
-export function searchTextRuns(root: Element, field?: SearchField) {
+export function searchTextRuns(root: Element, field?: SearchFieldFilter) {
   const runs: { text: string; parts: TextPart[] }[] = [];
   let parts: TextPart[] = [];
   let text = "";
-  let instance: string | undefined;
+  let instance: string | HTMLElement | undefined;
   const finish = () => {
     if (!text) return;
     runs.push({ text, parts });
@@ -97,9 +110,10 @@ export function searchTextRuns(root: Element, field?: SearchField) {
       } else if (child.nodeType === 3 && child.nodeValue) {
         if (field) {
           const span = element.closest<HTMLElement>("[data-field-label]");
-          if (span?.dataset.fieldOwner !== "card:" + field.templateId || span.dataset.fieldLabel !== field.fieldId) continue;
-          if (instance !== span.dataset.fieldInstance) finish();
-          instance = span.dataset.fieldInstance;
+          if (!matchesSearchSpan(field, span)) continue;
+          const id = span.dataset.fieldInstance ?? span;
+          if (instance !== id) finish();
+          instance = id;
         }
         parts.push({ node: child as Text, start: text.length, end: text.length + child.nodeValue.length });
         text += child.nodeValue;
@@ -111,7 +125,7 @@ export function searchTextRuns(root: Element, field?: SearchField) {
   return runs;
 }
 
-export function searchRanges(root: Element, query: string, field?: SearchField, options?: SearchOptions): Range[] {
+export function searchRanges(root: Element, query: string, field?: SearchFieldFilter, options?: SearchOptions): Range[] {
   const ranges: Range[] = [];
   for (const { text, parts } of searchTextRuns(root, field)) {
     for (const [start, end] of searchTextOffsets(text, query, options)) {
@@ -128,7 +142,7 @@ export function searchRanges(root: Element, query: string, field?: SearchField, 
 }
 
 /** Paint matches without editing rich text, creating undo entries, or saving markup. */
-export function highlightBoardSearch(root: Element, query: string, activeIndex = 0, field?: SearchField, cells?: readonly TableAddress[],
+export function highlightBoardSearch(root: Element, query: string, activeIndex = 0, field?: SearchFieldFilter, cells?: readonly TableAddress[],
   findRanges?: (root: Element) => Range[]): Range[] {
   const find = findRanges ?? ((el: Element) => searchRanges(el, query, field));
   const ranges = cells ? selectedCellRoots(root, cells).flatMap(find) : find(root);
@@ -156,7 +170,7 @@ export function observeBoardSearch(
   query: string,
   activeIndex: number,
   onRefresh: (ranges: Range[]) => void,
-  field?: SearchField,
+  field?: SearchFieldFilter,
   cells?: readonly TableAddress[],
   findRanges?: (root: Element) => Range[],
 ): () => void {

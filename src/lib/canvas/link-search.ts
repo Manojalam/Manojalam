@@ -9,7 +9,7 @@ import { inlineRows } from "./inline-template";
 import { matchesLink, searchLinkHtml, unlinkedTextMatches, type LinkReplacement, type LinkSearchMode } from "./link-search-html";
 import { NODE_TEXT_FIELDS, nodeRichTextPlainText } from "./node-text";
 import { plainTextToRichText } from "./rich-text-paste";
-import type { SearchField } from "./search-highlight";
+import { matchesSearchField, matchesSearchSpan, type SearchFieldFilter } from "./search-highlight";
 import { visitTableText } from "./search-replace";
 import { normalizeTable, readTable, tablePlainText, type TableAddress, type TableTemplateContent } from "./table";
 import { templateValueText } from "./template-value-html";
@@ -18,7 +18,7 @@ export interface LinkSearch {
   mode: LinkSearchMode;
   query: string;
   options?: SearchOptions;
-  field?: SearchField;
+  field?: SearchFieldFilter;
   cells?: readonly TableAddress[];
 }
 
@@ -26,6 +26,7 @@ export interface LinkSearch {
 export function searchNodeLinks(node: Node, definitions: BoardCardTemplate[], search: LinkSearch,
   replacement?: LinkReplacement, occurrence?: number) {
   const { mode, query, field, cells } = search;
+  const selectedFields = field && ("templateId" in field ? [field] : field);
   const { data } = node;
   const matches: string[] = [];
   const patch: Record<string, unknown> = {};
@@ -47,11 +48,11 @@ export function searchNodeLinks(node: Node, definitions: BoardCardTemplate[], se
   // Callers supply independent sections on edits, and shared read-only views for counts.
   const card = (item: TableTemplateContent) => {
     const { template, sections } = item;
-    if (field && template.id !== field.templateId) return;
+    if (selectedFields && !selectedFields.some(item => item.templateId === template.id)) return;
     const before = count;
     for (const row of inlineRows(template, sections)) {
       for (const input of row.inputs) {
-        if (field && decodeValueKey(input.id).fieldId !== field.fieldId) continue;
+        if (field && !matchesSearchField(field, template.id, decodeValueKey(input.id).fieldId)) continue;
         const answer = row.values[input.id];
         if (!answer?.text || (mode !== "link" && !answer.href && !answer.richText)) continue;
         const result = visit(linkedFieldHtml(answer), answer.sutraSeparator ?? input.separator);
@@ -123,10 +124,8 @@ export function searchNodeLinks(node: Node, definitions: BoardCardTemplate[], se
  * identical labels lead to different URLs. */
 export function linkSearchRanges(root: Element, search: LinkSearch) {
   const { field, mode, query } = search;
-  const inField = (el: HTMLElement) => !field ||
-    (el.dataset.fieldOwner === "card:" + field.templateId && el.dataset.fieldLabel === field.fieldId);
   const fieldRoots = field ? Array.from(root.querySelectorAll<HTMLElement>("[data-field-label]"))
-    .filter(el => inField(el) && !el.parentElement?.closest("[data-field-label]")) : [root];
+    .filter(el => matchesSearchSpan(field, el) && !el.parentElement?.closest("[data-field-label]")) : [root];
   const ranges = mode === "link" ? fieldRoots.flatMap(el => unlinkedTextMatches(el, query, search.options))
     : Array.from(root.querySelectorAll("a[href]")).flatMap(anchor => {
       // The editor can put the link outside a styled field or inside it.
