@@ -9,7 +9,7 @@ import { valueKey } from "./field-occurrences";
 import { replaceNodeSearch } from "./search-replace";
 import { copyTemplateContent, parseTemplateClipboard, pasteTemplateContent } from "./template-clipboard";
 import { createTable, readTable, TABLE_LABEL } from "./table";
-import { searchTemplateField, templateSearchOptions } from "./template-field-search";
+import { searchTemplateField, selectedTemplateFields, templateSearchOptions } from "./template-field-search";
 
 const { document } = parseHTML("<html><body></body></html>");
 class BrowserParser {
@@ -48,6 +48,34 @@ const grouped: BoardCardTemplate = {
     { id: "result", kind: "text", label: "Result", color: "" },
   ] }],
 };
+
+test("field groups follow the rendered order across multipart repeats, independent of checklist order", () => {
+  const values: CardFieldValues = {
+    group: { text: "", occurrenceIds: ["second"] }, root: { text: "नि" }, copy: { text: "नि" },
+    [valueKey("root", "second")]: { text: "नि" }, [valueKey("copy", "second")]: { text: "नि" },
+    result: { text: "नि" },
+  };
+  const object = { ...node, data: { ...cardTemplateNodeData(grouped, values), templateExtraText: "नि" } };
+  const available = templateSearchOptions([object], [grouped]);
+  const [root, copy, result] = available;
+  const include = selectedTemplateFields(available, { mode: "include", fields: [copy, root] })!;
+  const exclude = selectedTemplateFields(available, { mode: "exclude", fields: [result] })!;
+  assert.deepEqual(exclude, include);
+  assert.equal(searchTemplateField(object, [grouped], include, "नि").count, 4);
+  const edited = searchTemplateField(object, [grouped], include, "नि", "पठ्", 1);
+  assert.deepEqual(cardSections(edited.patch)[0].values, { ...values, copy: { text: "पठ्", pendingCopyFrom: undefined } });
+  const all = searchTemplateField(object, [grouped], exclude, "नि", "पठ्");
+  assert.equal(all.count, 4);
+  assert.equal(cardSections(all.patch)[0].values.result.text, "नि");
+  assert.equal(all.patch.templateExtraText, undefined);
+  assert.equal(object.data.templateExtraText, "नि");
+  assert.equal(selectedTemplateFields(available), undefined);
+  for (const fields of [[], [{ ...root, templateId: "gone" }], available]) {
+    const empty = selectedTemplateFields(available, { mode: "exclude", fields });
+    assert.deepEqual(empty, []);
+    assert.equal(searchTemplateField(object, [grouped], empty!, "नि", "x").count, 0);
+  }
+});
 
 test("field links follow the primary answer of each repeated group and preserve authored extras", () => {
   const linked: BoardCardTemplate = { ...grouped, fieldLinks: [

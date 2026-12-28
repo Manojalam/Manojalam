@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { countSearchMatches, type SearchOptions } from "@/lib/canvas/board-search";
-import { searchRanges, type SearchField } from "@/lib/canvas/search-highlight";
-import { searchTemplateField, templateSearchOptions } from "@/lib/canvas/template-field-search";
+import { searchRanges } from "@/lib/canvas/search-highlight";
+import { searchTemplateField, selectedTemplateFields, templateSearchOptions, type FieldSelection } from "@/lib/canvas/template-field-search";
+import { SearchFieldPicker } from "./SearchFieldPicker";
 import { replaceNodeSearch, replaceSearchText, searchTableCells } from "@/lib/canvas/search-replace";
 import { nextSearchIndex, searchOccurrenceText, orderSearchResults, searchScopeIds, selectedSearchCells } from "@/lib/canvas/search-navigation";
 import { Input } from "@/components/ui/input";
@@ -26,7 +27,6 @@ const hints = {
   link: "Adds a link to matching words. Already linked text stays unchanged.",
   sutra: "Updates the full sūtra and its link. Meanings stay unchanged unless selected.",
 };
-const fieldKey = (field: SearchField) => JSON.stringify([field.templateId, field.fieldId]);
 const textFilters = [
   { key: "wholeWord", label: "Whole words", hint: "Find complete words only, including vowel signs and endings" },
   { key: "matchCase", label: "Match case", hint: "Distinguish uppercase and lowercase letters" },
@@ -94,16 +94,20 @@ function OpenSearchPanel({ showReplace, toggleReplace, replacement, setReplaceme
   const cells = scope === "cells" ? cellSelection?.cells : undefined;
   const tableScope = !!tableId && scope !== "board";
   const table = tableScope ? nodes.find(node => node.id === tableId && node.type === "table") : undefined;
-  const [field, setField] = useState<SearchField>();
+  const scopeIds = useMemo(() => scope === "selection" && !tableScope ? searchScopeIds(selection, nodes) : null,
+    [scope, selection, nodes, tableScope]);
+  const [fieldSelection, setFieldSelection] = useState<FieldSelection>();
+  const fieldOptions = useMemo(() => templateSearchOptions(
+    tableScope ? (table ? [table] : []) : scopeIds ? nodes.filter(node => scopeIds.has(node.id)) : nodes,
+    settings.cardTemplates ?? [], cells
+  ), [nodes, tableScope, table, scopeIds, cells, settings.cardTemplates]);
+  const field = useMemo(() => selectedTemplateFields(fieldOptions, fieldSelection), [fieldOptions, fieldSelection]);
   const [mode, setMode] = useState<Mode>("text");
   const linkEdit = useLinkReplacement(mode, showReplace);
   const removing = linkEdit.replacement?.removeSutra === true;
   const hint = removing ? "Removes the matched sūtra, its attached meaning and the extra separator. Keeps the row." : hints[mode];
   const linkSearch = useMemo<LinkSearch | undefined>(() => mode === "text" ? undefined :
     { mode, query: searchQuery, cells, field, options: mode === "link" ? options : undefined }, [mode, searchQuery, cells, field, options]);
-  const fieldOptions = useMemo(() => templateSearchOptions(
-    tableScope ? (table ? [table] : []) : nodes, settings.cardTemplates ?? [], cells
-  ), [nodes, tableScope, table, cells, settings.cardTemplates]);
   const [composing, setComposing] = useState(false);
   // Parsing rich text on each keystroke is costly on boards with many tables.
   // Disable stale matches during typing, including during IME composition.
@@ -145,10 +149,8 @@ function OpenSearchPanel({ showReplace, toggleReplace, replacement, setReplaceme
     setReplaceMessage("");
   };
 
-  const scopeIds = useMemo(() => scope === "selection" && !tableScope ? searchScopeIds(selection, nodes) : null,
-    [scope, selection, nodes, tableScope]);
   const results = useMemo<{ id: string; count: number; labels?: string[] }[]>(() => {
-    if (!searchQuery.trim() || pending) return [];
+    if (!searchQuery.trim() || pending || field?.length === 0) return [];
     if (linkSearch) {
       const found = new Map<string, string[]>();
       const hiddenLayers = new Set(layers.filter(layer => !layer.visible).map(layer => layer.id));
@@ -274,7 +276,7 @@ function OpenSearchPanel({ showReplace, toggleReplace, replacement, setReplaceme
         ? { ...previous, occurrence: Math.max(0, detail.count - 1) } : previous);
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.isComposing) return;
+      if (event.isComposing || (event.target instanceof Element && event.target.closest("[data-search-fields]"))) return;
       if (event.key === "Escape") {
         event.preventDefault(); event.stopPropagation(); close();
       } else if (event.key === "Tab" || event.key === "F3") {
@@ -295,7 +297,7 @@ function OpenSearchPanel({ showReplace, toggleReplace, replacement, setReplaceme
   const ready = !!matches.length && (!linkSearch || !!linkEdit.replacement);
   const changeQuery = (value: string) => { resetSearch(); setSearchQuery(value); };
   return <div role="search" aria-label="Board match navigation"
-    className="fixed left-3 top-24 z-50 flex max-h-[calc(100dvh-7rem)] max-w-[calc(100vw-1.5rem)] flex-wrap items-center gap-2 overflow-auto rounded-lg border border-border bg-card p-2 text-sm shadow-lg sm:left-20 sm:max-w-[min(67rem,calc(100vw-6rem))]">
+    className="fixed left-3 top-24 z-50 flex max-h-[calc(100dvh-7rem)] max-w-[calc(100vw-1.5rem)] flex-wrap items-center gap-2 overflow-auto rounded-lg border border-border bg-card p-2 text-sm shadow-lg sm:left-20 sm:max-w-[min(80rem,calc(100vw-6rem))]">
     <select aria-label="Search mode" value={mode} className="rounded border border-border bg-card px-2 py-1"
       onChange={event => {
         resetSearch();
@@ -332,15 +334,13 @@ function OpenSearchPanel({ showReplace, toggleReplace, replacement, setReplaceme
       <option value="selection" disabled={!selection.length}>{tableId ? "Entire table" : selection.length > 1 ? "Selected objects" : "Selected object"}</option>
       <option value="board">Entire board</option>
     </select>
-    {(fieldOptions.length > 0 || field) && <select aria-label="Template field" className="max-w-64 rounded border border-border bg-card px-2 py-1"
-      value={field ? fieldKey(field) : ""} onChange={event => { resetSearch(); setField(fieldOptions.find(option => fieldKey(option) === event.target.value)); }}>
-      <option value="">All text</option>
-      {field && !fieldOptions.some(option => fieldKey(option) === fieldKey(field)) && <option value={fieldKey(field)} disabled>Field unavailable</option>}
-      {fieldOptions.map(option => <option key={fieldKey(option)} value={fieldKey(option)}>{option.label}</option>)}
-    </select>}
-    <span role="status" aria-live="polite" className="whitespace-nowrap">{pending ? "Searching…" : activeIndex >= 0 ? `${activeIndex + 1} of ${matches.length}` : matches.length ? `${matches.length} found` : searchQuery.trim() ? "No matches" : "Type to search"}</span>
-    <button disabled={!matches.length} className="rounded border px-2 py-1 disabled:opacity-40" aria-label="Previous match" title="Previous match (Shift+Tab or Shift+F3)" onClick={() => step(-1)}>Previous</button>
-    <button disabled={!matches.length} className="rounded border px-2 py-1 disabled:opacity-40" aria-label="Next match" title="Next match (Tab or F3)" onClick={() => step(1)}>Next</button>
+    {(fieldOptions.length > 0 || fieldSelection) && <SearchFieldPicker options={fieldOptions} selection={fieldSelection}
+      onChange={value => { resetSearch(); setFieldSelection(value); }} returnFocus={() => input.current?.focus()} />}
+    <div className="flex flex-wrap items-center gap-2">
+      <span role="status" aria-live="polite" className="whitespace-nowrap">{pending ? "Searching…" : field?.length === 0 ? "No fields in scope" : activeIndex >= 0 ? `${activeIndex + 1} of ${matches.length}` : matches.length ? `${matches.length} found` : searchQuery.trim() ? "No matches" : "Type to search"}</span>
+      <button disabled={!matches.length} className="rounded border px-2 py-1 disabled:opacity-40" aria-label="Previous match" title="Previous match (Shift+Tab or Shift+F3)" onClick={() => step(-1)}>Previous</button>
+      <button disabled={!matches.length} className="rounded border px-2 py-1 disabled:opacity-40" aria-label="Next match" title="Next match (Tab or F3)" onClick={() => step(1)}>Next</button>
+    </div>
     {board?.accessRole !== "viewer" && <button className="rounded border px-2 py-1" aria-expanded={showReplace} onClick={toggleReplace}>{showReplace ? "Hide replace" : "Replace…"}</button>}
     <button className="px-2 py-1" aria-label="Close search" title="Close search (Escape)" onClick={close}>×</button>
     {showReplace && board?.accessRole !== "viewer" && <div className="flex w-full flex-wrap items-center gap-2 border-t border-border pt-2">

@@ -179,6 +179,37 @@ test("table-wide sūtra deletion respects custom separators and keeps answers an
   assert.deepEqual(table, original);
 });
 
+test("link searches across selected fields follow table and repeat order and respect each template ID", () => {
+  const first = newHomeworkTemplate("first");
+  const second = newHomeworkTemplate("second");
+  const table = createTable(1, 2);
+  const [a, b] = table.columns.map(column => column.id);
+  const value = (text: string) => ({ text, href: rule(1) });
+  table.rows[0].templates = {
+    [a]: { template: first, independent: true, sections: [{
+      id: "left", values: { sutram: value("A"), explanation_sutra: value("skip A") }, extraRows: [],
+      rowRepeats: [{ id: "repeat", rowId: "answer_row", values: { sutram: value("A repeat") } }],
+    }] },
+    [b]: { template: second, independent: true, sections: [{
+      id: "right", values: { sutram: value("skip B"), explanation_sutra: value("B") }, extraRows: [],
+    }] },
+  };
+  const node = { id: "table", type: "table", position: { x: 0, y: 0 }, data: { table } };
+  const field = [{ templateId: second.id, fieldId: "explanation_sutra" }, { templateId: first.id, fieldId: "sutram" }];
+  const search = { mode: "sutra", query: rule(1), field } as const;
+  assert.deepEqual(searchNodeLinks(node, [first, second], search).matches, ["A", "A repeat", "B"]);
+  const result = searchNodeLinks(node, [first, second], search, replacement);
+  assert.equal(result.count, 3);
+  const cells = (result.patch.table as CanvasTable).rows[0].templates!;
+  assert.equal(cells[a].sections[0].values.sutram.href, rule(3));
+  assert.equal(cells[a].sections[0].rowRepeats![0].values.sutram.href, rule(3));
+  assert.equal(cells[a].sections[0].values.explanation_sutra.href, rule(1));
+  assert.equal(cells[b].sections[0].values.sutram.href, rule(1));
+  assert.equal(cells[b].sections[0].values.explanation_sutra.href, rule(3));
+  assert.deepEqual(searchNodeLinks(node, [first, second], { ...search, field: [] }, removeSutra),
+    { matches: [], patch: {}, count: 0 });
+});
+
 test("a single field match in a repeated template row updates both caches and leaves the original board intact", () => {
   const template = newHomeworkTemplate("practice");
   const value = { text: "भूवादयो धातवः १.३.१", href: rule(1) };

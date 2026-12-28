@@ -2,12 +2,13 @@ import type { Node } from "@xyflow/react";
 import { countSearchMatches, type SearchOptions } from "./board-search";
 import type { BoardCardTemplate, CardSection } from "../types";
 import { objectTemplateFields, readFieldTemplates } from "./apply-content-template";
-import { cardSections, cardTemplateNodeData, expandedSectionRows, normalizeCardTemplates, syncCardSectionLinks, templateInputFields } from "./card-templates";
-import type { SearchField } from "./search-highlight";
+import { cardSections, cardTemplateNodeData, normalizeCardTemplates, syncCardSectionLinks, templateInputFields } from "./card-templates";
+import type { SearchField, SearchFieldFilter } from "./search-highlight";
 import { replaceSearchText, tableSearchOrder } from "./search-replace";
 import { getCellTemplate, readTable, tablePlainText, updateCellSections, type TableAddress } from "./table";
 import { templateValueText } from "./template-value-html";
-import { valueKeys } from "./field-occurrences";
+import { decodeValueKey } from "./field-occurrences";
+import { inlineRows } from "./inline-template";
 
 /** Traverse the same cell order for Find, Replace and Replace all. Never mutate a shared table view. */
 function visitTemplates(node: Node, definitions: BoardCardTemplate[], cells: readonly TableAddress[] | undefined,
@@ -59,29 +60,40 @@ export function templateSearchOptions(nodes: Node[], definitions: BoardCardTempl
       .filter(field => field.kind !== "constant" && !mirrors.has(field.id))
       .map((field, position) => ({
         templateId: template.id, fieldId: field.id,
-        label: `${template.name} · Row ${index + 1} · ${field.label || "Field " + (position + 1)}`,
+        templateName: template.name, rowNumber: index + 1, label: field.label.trim() || "Field " + (position + 1),
       })));
   });
 }
 
-/** Omit replacement to count only. A supplied occurrence is relative to this field in this object. */
-export function searchTemplateField(node: Node, definitions: BoardCardTemplate[], field: SearchField, query: string, replacement?: string, occurrence?: number, cells?: readonly TableAddress[], options?: SearchOptions) {
+export type FieldOption = ReturnType<typeof templateSearchOptions>[number];
+export type FieldSelection = { mode: "include" | "exclude"; fields: FieldOption[] };
+export const fieldKey = (field: SearchField) => JSON.stringify([field.templateId, field.fieldId]);
+
+/** Resolve both modes to a list of editable IDs. A missing choice after a scope
+ * change must not turn a limited replacement into a search of all text. */
+export function selectedTemplateFields(available: FieldOption[], selection?: FieldSelection): SearchField[] | undefined {
+  if (!selection) return;
+  const keys = new Set(selection.fields.map(fieldKey));
+  if (!available.some(item => keys.has(fieldKey(item)))) return [];
+  return available.filter(item => keys.has(fieldKey(item)) === (selection.mode === "include"))
+    .map(({ templateId, fieldId }) => ({ templateId, fieldId }));
+}
+
+/** Count and edit in displayed order, independent of the order fields were checked. */
+export function searchTemplateField(node: Node, definitions: BoardCardTemplate[], field: SearchFieldFilter, query: string, replacement?: string, occurrence?: number, cells?: readonly TableAddress[], options?: SearchOptions) {
   let count = 0;
+  const fields = "fieldId" in field ? [field] : field;
   const patch = visitTemplates(node, definitions, cells, (template, sections) => {
-    if (template.id !== field.templateId || template.fieldLinks?.some(link => link.mode === "live" && link.to === field.fieldId)) return;
-    const target = template.rows.find(row => templateInputFields(row.fields).some(input => input.kind !== "constant" && input.id === field.fieldId));
-    if (!target) return;
-    const parentId = target.fields.find(group => group.kind === "multipart" && group.parts?.some(part => part.id === field.fieldId))?.id;
+    if (occurrence !== undefined && occurrence < 0) return;
+    const ids = new Set(fields.filter(item => item.templateId === template.id).map(item => item.fieldId));
+    if (!ids.size) return;
     const before = count;
     const result = replacement === undefined ? sections : structuredClone(sections);
     for (const section of result) {
-      const rows = expandedSectionRows(template, section);
-      for (const row of rows) {
-        if (row.row.id !== target.id) continue;
-        // IDs remain stable after insertion or deletion. Follow the displayed
-        // group and part order rather than insertion order in the value map.
-        for (const key of valueKeys(row.values, field.fieldId, parentId)) {
+      for (const row of inlineRows(template, [section])) {
+        for (const { id: key } of row.inputs) {
           if (occurrence !== undefined && occurrence < 0) break;
+          if (!ids.has(decodeValueKey(key).fieldId)) continue;
           const value = row.values[key];
           if (!value?.text) continue;
           if (replacement === undefined) {
@@ -98,7 +110,7 @@ export function searchTemplateField(node: Node, definitions: BoardCardTemplate[]
         }
       }
     }
-    if (replacement !== undefined && count > before) return result.map(section => syncCardSectionLinks(template, section));
+    if (replacement !== undefined && count > before) return result.map(section => syncCardSectionLinks(template, section, "preserve"));
   });
   return { patch, count };
 }
