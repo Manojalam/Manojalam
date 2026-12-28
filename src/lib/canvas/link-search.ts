@@ -2,6 +2,7 @@ import type { Node } from "@xyflow/react";
 import type { BoardCardTemplate } from "../types";
 import { linkedFieldHtml } from "./append-sutra";
 import { objectTemplateFields, readFieldTemplates } from "./apply-content-template";
+import type { SearchOptions } from "./board-search";
 import { cardSections, cardTemplateNodeData, normalizeCardTemplates, safeCardLink, syncCardSectionLinks } from "./card-templates";
 import { decodeValueKey } from "./field-occurrences";
 import { inlineRows } from "./inline-template";
@@ -16,6 +17,7 @@ import { templateValueText } from "./template-value-html";
 export interface LinkSearch {
   mode: LinkSearchMode;
   query: string;
+  options?: SearchOptions;
   field?: SearchField;
   cells?: readonly TableAddress[];
 }
@@ -31,7 +33,7 @@ export function searchNodeLinks(node: Node, definitions: BoardCardTemplate[], se
   const visit = (html: string, separator?: string) => {
     if (!html || (mode !== "link" && !/<a\b/i.test(html))) return;
     const at = occurrence === undefined ? undefined : occurrence - matches.length;
-    const result = searchLinkHtml(html, mode, query, replacement, at, separator);
+    const result = searchLinkHtml(html, mode, query, replacement, at, separator, search.options);
     matches.push(...result.matches);
     count += result.count;
     if (result.count) return result;
@@ -125,7 +127,7 @@ export function linkSearchRanges(root: Element, search: LinkSearch) {
     (el.dataset.fieldOwner === "card:" + field.templateId && el.dataset.fieldLabel === field.fieldId);
   const fieldRoots = field ? Array.from(root.querySelectorAll<HTMLElement>("[data-field-label]"))
     .filter(el => inField(el) && !el.parentElement?.closest("[data-field-label]")) : [root];
-  const ranges = mode === "link" ? fieldRoots.flatMap(el => unlinkedTextMatches(el, query))
+  const ranges = mode === "link" ? fieldRoots.flatMap(el => unlinkedTextMatches(el, query, search.options))
     : Array.from(root.querySelectorAll("a[href]")).flatMap(anchor => {
       // The editor can put the link outside a styled field or inside it.
       if (field && !fieldRoots.some(el => el.contains(anchor) || anchor.contains(el))) return [];

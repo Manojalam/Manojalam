@@ -31,6 +31,32 @@ test("linking unlinked words spans marks without changing adjacent links, paragr
   assert.equal(searchLinkHtml(result.html, "link", "वार्तिकम्").matches.length, 0);
 });
 
+test("make text a link filters whole words and case before counting and selecting a match", () => {
+  const richText = '<p>path Pathway <strong>Pa</strong><em>th</em>, Path <a href="/old">Path</a></p>';
+  const node = { id: "n", type: "text", position: { x: 0, y: 0 }, data: { richText } };
+  const search = { mode: "link", query: "Path", options: { wholeWord: true, matchCase: true } } as const;
+  assert.deepEqual(searchNodeLinks(node, [], { ...search, options: undefined }).matches, ["path", "Path", "Path", "Path"]);
+  assert.deepEqual(searchNodeLinks(node, [], search).matches, ["Path", "Path"]);
+  const result = searchNodeLinks(node, [], search, { href: rule(1) }, 0);
+  assert.equal(result.count, 1);
+  const root = body(String(result.patch.richText));
+  assert.equal(root.textContent, body(richText).textContent);
+  assert.equal(root.querySelector("a strong")?.textContent, "Pa");
+  assert.equal(root.querySelector("a em")?.textContent, "th");
+  assert.deepEqual([...root.querySelectorAll("a")].map(a => a.getAttribute("href")), [rule(1), "/old"]);
+});
+
+test("make text a link respects Devanagari suffixes across inline marks", () => {
+  const richText = "<p>कृति<strong>ः</strong> [कृति] प्रकृति</p>";
+  const node = { id: "n", type: "text", position: { x: 0, y: 0 }, data: { richText } };
+  const result = searchNodeLinks(node, [], { mode: "link", query: "कृति", options: { wholeWord: true } }, { href: rule(1) });
+  assert.deepEqual(result.matches, ["कृति"]);
+  assert.equal(result.count, 1);
+  const root = body(String(result.patch.richText));
+  assert.equal(root.querySelector("a")?.previousSibling?.textContent, " [");
+  assert.equal(root.textContent, body(richText).textContent);
+});
+
 test("destination changes normalize the host but match path case and query exactly, retaining labels", () => {
   const html = '<a href="https://example.org/Page?q=1"><em>वचनम्</em></a><a href="https://example.org/page?q=1">B</a>'
     + '<a href="https://example.org/Page?q=10">C</a>';

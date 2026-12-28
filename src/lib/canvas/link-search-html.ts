@@ -1,4 +1,5 @@
 import { normalizeSutraQuery } from "../sanskrit/sutra-search";
+import type { SearchOptions } from "./board-search";
 import { normalizeLinkDisplayText, normalizeLinkHref } from "./rich-text-link";
 import { searchTextOffsets } from "./search-highlight";
 
@@ -31,14 +32,14 @@ const skip = 'a,button,input,select,textarea,script,style,br,hr,img,svg,[hidden]
 type TextHit = { first: Text; start: number; last: Text; end: number; label: string };
 
 /** Keep matches within one field or paragraph. Existing links break a run. */
-function unlinkedHits(root: Element, query: string) {
+function unlinkedHits(root: Element, query: string, options?: SearchOptions) {
   const hits: TextHit[] = [];
   let text = "";
   const parts: { node: Text; start: number; end: number }[] = [];
   const finish = () => {
     if (!text) return;
     let i = 0;
-    for (const [start, end] of searchTextOffsets(text, query)) {
+    for (const [start, end] of searchTextOffsets(text, query, options)) {
       while (parts[i].end <= start) i++;
       const first = parts[i];
       while (parts[i].end < end) i++;
@@ -67,8 +68,8 @@ function unlinkedHits(root: Element, query: string) {
   return hits;
 }
 
-export function unlinkedTextMatches(root: Element, query: string): Range[] {
-  return unlinkedHits(root, query).map(hit => {
+export function unlinkedTextMatches(root: Element, query: string, options?: SearchOptions): Range[] {
+  return unlinkedHits(root, query, options).map(hit => {
     const range = root.ownerDocument.createRange();
     range.setStart(hit.first, hit.start);
     range.setEnd(hit.last, hit.end);
@@ -181,7 +182,8 @@ function removeSutraLinks(body: HTMLElement, selected: Set<Element>, separator?:
   visit(body);
 }
 
-export function searchLinkHtml(html: string, mode: LinkSearchMode, query: string, replacement?: LinkReplacement, occurrence?: number, separator?: string) {
+export function searchLinkHtml(html: string, mode: LinkSearchMode, query: string, replacement?: LinkReplacement,
+  occurrence?: number, separator?: string, options?: SearchOptions) {
   const matches: string[] = [];
   let count = 0;
   if (!html || !query.trim() || typeof DOMParser === "undefined") return { html, matches, count };
@@ -190,7 +192,7 @@ export function searchLinkHtml(html: string, mode: LinkSearchMode, query: string
   const href = replacement?.href && normalizeLinkHref(replacement.href);
   const chosen = (index: number) => occurrence === undefined || occurrence === index;
   if (mode === "link") {
-    const hits = unlinkedHits(body, query);
+    const hits = unlinkedHits(body, query, options);
     for (const hit of hits) matches.push(hit.label);
     // Reverse order keeps the original text offsets valid during wrapping.
     if (href) for (let i = hits.length - 1; i >= 0; i--) {

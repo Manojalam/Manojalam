@@ -1,4 +1,4 @@
-import { normalizeBoardSearch } from "./board-search";
+import { normalizeBoardSearch, searchMatchStarts, type SearchOptions } from "./board-search";
 import type { TableAddress } from "./table";
 import { tableSearchScope } from "./table-search-scope";
 
@@ -9,17 +9,18 @@ let graphemes: Intl.Segmenter | undefined;
 
 /** Counting and highlighting use identical Unicode normalization. Only
  * highlights and replacements need a map back to original UTF-16 offsets. */
-export function normalizeSearchRun(text: string, offsets?: { starts: number[]; ends: number[] }) {
+export function normalizeSearchRun(text: string, offsets?: { starts: number[]; ends: number[] }, options?: SearchOptions) {
+  if (!offsets) return normalizeBoardSearch(text, options);
   graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
   let normalized = "";
   for (const { segment, index } of graphemes.segment(text)) {
-    const value = segment.normalize("NFC").toLocaleLowerCase().replace(/\s+/gu, " ");
+    const normalizedSegment = segment.normalize("NFC").replace(/\s+/gu, " ");
+    const value = options?.matchCase ? normalizedSegment : normalizedSegment.toLocaleLowerCase();
     if (value === " " && normalized.endsWith(" ")) {
-      if (offsets) offsets.ends[offsets.ends.length - 1] = index + segment.length;
+      offsets.ends[offsets.ends.length - 1] = index + segment.length;
       continue;
     }
     normalized += value;
-    if (!offsets) continue;
     for (let i = 0; i < value.length; i++) {
       // Unchanged-length clusters retain exact offsets for substring searches
       // (e.g. कृति inside कृतिः), not the whole grapheme including its suffix.
@@ -30,13 +31,13 @@ export function normalizeSearchRun(text: string, offsets?: { starts: number[]; e
   return normalized;
 }
 
-export function searchTextOffsets(text: string, query: string): [number, number][] {
-  const needle = normalizeBoardSearch(query);
+export function searchTextOffsets(text: string, query: string, options?: SearchOptions): [number, number][] {
+  const needle = normalizeBoardSearch(query, options);
   if (!needle) return [];
   const starts: number[] = [], ends: number[] = [];
-  const normalized = normalizeSearchRun(text, { starts, ends });
+  const normalized = normalizeSearchRun(text, { starts, ends }, options);
   const matches: [number, number][] = [];
-  for (let at = normalized.indexOf(needle); at !== -1; at = normalized.indexOf(needle, at + needle.length)) {
+  for (const at of searchMatchStarts(normalized, needle, options)) {
     matches.push([starts[at], ends[at + needle.length - 1]]);
   }
   return matches;
@@ -67,44 +68,63 @@ function selectedCellRoots(root: Element, cells: readonly TableAddress[]): Eleme
   return roots;
 }
 
-function searchRanges(root: Element, query: string, field?: SearchField): Range[] {
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode(node) {
-      return node.parentElement?.closest('button, script, style, textarea[data-table-input], [aria-hidden="true"]:not([data-table-search-text])')
-        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
-    },
-  });
-  const nodes: { node: Text; start: number; end: number }[] = [];
-  const offsets: [number, number][] = [];
+type TextPart = { node: Text; start: number; end: number };
+const blocks = "p,div,br,hr,li,h1,h2,h3,h4,h5,h6,blockquote,pre,td,th";
+const excluded = 'button,script,style,textarea[data-table-input],[aria-hidden="true"]:not([data-table-search-text])';
+
+/** Inline marks can split a single word. Cells, paragraphs and line breaks
+ * always separate words even when textContent has no intervening space. */
+export function searchTextRuns(root: Element, field?: SearchField) {
+  const runs: { text: string; parts: TextPart[] }[] = [];
+  let parts: TextPart[] = [];
   let text = "";
-  let paragraph: Element | null = null, instance: string | undefined, start = 0;
-  const finishField = () => {
-    for (const [a, b] of searchTextOffsets(text.slice(start), query)) offsets.push([a + start, b + start]);
-    start = text.length;
+  let instance: string | undefined;
+  const finish = () => {
+    if (!text) return;
+    runs.push({ text, parts });
+    text = "";
+    parts = [];
   };
-  while (walker.nextNode()) {
-    const node = walker.currentNode as Text;
-    if (field) {
-      const span = node.parentElement?.closest<HTMLElement>("[data-field-label]");
-      if (span?.dataset.fieldOwner !== "card:" + field.templateId || span.dataset.fieldLabel !== field.fieldId) continue;
-      const row = span.closest("p");
-      if (text.length > start && (paragraph !== row || instance !== span.dataset.fieldInstance)) finishField();
-      paragraph = row;
-      instance = span.dataset.fieldInstance;
+  const visit = (element: Element) => {
+    for (const child of element.childNodes) {
+      if (child.nodeType === 1) {
+        const el = child as Element;
+        if (el.matches(excluded)) continue;
+        const boundary = el.matches(blocks);
+        if (boundary) finish();
+        visit(el);
+        if (boundary) finish();
+      } else if (child.nodeType === 3 && child.nodeValue) {
+        if (field) {
+          const span = element.closest<HTMLElement>("[data-field-label]");
+          if (span?.dataset.fieldOwner !== "card:" + field.templateId || span.dataset.fieldLabel !== field.fieldId) continue;
+          if (instance !== span.dataset.fieldInstance) finish();
+          instance = span.dataset.fieldInstance;
+        }
+        parts.push({ node: child as Text, start: text.length, end: text.length + child.nodeValue.length });
+        text += child.nodeValue;
+      }
     }
-    nodes.push({ node, start: text.length, end: text.length + node.length });
-    text += node.data;
+  };
+  visit(root);
+  finish();
+  return runs;
+}
+
+export function searchRanges(root: Element, query: string, field?: SearchField, options?: SearchOptions): Range[] {
+  const ranges: Range[] = [];
+  for (const { text, parts } of searchTextRuns(root, field)) {
+    for (const [start, end] of searchTextOffsets(text, query, options)) {
+      const first = parts.find(item => item.end > start);
+      const last = parts.find(item => item.end >= end);
+      if (!first || !last) continue;
+      const range = document.createRange();
+      range.setStart(first.node, start - first.start);
+      range.setEnd(last.node, end - last.start);
+      if (Array.from(range.getClientRects()).some(rect => rect.width && rect.height)) ranges.push(range);
+    }
   }
-  finishField();
-  return offsets.flatMap(([start, end]) => {
-    const first = nodes.find(item => item.end > start);
-    const last = nodes.find(item => item.end >= end);
-    if (!first || !last) return [];
-    const range = document.createRange();
-    range.setStart(first.node, start - first.start);
-    range.setEnd(last.node, end - last.start);
-    return Array.from(range.getClientRects()).some(rect => rect.width && rect.height) ? [range] : [];
-  });
+  return ranges;
 }
 
 /** Paint matches without editing rich text, creating undo entries, or saving markup. */

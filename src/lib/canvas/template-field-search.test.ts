@@ -24,6 +24,20 @@ const node: Node = { id: "selected", type: "shape", position: { x: 0, y: 0 }, da
 const values = { answer: { text: "महे" }, example: { text: "महे" } };
 const content = () => ({ template, independent: true as const, sections: [{ id: "one", values, extraRows: [] }] });
 
+test("whole word field searches replace just the matching ending and sync its linked value", () => {
+  const item = content();
+  item.sections[0].values = { ...values, answer: { text: "इति तिप् ति, ति" } };
+  const object = { ...node, type: "grammar", data: { fieldTemplates: { rule: item } } };
+  const options = { wholeWord: true };
+  assert.equal(searchTemplateField(object, [], target, "ति", undefined, undefined, undefined, options).count, 2);
+  const result = searchTemplateField(object, [], target, "ति", "महि", 1, undefined, options);
+  assert.equal(result.count, 1);
+  const updated = readFieldTemplates(result.patch).rule.sections[0].values;
+  assert.equal(updated.answer.text, "इति तिप् ति, महि");
+  assert.equal(updated.question.text, updated.answer.text);
+  assert.equal(updated.example.text, "महे");
+});
+
 const grouped: BoardCardTemplate = {
   ...newHomeworkTemplate("parts"),
   rows: [{ id: "row", indent: 0, fields: [

@@ -1,6 +1,6 @@
 "use client";
 import { migrateSutraLinks } from "@/lib/sanskrit/migrate-sutra-links";
-import { boardSearchText, boardSearchMatches } from "@/lib/canvas/board-search";
+import { boardSearchText, boardSearchMatches, type SearchOptions } from "@/lib/canvas/board-search";
 import { useUIStore } from "./ui-store";
 import { attachmentImageNode } from "@/lib/canvas/attachment-image-node";
 import { readBoardViewport, writeBoardViewport } from "@/lib/storage/board-viewport";
@@ -389,7 +389,7 @@ interface CanvasState {
   markListManualOverride: (nodeIds: string[], value: boolean) => void;
   markTreeManualOverride: (nodeIds: string[], value: boolean) => void;
   updateBoardTitle: (title: string) => void;
-  performSearch: (query: string) => void;
+  performSearch: (query: string, options?: SearchOptions) => void;
   applyLayout: (
     mode: LayoutMode,
     rootIdOverride?: string,
@@ -5510,7 +5510,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       saveStatus: "unsaved",
     })),
 
-  performSearch: (query) => {
+  performSearch: (query, options) => {
     const { nodes, edges } = get();
     if (!query.trim()) {
       set({ searchResults: [], searchQuery: query });
@@ -5519,13 +5519,13 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const results: string[] = [];
     for (const node of nodes) {
       const text = boardSearchText(node.data as Record<string, unknown>);
-      if (boardSearchMatches(text, query)) {
+      if (boardSearchMatches(text, query, options)) {
         results.push(node.id);
       }
     }
     for (const edge of edges) {
       const label = String((edge.data as { label?: string })?.label ?? edge.label ?? "");
-      if (boardSearchMatches(label, query)) {
+      if (boardSearchMatches(label, query, options)) {
         results.push(edge.id);
       }
     }

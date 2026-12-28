@@ -24,6 +24,34 @@ test("rich replacement preserves marks, links and escapes HTML", () => {
 test("multiple replacements in one text node use original offsets", () => {
   assert.equal(replaceSearchText("<p>word word word</p>", "word", "longer word", undefined, true).value, "<p>longer word longer word longer word</p>");
 });
+test("whole word replacement preserves inline markup and separates paragraphs and line breaks", () => {
+  const options = { wholeWord: true };
+  const rich = '<p>इ<strong>ति</strong></p><p><a href="https://example.org">त<b>ि</b></a><br>ति</p><p>तिप्</p>';
+  const edited = replaceSearchText(rich, "ति", "महि", 1, true, options);
+  assert.equal(edited.count, 1);
+  assert.equal(edited.total, 2);
+  assert.equal(edited.value, rich.replace("<br>ति", "<br>महि"));
+  const all = replaceSearchText(rich, "ति", "", undefined, true, options);
+  assert.equal(all.count, 2);
+  assert.match(all.value, /इ<strong>ति<\/strong>/);
+  assert.match(all.value, /href="https:\/\/example.org"/);
+  assert.match(all.value, /तिप्/);
+});
+
+test("switching filters reuses the same table without stale matches or changing other cells", () => {
+  const data = { table: { columns: [{ id: "c", name: "Pit" }, { id: "d", name: "pit" }],
+    rows: [{ id: "r", cells: ["Pit pitta pit", "pit"], richCells: { c: "<p>Pit pitta</p><p>p<i>it</i></p>" } }] } };
+  const cells = [{ rowId: "r", columnId: "c" }];
+  const options = { wholeWord: true, matchCase: true };
+  assert.equal(searchTableCells(data, cells, "pit"), 3);
+  assert.equal(searchTableCells(data, cells, "pit", options), 1);
+  assert.equal(searchTableCells(data, cells, "pit", { wholeWord: true }), 2);
+  assert.equal(searchTableCells(data, cells, "pit", { matchCase: true }), 2);
+  const result = replaceNodeSearch(data, "pit", "X", undefined, cells, options);
+  assert.equal(result.count, 1);
+  assert.deepEqual(normalizeTable(result.patch.table).rows[0].cells, ["Pit pitta\nX", "pit"]);
+  assert.equal(searchTableCells(data, cells, "pit"), 3);
+});
 test("table occurrence order handles merged headers and does not replace later cells", () => {
   const data = { table: { columns: [{ id: "a", name: "word" }, { id: "b", name: "word" }], rows: [{ id: "r", cells: ["word", "word"] }], merges: [{ rowIds: ["$table-header"], columnIds: ["a", "b"] }] } };
   const result = replaceNodeSearch(data, "word", "changed", 2);
