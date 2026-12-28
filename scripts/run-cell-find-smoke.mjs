@@ -39,6 +39,7 @@ async function seed(id) {
   const table = { columns, rows: [
     { id: "plain", cells: ["कृतिः", "कृतिः कृतिः", "कृतिः"], richCells: { middle: "<p><strong>कृतिः</strong> कृतिः</p>" } },
     { id: "practice", cells: ["", "Extra note", ""], templates },
+    { id: "words", cells: ["मतिः मति", "मति, विमति", "मति। Pit pit Pitta"], richCells: { middle: "<p><strong>मति</strong>, विमति</p>" } },
   ] };
   const nodes = [
     { id: "grid", type: "table", position: { x: 160, y: 250 }, style: { width: 780, height: 225 }, data: { table, text: "" } },
@@ -103,6 +104,44 @@ async function undo() {
   await page.waitForSelector(panel, { hidden: true });
   await control("z");
   await checkPlain("कृतिः कृतिः", "कृतिः");
+}
+
+async function checkWordFilters() {
+  const left = cell("left", "words"), middle = cell("middle", "words"), right = cell("right", "words");
+  const whole = panel + ' button[aria-label="Whole words"]';
+  const exactCase = panel + ' button[aria-label="Match case"]';
+  await page.locator(left).click();
+  await open("मति");
+  await match("1 of 2", left);
+  assert.equal(await page.$eval(whole, el => el.getAttribute("aria-pressed")), "false");
+  await page.select(scope, "selection");
+  await match("1 of 5", left);
+  await page.click(whole);
+  await match("1 of 3", left);
+  assert.equal(await page.$eval(whole, el => el.getAttribute("aria-pressed")), "true");
+  // A cell boundary separates words even when the next cell starts with a letter.
+  assert.deepEqual(await page.evaluate(() => [...CSS.highlights.get("board-search-match")].map(range => [
+    range.startContainer.parentElement.closest("[data-cell-column]").dataset.cellColumn,
+    range.toString(),
+  ])), [["left", "मति"], ["middle", "मति"], ["right", "मति"]]);
+  await page.keyboard.press("Tab");
+  await match("2 of 3", middle);
+  await page.locator(query).fill("pit");
+  await match("1 of 2", right);
+  await page.click(exactCase);
+  await match("1 of 1", right);
+  assert.equal(await page.evaluate(() => [...CSS.highlights.get("board-search-active")][0].toString()), "pit");
+  await page.locator(query).fill("मति");
+  await match("1 of 3", left);
+  await replace("बुद्धि", true);
+  await match("No matches");
+  const row = () => page.$$eval('[data-id="grid"] [data-cell-row="words"] p', ps => ps.map(p => p.textContent));
+  assert.deepEqual(await row(), ["मतिः बुद्धि", "बुद्धि, विमति", "बुद्धि। Pit pit Pitta"]);
+  assert.equal(await page.$eval(middle + " strong", el => el.textContent), "बुद्धि");
+  await undo();
+  await page.waitForFunction(selector => document.querySelector(selector)?.textContent === "मति", {}, middle + " strong");
+  assert.deepEqual(await row(), ["मतिः मति", "मति, विमति", "मति। Pit pit Pitta"]);
+  console.log("PASS whole words, case, cell boundaries, punctuation, highlights, replace all and Undo");
 }
 
 try {
@@ -194,6 +233,7 @@ try {
     const expected = column === "middle" ? "महि" : "महे";
     assert.deepEqual(contents, column === "right" ? Array(4).fill("तिप्") : [expected, "महे", expected, "महे"], column);
   }
+  await checkWordFilters();
   assert.deepEqual(errors, []);
   console.log("PASS cell, table and board scopes, navigation, replace, range replace all, undo, repeated Pratyaya, extra notes and reload");
 } catch (error) {

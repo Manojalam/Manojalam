@@ -27,11 +27,51 @@ export function boardSearchText(data: Record<string, unknown>): string {
   return values.filter(Boolean).join(" ").replace(/\s+/gu, " ").trim();
 }
 
-export function normalizeBoardSearch(value: string): string {
-  return value.normalize("NFC").replace(/\s+/gu, " ").trim().toLocaleLowerCase();
+export interface SearchOptions {
+  wholeWord?: boolean;
+  matchCase?: boolean;
 }
 
-export function boardSearchMatches(text: string, query: string): boolean {
-  const normalized = normalizeBoardSearch(query);
-  return !!normalized && normalizeBoardSearch(text).includes(normalized);
+export function normalizeBoardSearch(value: string, options?: SearchOptions): string {
+  const normalized = value.normalize("NFC").replace(/\s+/gu, " ").trim();
+  return options?.matchCase ? normalized : normalized.toLocaleLowerCase();
+}
+
+// Include Devanagari vowel signs, virama, visarga and joiners in the word.
+// Inspect up to two UTF-16 units on each side to handle astral letters too.
+const wordBefore = /[\p{L}\p{M}\p{N}\p{Pc}\u200c\u200d]$/u;
+const wordAfter = /^[\p{L}\p{M}\p{N}\p{Pc}\u200c\u200d]/u;
+
+/** Both inputs are already normalized. Keep literal searches fast and safe for punctuation. */
+export function* searchMatchStarts(text: string, needle: string, options?: SearchOptions) {
+  if (!needle) return;
+  let from = 0;
+  while (from < text.length) {
+    const at = text.indexOf(needle, from);
+    if (at === -1) break;
+    const end = at + needle.length;
+    if (options?.wholeWord && (wordBefore.test(text.slice(Math.max(0, at - 2), at)) || wordAfter.test(text.slice(end, end + 2)))) {
+      // A rejected partial match can overlap a later complete word or phrase.
+      from = at + 1;
+      continue;
+    }
+    yield at;
+    from = end;
+  }
+}
+
+export function countSearchMatches(text: string, query: string, options?: SearchOptions): number {
+  const needle = normalizeBoardSearch(query, options);
+  if (!needle) return 0;
+  const starts = searchMatchStarts(normalizeBoardSearch(text, options), needle, options);
+  let count = 0;
+  while (!starts.next().done) count++;
+  return count;
+}
+
+export function boardSearchMatches(text: string, query: string, options?: SearchOptions): boolean {
+  const needle = normalizeBoardSearch(query, options);
+  if (!needle) return false;
+  const value = normalizeBoardSearch(text, options);
+  return options?.wholeWord ? !searchMatchStarts(value, needle, options).next().done : value.includes(needle);
 }

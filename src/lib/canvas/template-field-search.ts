@@ -1,8 +1,9 @@
 import type { Node } from "@xyflow/react";
+import { countSearchMatches, type SearchOptions } from "./board-search";
 import type { BoardCardTemplate, CardSection } from "../types";
 import { objectTemplateFields, readFieldTemplates } from "./apply-content-template";
 import { cardSections, cardTemplateNodeData, expandedSectionRows, normalizeCardTemplates, syncCardSectionLinks, templateInputFields } from "./card-templates";
-import { searchTextOffsets, type SearchField } from "./search-highlight";
+import type { SearchField } from "./search-highlight";
 import { replaceSearchText, tableSearchOrder } from "./search-replace";
 import { getCellTemplate, readTable, tablePlainText, updateCellSections, type TableAddress } from "./table";
 import { templateValueText } from "./template-value-html";
@@ -64,7 +65,7 @@ export function templateSearchOptions(nodes: Node[], definitions: BoardCardTempl
 }
 
 /** Omit replacement to count only. A supplied occurrence is relative to this field in this object. */
-export function searchTemplateField(node: Node, definitions: BoardCardTemplate[], field: SearchField, query: string, replacement?: string, occurrence?: number, cells?: readonly TableAddress[]) {
+export function searchTemplateField(node: Node, definitions: BoardCardTemplate[], field: SearchField, query: string, replacement?: string, occurrence?: number, cells?: readonly TableAddress[], options?: SearchOptions) {
   let count = 0;
   const patch = visitTemplates(node, definitions, cells, (template, sections) => {
     if (template.id !== field.templateId || template.fieldLinks?.some(link => link.mode === "live" && link.to === field.fieldId)) return;
@@ -84,10 +85,10 @@ export function searchTemplateField(node: Node, definitions: BoardCardTemplate[]
           const value = row.values[key];
           if (!value?.text) continue;
           if (replacement === undefined) {
-            count += searchTextOffsets(value.text, query).length;
+            count += countSearchMatches(value.text, query, options);
             continue;
           }
-          const edit = replaceSearchText(value.richText ?? value.text, query, replacement, occurrence, value.richText !== undefined);
+          const edit = replaceSearchText(value.richText ?? value.text, query, replacement, occurrence, value.richText !== undefined, options);
           if (occurrence !== undefined) occurrence -= edit.total;
           if (!edit.count) continue;
           count += edit.count;

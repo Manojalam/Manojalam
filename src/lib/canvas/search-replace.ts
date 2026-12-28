@@ -1,5 +1,5 @@
-import { normalizeBoardSearch } from "./board-search";
-import { normalizeSearchRun, searchTextOffsets } from "./search-highlight";
+import { normalizeBoardSearch, searchMatchStarts, type SearchOptions } from "./board-search";
+import { searchTextOffsets, searchTextRuns } from "./search-highlight";
 import { NODE_TEXT_FIELDS, nodeRichTextPlainText } from "./node-text";
 import { getCellTemplate, normalizeTable, readTable, tableRowOrder, tableMergeAt, tablePlainText, TABLE_HEADER, TABLE_LABEL, type CanvasTable, type TableAddress, type TableMerge, type TableTemplateContent } from "./table";
 import { tableSearchScope } from "./table-search-scope";
@@ -7,29 +7,26 @@ import { cardSections, cardSectionsFromText, cardTemplateNodeData, normalizeCard
 import { readFieldTemplates } from "./field-templates";
 
 /** Edit only text nodes: never interpret replacement text as HTML or change link URLs. */
-export function replaceSearchText(value: string, query: string, replacement: string, occurrence?: number, rich = false) {
+export function replaceSearchText(value: string, query: string, replacement: string, occurrence?: number, rich = false, options?: SearchOptions) {
   const root = rich ? new DOMParser().parseFromString(value, "text/html").body : null;
-  const parts: { node: Text; start: number; end: number }[] = [];
-  let text = root ? "" : value;
-  if (root) {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) {
-      const node = walker.currentNode as Text;
-      parts.push({ node, start: text.length, end: text.length + node.length });
-      text += node.data;
+  const runs = root ? searchTextRuns(root) : [{ text: value, parts: [] }];
+  let count = 0, total = 0;
+  for (const { text, parts } of runs) {
+    const matches = searchTextOffsets(text, query, options);
+    const index = occurrence === undefined ? undefined : occurrence - total;
+    total += matches.length;
+    const selected = index === undefined ? matches : index < 0 ? [] : matches.slice(index, index + 1);
+    count += selected.length;
+    for (const [start, end] of selected.reverse()) {
+      if (!root) { value = value.slice(0, start) + replacement + value.slice(end); continue; }
+      const affected = parts.filter(part => part.end > start && part.start < end);
+      affected.forEach((part, index) => {
+        const from = Math.max(0, start - part.start), to = Math.min(part.node.length, end - part.start);
+        part.node.replaceData(from, to - from, index === 0 ? replacement : "");
+      });
     }
   }
-  const matches = searchTextOffsets(text, query);
-  const selected = occurrence === undefined ? matches : occurrence < 0 ? [] : matches.slice(occurrence, occurrence + 1);
-  for (const [start, end] of [...selected].reverse()) {
-    if (!root) { text = text.slice(0, start) + replacement + text.slice(end); continue; }
-    const affected = parts.filter(part => part.end > start && part.start < end);
-    affected.forEach((part, index) => {
-      const from = Math.max(0, start - part.start), to = Math.min(part.node.length, end - part.start);
-      part.node.replaceData(from, to - from, index === 0 ? replacement : "");
-    });
-  }
-  return { value: root ? root.innerHTML : text, count: selected.length, total: matches.length };
+  return { value: root ? root.innerHTML : value, count, total };
 }
 
 /** Traverse physical cells in the same order in which TableNode renders spans.
@@ -96,40 +93,43 @@ export function visitTableText(table: CanvasTable, cells: readonly TableAddress[
 // The search panel freezes its selection. Cache only the last scope for an
 // immutable table snapshot so typing does not render and parse each cell again.
 const searchRuns = new WeakMap<CanvasTable, {
-  cells?: readonly TableAddress[]; parser: typeof DOMParser | null; runs: string[];
+  cells?: readonly TableAddress[]; parser: typeof DOMParser | null; runs: string[]; folded?: string[];
 }>();
 
 /** Undefined searches the whole table. An empty selection searches nothing.
  * Keep separate runs so a match can never cross between cells or notes. */
-export function searchTableCells(data: Record<string, unknown>, cells: readonly TableAddress[] | undefined, query: string): number {
-  const needle = normalizeBoardSearch(query);
+export function searchTableCells(data: Record<string, unknown>, cells: readonly TableAddress[] | undefined, query: string, options?: SearchOptions): number {
+  const needle = normalizeBoardSearch(query, options);
   if (!data.table || cells?.length === 0 || !needle) return 0;
   const table = readTable(data.table);
   const parser = typeof DOMParser === "undefined" ? null : DOMParser;
   let cached = searchRuns.get(table);
   if (!cached || cached.cells !== cells || cached.parser !== parser) {
     const runs: string[] = [];
+    const add = (text: string) => { if (text) runs.push(normalizeBoardSearch(text, { matchCase: true })); };
     visitTableText(table, cells, (plain, rich) => {
-      const text = rich !== undefined && parser ? new parser().parseFromString(rich, "text/html").body.textContent : plain;
-      if (text) runs.push(normalizeSearchRun(text));
+      if (rich === undefined || !parser) return add(plain);
+      for (const run of searchTextRuns(new parser().parseFromString(rich, "text/html").body)) add(run.text);
     });
     cached = { cells, parser, runs };
     searchRuns.set(table, cached);
   }
   let count = 0;
-  for (const text of cached.runs) {
-    for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + needle.length)) count++;
+  const runs = options?.matchCase ? cached.runs : (cached.folded ??= cached.runs.map(text => text.toLocaleLowerCase()));
+  for (const text of runs) {
+    const starts = searchMatchStarts(text, needle, options);
+    while (!starts.next().done) count++;
   }
   return count;
 }
 
 /** Build a data patch in rendered reading order, keeping plain-text caches synchronized. */
-export function replaceNodeSearch(data: Record<string, unknown>, query: string, replacement: string, occurrence?: number, cells?: readonly TableAddress[]) {
+export function replaceNodeSearch(data: Record<string, unknown>, query: string, replacement: string, occurrence?: number, cells?: readonly TableAddress[], options?: SearchOptions) {
   if (cells && (!data.table || !cells.length)) return { patch: {} as Record<string, unknown>, count: 0 };
   let remaining = occurrence, count = 0;
   const edit = (plain: string, rich?: string) => {
     if (remaining !== undefined && remaining < 0) return { plain, rich };
-    const result = replaceSearchText(rich ?? plain, query, replacement, remaining, rich !== undefined);
+    const result = replaceSearchText(rich ?? plain, query, replacement, remaining, rich !== undefined, options);
     if (remaining !== undefined) remaining -= result.total;
     if (!result.count) return { plain, rich };
     count += result.count;
