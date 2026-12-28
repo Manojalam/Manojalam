@@ -22,6 +22,22 @@ const pick = (r,c) => page.click(cell(r,c));
 const tab = group => openTableGroup(page, group);
 const action = (group, name) => tableAction(page, group, name);
 const count = selector => page.$$eval(selector, elements => elements.length);
+const tableFill = () => page.$eval("[data-id=practice] table", el => getComputedStyle(el.parentElement).backgroundColor);
+const transparent = "rgba(0, 0, 0, 0)";
+async function checkClearFill() {
+  await page.locator('[data-id=practice] [aria-label="Move table"]').click();
+  await page.locator('#properties-tab-style').click();
+  const clear = '#properties-style [aria-label="Clear fill color"]';
+  await page.waitForSelector(clear, {visible:true});
+  const original = await tableFill();
+  assert.equal(original, "rgb(37, 39, 48)");
+  await page.click(clear);
+  assert.equal(await tableFill(), transparent, "Clear must not restore the automatic blue background");
+  await page.click('button[title="Undo (⌘Z)"]');
+  assert.equal(await tableFill(), original);
+  await page.click('button[title="Redo (⌘⇧Z)"]');
+  assert.equal(await tableFill(), transparent);
+}
 async function checkGroup(name) {
   await page.waitForSelector(`${tool} [data-table-group=${name}] .property-heading[aria-expanded=true]`, { visible: true });
   assert.equal(await count(tool + " .property-heading[aria-expanded=true]"), 1);
@@ -117,12 +133,16 @@ try {
       tx.oncomplete = resolve;
       tx.onabort = () => reject(tx.error);
       tx.objectStore("boards").add({id,title:"Table properties", storageMode:"local",accessRole:"owner",createdAt:now, updatedAt:now,
-        content:{nodes:[{id:"practice",type:"table",position:{x:100,y:135},style:{width:760,height:190},data:{table}}],
+        content:{nodes:[{id:"practice",type:"table",position:{x:100,y:135},style:{width:760,height:190},data:{
+          table, fillColor:"#252730", fillOpacity:1, layoutAutoFill:false,
+          layoutVisualStyle:{rootId:"practice",fillColor:"#29344f",borderColor:"#667085",textColor:"#ffffff"},
+        }}],
         edges:[], settings:{cardTemplates:[card]},viewport:{x:0,y:0,zoom:1}}});
     });
     db.close();
   },board);
   await page.goto(base+"/app/boards/"+board,{waitUntil:"networkidle0"});
+  await checkClearFill();
   await pick("b","c1");
   await tab("cell");
   await checkGroup("cell");
@@ -187,6 +207,8 @@ try {
   await page.waitForFunction(()=>document.body.innerText.includes("Saved on this device"));
   await page.reload({waitUntil:"networkidle0"});
   await pick("b","c1");
+  assert.equal(await tableFill(), transparent);
+  console.log("PASS transparent table fill overrides layout color through Undo, Redo and reload");
   await tab("whole");
   assert.equal(await count('thead [data-grid-row="$table-header"]'),0);
   await page.click(tool+' [aria-label="Column headers"]');
