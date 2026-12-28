@@ -149,20 +149,31 @@ function joinSutras(value: Value | undefined, entries: SutraItem[], extra = ""):
   return { ...value, richText, text: templateValueText(richText), href: entries.length === 1 ? entries[0].href : undefined };
 }
 
-/** Insert immediately after a reference. "copy" duplicates only its label and gloss. */
-export function insertAfterSutra(value: Value | undefined, delimiter: string, index: number, change: Edit | "copy"): Value {
+/** "copy" duplicates only the selected label and gloss. */
+function insertSutra(value: Value | undefined, delimiter: string, index: number, change: Edit | "copy", side: "before" | "after"): Value {
   const entries = readSutraItems(value, delimiter);
   const original = entries[index];
   if (!original || (change !== "copy" && !change.entry)) return value ?? { text: "" };
-  const copy = { ...original, before: linkedFieldHtml({ text: delimiter }), after: "" };
+  const separator = linkedFieldHtml({ text: delimiter });
+  // Keep the original leading fragment in place, including an empty first prefix.
+  const copy = { ...original, before: side === "before" ? original.before : separator, after: "" };
+  if (side === "before") original.before = separator;
   if (change !== "copy" && change.entry) {
     const label = sutraFieldValue(change.entry);
     copy.labelHtml = linkedFieldHtml(label);
     copy.href = label.href;
     copy.meaningHtml = change.meaning ? sutraMeaningHtml(change.meaning, "beside", 80, change.color) : "";
   }
-  entries.splice(index + 1, 0, copy);
+  entries.splice(side === "before" ? index : index + 1, 0, copy);
   return { ...joinSutras(value, entries), sutraSeparator: delimiter };
+}
+
+export function insertBeforeSutra(value: Value | undefined, delimiter: string, index: number, change: Edit | "copy"): Value {
+  return insertSutra(value, delimiter, index, change, "before");
+}
+
+export function insertAfterSutra(value: Value | undefined, delimiter: string, index: number, change: Edit | "copy"): Value {
+  return insertSutra(value, delimiter, index, change, "after");
 }
 
 /** A null index appends. A null change removes exactly one occurrence. */

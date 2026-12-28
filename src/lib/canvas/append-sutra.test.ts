@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DOMParser as TestDOMParser } from "linkedom";
 import { appendSutra } from "./append-sutra";
-import { editSutraItem, emptySutraStructure, insertAfterSutra, readSutraItems, sutraDisplayValue } from "./append-sutra-field";
+import { editSutraItem, emptySutraStructure, insertAfterSutra, insertBeforeSutra, readSutraItems, sutraDisplayValue } from "./append-sutra-field";
 const first = {text:"१.३.१ भुवादयो धातवः",href:"https://ashtadhyayi.com/sutraani/1/3/1"};
 const second = {text:"३.२.१२३ वर्तमाने लट्",href:"https://ashtadhyayi.com/sutraani/3/2/123"};
 test("optional meaning stays outside the source link and escapes markup", () => {
@@ -139,6 +139,37 @@ test("insert a reference between existing links and preserve the original meanin
   assert.equal(items[1].color, "#112233");
   assert.equal(editSutraItem(inserted, ", ", 1, null).text, value.text);
   assert.equal(value.sutraSeparator, undefined);
+}));
+
+test("insert before the first or a later reference without changing the original links or glosses", () => withBrowserParser(() => {
+  const value = appendSutra(appendSutra(undefined, { ...first, meaning: "one, two", meaningPosition: "beside" }),
+    { ...second, delimiter: " | ", meaning: "last", meaningColor: "#4f2a81" });
+  for (const index of [0, 1]) {
+    const inserted = insertBeforeSutra(value, " | ", index, { entry: replacement, meaning: "new, meaning", color: "#112233" });
+    const items = readSutraItems(inserted, " | ");
+    assert.equal(items.length, 3);
+    assert.equal(items[index].number, replacement.number);
+    assert.equal(items[index].meaning, "new, meaning");
+    assert.equal(items[index].color, "#112233");
+    assert.deepEqual(items.map(item => item.before), ["", " | ", " | "]);
+    const originals = items.filter((_, i) => i !== index);
+    assert.deepEqual(originals.map(item => item.href), [first.href, second.href]);
+    assert.deepEqual(originals.map(item => item.meaning), ["one, two", "last"]);
+    assert.equal(originals[1].color, "#4f2a81");
+    const restored = editSutraItem(inserted, " | ", index, null);
+    assert.deepEqual(readSutraItems(restored, " | "), readSutraItems(value, " | "));
+  }
+}));
+
+test("copy before duplicates the selected sūtra, including when it is first", () => withBrowserParser(() => {
+  const value = appendSutra(first, second);
+  for (const index of [0, 1]) {
+    const copy = insertBeforeSutra(value, ", ", index, "copy");
+    const items = readSutraItems(copy, ", ");
+    assert.equal(items[index].href, index ? second.href : first.href);
+    assert.equal(items[index + 1].href, items[index].href);
+    assert.equal(editSutraItem(copy, ", ", index, null).text, value.text);
+  }
 }));
 
 test("copy an individual labeled sūtra without cloning surrounding comments or adjacent sūtras", () => withBrowserParser(() => {

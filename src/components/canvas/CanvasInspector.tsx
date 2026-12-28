@@ -1099,6 +1099,9 @@ export function fieldPatch(data: Record<string, unknown>, key: string, value: un
     };
   }
   if (key === "fillColor" && value === undefined) {
+    // Tables can retain a layout palette after copying or converting them.
+    // Clearing the table should reveal the board even when that palette is present.
+    if (data.table) return { fillColor: "transparent", layoutAutoFill: false };
     return data.layoutVisualStyle
       ? { fillColor: undefined, fillOpacity: undefined, layoutAutoFill: undefined }
       : { fillColor: "transparent" };

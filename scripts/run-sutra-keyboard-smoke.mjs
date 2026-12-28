@@ -154,11 +154,45 @@ try {
   await waitFocus(active + ' textarea[aria-label="Explanation"]');
   const existing = active + " [data-edit-sutra]";
   const label = await page.$eval(existing, el => el.textContent);
+  const before = () => page.locator('[data-inline-template-popup] button::-p-text(Insert before)').click();
+  const lookup = async number => {
+    await waitFocus(search);
+    await page.keyboard.type(number);
+    await page.waitForFunction((sel, n) => document.querySelector(sel)?.textContent.includes(n), {}, selected, number);
+  };
+  const labels = () => page.$$eval(existing, els => els.map(el => el.textContent));
+  // Dismiss an insertion without adding a blank item or moving the existing one.
+  await page.click(existing);
+  await before();
+  await waitFocus(search);
+  assert.equal(await page.$eval('[data-inline-template-popup] strong', el => el.textContent), "Insert before " + label);
+  await press("Escape");
+  await waitFocus(active + ' textarea[aria-label="Explanation"]');
+  assert.deepEqual(await labels(), [label]);
+  await page.click(existing);
+  await before();
+  await lookup("1.3.2");
+  await press("Enter");
+  await waitFocus(active + ' textarea[aria-label="Explanation"]');
+  const [inserted, preserved] = await labels();
+  assert.ok(inserted.includes("१.३.२"));
+  assert.equal(preserved, label);
+  // A result chosen before clicking Insert before also keeps the selected entry.
+  await (await page.$$(existing))[1].click();
+  await lookup("1.3.3");
+  await before();
+  await waitFocus(active + ' textarea[aria-label="Explanation"]');
+  const middle = (await labels())[1];
+  assert.ok(middle.includes("१.३.३"));
+  assert.deepEqual(await labels(), [inserted, middle, label]);
+  assert.equal(await page.$eval(active + ' [data-template-control="sutra"]', el => el.textContent.trim()),
+    [inserted, middle, label].join(", "));
+  console.log("PASS insert before the first and middle sūtras, cancel, separators and focus");
   await page.click(existing);
   await waitFocus(search);
   await page.keyboard.type("1.3.2");
   await previous();
-  assert.equal(await page.$eval(existing, el => el.textContent), label);
+  assert.deepEqual(await labels(), [inserted, middle, label]);
   // Move directly between existing rows without accepting either lookup's suggestion.
   const reference = search + '[aria-label="Find sūtra for Reference"]';
   const final = active + ' textarea[aria-label="FinalForm"]';
@@ -174,7 +208,7 @@ try {
   assert.equal(await page.$eval(active + ' [data-row-field="lookup"]', el => el.textContent), "");
   await jump("ArrowUp", reference);
   await jump("ArrowUp", active + ' textarea[aria-label="Dhatu"]');
-  assert.equal(await page.$eval(existing, el => el.textContent), label);
+  assert.deepEqual(await labels(), [inserted, middle, label]);
   await press("Tab");
   await waitFocus(suffix);
   await press("Tab");
@@ -213,12 +247,13 @@ try {
     });
     db.close();
     const section = saved.content.nodes[0].data.table.rows[0].templates.col.sections[0];
-    return !section.rowRepeats?.length && !!section.values.sutra?.text;
+    return !section.rowRepeats?.length && section.values.sutra?.text.includes("१.३.३");
   }, { polling: 200 }, id);
   await page.reload({ waitUntil: "domcontentloaded" });
   await checkSize(first + title, 30);
   await checkSize(second + title, 30);
-  assert.ok(await page.$(first + ' a[href*="/sutraani/1/3/1"]'));
+  assert.deepEqual(await page.$$eval(first + ' a[href*="/sutraani/1/3/"]',
+    els => els.map(el => el.getAttribute("href").split("/").at(-1))), ["2", "3", "1"]);
   assert.deepEqual(errors, []);
   console.log("PASS 30px linked heading in preview, saved cells, editing and reload, 20px body, sūtra Tab, Shift+Tab, arrows, Alt+arrows and Enter");
 } catch (error) {
