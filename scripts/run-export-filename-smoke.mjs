@@ -160,10 +160,12 @@ try {
   await page.locator(dialogName).fill("");
   await page.locator('button::-p-text(Export 1 page)').click();
   await downloaded(title + ".pdf");
+  assert.equal(renderCount, 1, "Renaming exports reuses the unchanged object page");
   await page.locator(dialogName).fill("Image ५");
   await page.locator('[aria-label="Selectable PDF"] input[type=checkbox]').click();
   await page.locator('button::-p-text(Export 1 page)').click();
   await downloaded("Image ५.pdf");
+  assert.equal(renderCount, 1, "Image export stays local");
   await page.waitForSelector('[role="dialog"]', { hidden: true });
   const selectedPdf = async (selector, expected) => {
     await page.locator(selector).click();
@@ -181,6 +183,7 @@ try {
   await page.keyboard.press("Delete");
   await page.locator('button::-p-text(Export 1 page)').click();
   await downloaded("कौमुदी ४६४ रूपाणि.pdf");
+  const rendersBeforeBoardChange = renderCount;
   await page.goto(`${base}/app/boards/${id}-table`, { waitUntil: "networkidle0" });
   await selectedPdf('[data-id="practice"] [data-cell-row="body"][data-cell-column="one"]', heading);
   const scope = async (label, expected) => {
@@ -194,7 +197,7 @@ try {
   await page.locator(dialogName).fill("My table");
   await scope("Whole board", "My table");
   await scope("Selection", "My table");
-  assert.equal(renderCount, 5);
+  assert.equal(renderCount, rendersBeforeBoardChange + 1, "Exporting a different board renders its own page");
   assert.deepEqual(errors, []);
   console.log("PASS editable board title, partial deletion, automatic and custom filenames, extensions and unchanged board title");
 } finally {

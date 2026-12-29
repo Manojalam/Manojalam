@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { gunzipSync } from "node:zlib";
 import { PDFDocument } from "pdf-lib";
-import { renderNativePdfPages, requestNativePdfHtml } from "./pdf-page-requests";
+import { NativePdfPageCache, renderNativePdfPages, requestNativePdfHtml } from "./pdf-page-requests";
 
 async function pdf(width = 300, height = 600) {
   const doc = await PDFDocument.create();
@@ -33,6 +33,118 @@ async function requestText(init?: RequestInit) {
   assert.ok(raw.length <= 40_000_000, "each request keeps the raw server limit");
   return raw.toString("utf8");
 }
+
+// Give each object a unique page width so the final PDF exposes ordering errors.
+async function renderWidths(widths: number[], cache: NativePdfPageCache, onProgress?: (count: number) => void) {
+  const bytes = await renderNativePdfPages({
+    pageCount: widths.length,
+    preparePage: async index => String(widths[index]),
+    createDocument: pages => pages.join(","),
+    placement: page => ({ pageWidth: Number(page), pageHeight: 600 }),
+    cache, cacheKey: async page => page, onProgress,
+  });
+  return (await PDFDocument.load(bytes)).getPages().map(page => page.getWidth());
+}
+
+async function widthResponse(widths: number[]) {
+  const doc = await PDFDocument.create();
+  for (const width of widths) doc.addPage([width, 600]);
+  return pdfResponse(await doc.save());
+}
+
+test("batches six objects at a time and interleaves cached sheets with edited objects in the requested order", async () => {
+  const widths = [301, 302, 303, 304, 305, 306, 307, 308];
+  const cache = new NativePdfPageCache();
+  const requests: number[][] = [];
+  await withFetch(async (_url, init) => {
+    const pages = (await requestText(init)).split(",").map(Number);
+    requests.push(pages);
+    return widthResponse(pages);
+  }, async () => {
+    assert.deepEqual(await renderWidths(widths, cache), widths);
+    assert.deepEqual(requests, [widths.slice(0, 6), widths.slice(6)]);
+    requests.length = 0;
+    const edited = [308, 302, 404, 307, 301];
+    assert.deepEqual(await renderWidths(edited, cache), edited);
+    assert.deepEqual(requests, [[404]]);
+    const progress: number[] = [];
+    const reversed = [...widths].reverse();
+    assert.deepEqual(await renderWidths(reversed, cache, count => progress.push(count)), reversed);
+    assert.equal(progress.at(-1), widths.length);
+    assert.deepEqual(requests, [[404]], "unchanged objects should not be uploaded again");
+  });
+});
+
+test("retry reuses completed batches and does not split a service outage into more requests", async () => {
+  const widths = [301, 302, 303, 304, 305, 306, 307, 308];
+  const cache = new NativePdfPageCache();
+  const requests: number[][] = [];
+  await withFetch(async (_url, init) => {
+    const pages = (await requestText(init)).split(",").map(Number);
+    requests.push(pages);
+    if (requests.length === 2) return Response.json({ message: "Service unavailable" }, { status: 503 });
+    return widthResponse(pages);
+  }, async () => {
+    await assert.rejects(renderWidths(widths, cache), /Service unavailable/);
+    assert.deepEqual(await renderWidths(widths, cache), widths);
+    assert.deepEqual(requests, [widths.slice(0, 6), widths.slice(6), widths.slice(6)]);
+  });
+});
+
+test("prepares ahead while keeping only one native print in flight", async () => {
+  const firstResponse = deferred<Response>();
+  const firstStarted = deferred<void>();
+  const nextPrepared = deferred<void>();
+  let requests = 0;
+  await withFetch(async () => {
+    if (++requests === 1) { firstStarted.resolve(); return firstResponse.promise; }
+    return widthResponse([307]);
+  }, async () => {
+    const result = renderNativePdfPages({
+      pageCount: 7,
+      preparePage: async index => {
+        if (index === 6) nextPrepared.resolve();
+        return String(index + 301);
+      },
+      createDocument: pages => pages.join(","),
+    });
+    await Promise.all([firstStarted.promise, nextPrepared.promise]);
+    assert.equal(requests, 1);
+    firstResponse.resolve(await widthResponse([301, 302, 303, 304, 305, 306]));
+    assert.equal((await PDFDocument.load(await result)).getPageCount(), 7);
+    assert.equal(requests, 2);
+  });
+});
+
+for (const failure of ["HTTP 413", "unexpected page count", "unexpected dimensions"]) {
+  test(`a batch with ${failure} splits into smaller requests and caches only valid results`, async () => {
+    const widths = [301, 302, 303, 304];
+    const cache = new NativePdfPageCache();
+    const requests: number[][] = [];
+    await withFetch(async (_url, init) => {
+      const pages = (await requestText(init)).split(",").map(Number);
+      requests.push(pages);
+      if (pages.length <= 2) return widthResponse(pages);
+      if (failure === "HTTP 413") return new Response("Request too large", { status: 413 });
+      if (failure === "unexpected dimensions") return widthResponse([...pages].reverse().map(width => width + 50));
+      return widthResponse([999]);
+    }, async () => {
+      assert.deepEqual(await renderWidths(widths, cache), widths);
+      assert.deepEqual(await renderWidths(widths, cache), widths);
+      assert.deepEqual(requests, [widths, [301, 302], [303, 304]]);
+    });
+  });
+}
+
+test("a batch larger than the cache budget still exports but is not retained", async () => {
+  const cache = new NativePdfPageCache(1);
+  let requests = 0;
+  await withFetch(async () => { requests++; return widthResponse([301, 302]); }, async () => {
+    assert.deepEqual(await renderWidths([301, 302], cache), [301, 302]);
+    assert.deepEqual(await renderWidths([301, 302], cache), [301, 302]);
+    assert.equal(requests, 2);
+  });
+});
 
 test("object pages prepare and render sequentially; progress counts completed renders", async () => {
   const first = await pdf(300, 600);
@@ -75,7 +187,9 @@ test("combined HTML above the old raw limit succeeds through bounded individual 
     rawTotal += Buffer.byteLength(text);
     return pdfResponse(rendered);
   }, async () => {
-    const bytes = await renderNativePdfPages({ pageCount: 2, preparePage: async index => body + index });
+    const bytes = await renderNativePdfPages({
+      pageCount: 2, preparePage: async index => body + index, createDocument: pages => pages.join(""),
+    });
     assert.ok(rawTotal > 40_000_000);
     assert.equal(requests, 2);
     assert.equal((await PDFDocument.load(bytes)).getPageCount(), 2);
