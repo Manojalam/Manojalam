@@ -2540,7 +2540,9 @@ function VidyaCanvasInner({
       )}
     </ReactFlow>
     {!presentationMode && <RelationshipDiagramDialog />}
-    {!presentationMode && <ExportDialog />}
+    {!presentationMode && boardExportRequest && (
+      <ExportDialog request={boardExportRequest} nodes={layerResolvedNodes} edges={layerResolvedEdges} />
+    )}
     {!presentationMode && <HierarchyDeleteDialog />}
     {!presentationMode && canEdit && <ObjectPasteDialog key={boardId} />}
     </>

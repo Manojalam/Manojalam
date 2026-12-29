@@ -12,7 +12,7 @@ import { PDFDocument, PDFDict, PDFName } from 'pdf-lib';
 
 const base = process.env.BOARD_TEST_URL ?? 'http://localhost:3106';
 const suite = process.env.BOARD_PDF_SMOKE_SUITE ?? 'all';
-assert.ok(['all', 'arrangement', 'defaults'].includes(suite), 'BOARD_PDF_SMOKE_SUITE must be all, arrangement or defaults');
+assert.ok(['all', 'arrangement', 'defaults', 'large'].includes(suite), 'BOARD_PDF_SMOKE_SUITE must be all, arrangement, defaults or large');
 const executablePath = process.env.BOARD_TEST_BROWSER ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 process.env.PDF_CHROMIUM_EXECUTABLE_PATH ??= executablePath;
 const output = path.resolve('tmp/pdfs/object-page-smoke');
@@ -121,21 +121,48 @@ async function seed(folded = false, includeSixth = false) {
     }
     edges = nodes.filter(node => node.data.parentId).map(node => ({ id: `e-${node.id}`, source: node.data.parentId, target: node.id, type: 'branch' }));
   }
-  await page.evaluate(async ({ id, nodes, edges }) => {
+  await loadBoard(id, nodes, edges, folded ? '[data-matrix-repeated-cell]' : '[data-id="tall"]');
+}
+
+async function loadBoard(id, nodes, edges, selector, layers = []) {
+  await page.evaluate(async ({ id, nodes, edges, layers }) => {
     const request = indexedDB.open('manojalam-guest-boards', 1);
     request.onupgradeneeded = () => request.result.createObjectStore('boards', { keyPath: 'id' });
     const db = await new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
     await new Promise((resolve, reject) => {
       const tx = db.transaction('boards', 'readwrite'); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
       tx.objectStore('boards').put({ id, title: 'Object page PDF regression', storageMode: 'local', accessRole: 'owner', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), content: {
-        nodes, edges, settings: {}, viewport: { x: 20, y: 20, zoom: .65 },
+        nodes, edges, layers, settings: {}, viewport: { x: 20, y: 20, zoom: .65 },
       } });
     }); db.close();
-  }, { id, nodes, edges });
+  }, { id, nodes, edges, layers });
   await page.goto(`${base}/app/boards/${id}`, { waitUntil: 'networkidle0' });
   await page.bringToFront();
-  await page.waitForSelector(folded ? '[data-matrix-repeated-cell]' : '[data-id="tall"]');
+  await page.waitForSelector(selector);
   await page.evaluate(() => document.fonts.ready); await pause(500);
+}
+
+async function checkLargeBoard() {
+  const expected = Array.from({ length: 48 }, (_, index) => `पाठ${String(index + 1).padStart(2, '0').replace(/\d/g, d => '०१२३४५६७८९'[d])}`);
+  // Most tables are offscreen and rely on the mounted DOM for their height.
+  // A table on a hidden layer never mounts, even during whole-board export.
+  const nodes = [...expected, 'गोप्यम्'].map((text, index) => ({
+    id: `table-${index}`, type: 'table', position: { x: 60 + index % 2 * 2600, y: 80 + Math.floor(index / 2) * 1800 },
+    style: { width: 2400 }, data: {
+      text, fontFamily: 'Noto Serif Devanagari', fontSize: 24,
+      ...(index === expected.length ? { layerId: 'hidden' } : {}),
+      table: { columns: [{ id: 'col', name: text, width: 2400 }], rows: [{ id: 'row', cells: ['पठति'] }] },
+    },
+  }));
+  nodes.push({ id: 'empty-note', type: 'sticky', position: { x: 5365, y: 1058 }, style: { width: 180 }, data: { text: '', color: 'yellow' } });
+  await loadBoard('guest-object-pages-large', nodes, [], '[data-id="table-0"]',
+    [{ id: 'hidden', name: 'Hidden', order: 0, visible: false, locked: false }]);
+  assert.ok((await geometry()).length < expected.length, 'The fixture includes offscreen tables');
+  const pages = await exportPages({ name: 'large-whole-board', fit: 'content', margin: 2, paper: 'a4', expected });
+  for (const [index, sheet] of pages.entries()) {
+    assert.deepEqual(sheet.text.match(/पाठ[०-९]{2}/g), [expected[index]], 'Each page contains only its own visible table');
+    assert.ok(sheet.text.includes('पठति') && !sheet.text.includes('गोप्यम्'), 'Table bodies are exported and hidden content stays private');
+  }
 }
 
 async function geometry() {
@@ -224,7 +251,7 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
   currentName = name;
   const native = !fallback && mode === 'objects';
   console.log(`CHECK ${name}`);
-  const before = await geometry(); const requestCount = nativeRequests;
+  const viewportBefore = await geometry(); const requestCount = nativeRequests;
   await page.evaluate(() => { window.__downloadedPdf = null; });
   await page.locator('button::-p-text(Export)').click();
   await page.locator('[role="menuitem"]::-p-text(Visual board or selection)').click();
@@ -277,6 +304,7 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
       await page.locator('[aria-label="Objects across"]').fill(String(columns));
     }
     const preview = await page.$$eval('[aria-label="PDF page preview"] li', rows => rows.map(row => row.textContent));
+    if (name === 'large-whole-board') assert.match(await page.$eval('[role="dialog"]', dialog => dialog.innerText), /Skipped 1 empty sticky note/);
     assert.equal(preview.length, expected.length, 'The preview lists the resulting pages');
     expected.forEach((group, index) => {
       const markers = Array.isArray(group) ? group : [group];
@@ -294,6 +322,9 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
   assert.equal(await page.$eval('[role="dialog"]', dialog => Array.from(dialog.querySelectorAll('button'))
     .find(button => /^Export\s/.test(button.textContent.trim()) && !button.disabled)?.textContent.trim()),
   `Export ${expected.length} page${expected.length === 1 ? '' : 's'}`, 'Export action reports resulting page count');
+  // Opening the dialog mounts offscreen objects. Compare all of them while
+  // it stays open and check the original viewport again after it closes.
+  const before = await geometry();
   await page.$eval('[role="dialog"]', dialog => {
     const buttons = Array.from(dialog.querySelectorAll('button')).filter(button => /^Export\s/.test(button.textContent.trim()) && !button.disabled);
     if (buttons.length !== 1) throw new Error(`Expected one export action, found ${buttons.map(button => button.textContent).join(', ')}`);
@@ -305,7 +336,7 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
       assert.equal(await page.$eval('[aria-label="Object arrangement"]', input => input.disabled), true, 'Arrangement cannot change during export');
     }
   }
-  await page.waitForFunction(() => !!window.__downloadedPdf, { timeout: 120_000 });
+  await page.waitForFunction(() => !!window.__downloadedPdf, { timeout: Math.max(120_000, expected.length * 6000) });
   const bytes = new Uint8Array(await page.evaluate(() => window.__downloadedPdf));
   fs.writeFileSync(path.join(output, `${name}.pdf`), bytes);
   assert.equal(nativeRequests - requestCount, native ? expected.flat().length : 0, 'Each native object is rendered separately before grouping; image and fold exports remain local');
@@ -316,6 +347,7 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
   reports.push({ name, pages, byteLength: bytes.length, native, fit, margin, objectsPerPage, arrangement, columns, paper });
   if (await page.$('[role="dialog"]')) await page.locator('[role="dialog"] button::-p-text(Cancel)').click();
   await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
+  assert.deepEqual(await geometry(), viewportBefore, 'Closing the export restores the visible canvas');
   console.log(`PASS ${name}: ${pages.length} searchable pages, ${native ? 'native fonts, ' : ''}ordered content, unchanged canvas`);
   return pages;
 }
@@ -323,8 +355,8 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
 try {
   await page.setViewport({ width: 1700, height: 1100 });
   await page.goto(base, { waitUntil: 'networkidle0' });
-  await seed();
-  if (suite !== 'arrangement') {
+  if (suite !== 'large') await seed();
+  if (suite === 'all' || suite === 'defaults') {
     const expected = ['आदिः', 'तालिका', 'समूहः', 'अन्तिमः', 'पञ्चमी'];
     for (const fallback of [false, true]) {
       const pages = await exportPages({ name: fallback ? 'defaults-image' : 'defaults-native', fallback,
@@ -335,7 +367,7 @@ try {
         'The tall last object uses the A4 portrait height and trims unused width');
     }
   }
-  if (suite !== 'defaults') {
+  if (suite === 'all' || suite === 'arrangement') {
   const twoGroups = [['आदिः', 'तालिका'], ['समूहः', 'अन्तिमः'], ['पञ्चमी']];
   const threeGroups = [['आदिः', 'तालिका', 'समूहः'], ['अन्तिमः', 'पञ्चमी']];
   await exportPages({ name: 'arrangement-native-horizontal-two', arrangement: 'side-by-side', objectsPerPage: 2,
@@ -378,6 +410,7 @@ try {
   const reversed = await exportPages({ name: 'folds-reverse', mode: 'folds', reverse: true, expected: ['द्वितीयवर्गः', 'प्रथमवर्गः'] });
   assert.deepEqual(reversed.map(page => page.text), forward.map(page => page.text).reverse(), 'Reverse preserves each fold and changes only page order');
   }
+  if (suite === 'all' || suite === 'large') await checkLargeBoard();
   assert.deepEqual(errors, [], 'No uncaught application errors');
   console.log(`PASS ${reports.length} actual PDF exports (${suite}) covering arrangements, object geometry, page fit, Sanskrit, and links`);
 } catch (error) {

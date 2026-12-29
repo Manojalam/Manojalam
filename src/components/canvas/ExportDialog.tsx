@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FileImage, FileText, FileType2, Gauge, ImageDown, Layers3, Link2 } from "lucide-react";
-import { useViewport, type Node } from "@xyflow/react";
+import { useViewport, type Edge, type Node } from "@xyflow/react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -123,10 +123,10 @@ function reportPreparationFailure(error: unknown): ExportError {
   return exportError;
 }
 
-function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
+type ExportDialogProps = { request: BoardExportRequest; nodes: Node[]; edges: Edge[] };
+
+function ExportDialogOpen({ request, nodes, edges }: ExportDialogProps) {
   const close = useUIStore((state) => state.closeBoardExport);
-  const nodes = useCanvasStore((state) => state.nodes);
-  const edges = useCanvasStore((state) => state.edges);
   const selectedNodeIds = useCanvasStore((state) => state.selectedNodeIds);
   const selectedEdgeIds = useCanvasStore((state) => state.selectedEdgeIds);
   const boardTitle = useCanvasStore((state) => state.board?.title ?? "board");
@@ -170,7 +170,8 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
     ? hierarchy.get(initialSectionParent.id)?.childIds.filter((childId) =>
         visibleNodeIds.has(childId)).length ?? 0
     : 0;
-  const [root, setRoot] = useState<HTMLElement | null>(null);
+  const [measurement, setMeasurement] = useState<{ root: HTMLElement } | null>(null);
+  const root = measurement?.root;
   const [scopeKind, setScopeKind] = useState<DialogScope>(initialScopeKind);
   const requestedFormat = request.format ?? "png";
   const [format, setFormat] = useState<ExportFormat>(requestedFormat);
@@ -215,7 +216,8 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
-      setRoot(document.querySelector<HTMLElement>("[data-board-export-root]"));
+      const element = document.querySelector<HTMLElement>("[data-board-export-root]");
+      if (element) setMeasurement({ root: element });
     });
     return () => window.cancelAnimationFrame(frame);
   }, []);
@@ -387,16 +389,28 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
     && !!hierarchySectionPlan
   );
   const objectPagePlanning = useMemo(() => {
-    if (!objectMode || !root || !exportScope) return { pages: [], error: null };
+    if (!objectMode || !measurement || !exportScope) return { pages: [], error: null, skipped: 0 };
+    const { root } = measurement;
+    let skipped = 0;
     try {
-      return { pages: resolveObjectPageExportPlan(exportScope, nodes, edges, {
+      const pages = resolveObjectPageExportPlan(exportScope, nodes, edges, {
         padding, order: pageOrder, reverse: reversePageOrder,
         dom: { root, flowContainer: root, viewport: viewportTransform },
-      }), error: null };
+        onSkipEmptySticky: () => { skipped++; },
+      });
+      return { pages, error: null, skipped };
     } catch (error) {
-      return { pages: [], error: reportPreparationFailure(error) };
+      return { pages: [], error: reportPreparationFailure(error), skipped: 0 };
     }
-  }, [objectMode, root, exportScope, nodes, edges, padding, pageOrder, reversePageOrder, viewportTransform]);
+  }, [objectMode, measurement, exportScope, nodes, edges, padding, pageOrder, reversePageOrder, viewportTransform]);
+  const needsMeasurement = objectPagePlanning.error?.code === "INVALID_BOUNDS";
+  useEffect(() => {
+    // Offscreen nodes mount when the dialog opens. Give layout one more
+    // frame, without continuously retrying a genuinely unsized object.
+    if (!needsMeasurement || !root) return;
+    const frame = window.requestAnimationFrame(() => setMeasurement({ root }));
+    return () => window.cancelAnimationFrame(frame);
+  }, [needsMeasurement, root]);
   const outputPages = objectMode ? objectPagePlanning.pages : selectedHierarchySections;
   const pagedMode = objectMode || sectionMode;
   const outputItemLabel = objectMode ? "object" : hierarchyOutputItemLabel;
@@ -763,10 +777,20 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
                 );
               })}
             </div>
-            {objectMode ? (
+            {objectMode && objectPagePlanning.error ? (
+              <div className="text-xs text-destructive" role="alert">
+                {objectPagePlanning.error.userMessage}
+                {needsMeasurement && root && (
+                  <Button variant="outline" size="sm" className="mt-2 block" onClick={() => setMeasurement({ root })}>
+                    Measure again
+                  </Button>
+                )}
+              </div>
+            ) : objectMode ? (
               <p className="text-[10px] text-muted-foreground">
                 {outputPages.length} object{outputPages.length === 1 ? "" : "s"}
                 {!pdfLayoutPlanning.error && ` · ${pdfPageCount} page${pdfPageCount === 1 ? "" : "s"}`}
+                {objectPagePlanning.skipped > 0 && ` · Skipped ${objectPagePlanning.skipped} empty sticky note${objectPagePlanning.skipped === 1 ? "" : "s"} with no visible area`}
               </p>
             ) : sectionMode ? (
               <p className="text-[10px] text-muted-foreground">
@@ -1376,6 +1400,7 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
             <Button className="max-sm:flex-1" onClick={() => void submit()} disabled={exporting || !canExport}>
               {exporting
                 ? "Exporting…"
+                : objectMode && objectPagePlanning.error ? "Export PDF"
                 : pagedMode
                   ? format === "pdf"
                     ? `Export ${pdfPageCount} page${pdfPageCount === 1 ? "" : "s"}`
@@ -1389,9 +1414,8 @@ function ExportDialogOpen({ request }: { request: BoardExportRequest }) {
   );
 }
 
-export function ExportDialog() {
-  const request = useUIStore((state) => state.boardExportRequest);
-  if (!request) return null;
+export function ExportDialog(props: ExportDialogProps) {
+  const { request } = props;
   const key = [request.scope ?? "auto", request.frameId ?? "", request.format ?? "", ...(request.nodeIds ?? [])].join(":");
-  return <ExportDialogOpen key={key} request={request} />;
+  return <ExportDialogOpen key={key} {...props} />;
 }

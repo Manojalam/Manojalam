@@ -582,18 +582,41 @@ function convertCanvas(
   return image;
 }
 
-function pairedElements(source: HTMLElement, clone: HTMLElement): Array<[Element, Element]> {
-  const sourceElements = [source, ...Array.from(source.querySelectorAll("*"))];
-  const cloneElements = [clone, ...Array.from(clone.querySelectorAll("*"))];
-  if (sourceElements.length !== cloneElements.length) {
-    throw new ExportError({
-      stage: "clone-content",
-      code: "SERIALIZE_FAILED",
-      message: "The live board changed while its export clone was being prepared.",
-      diagnostics: { renderer: "dom-foreign-object" },
-    });
-  }
-  return sourceElements.map((element, index) => [element, cloneElements[index]]);
+/** Skip unrelated node subtrees before copying any of their table cells or text. */
+export function cloneViewportForExport(source: HTMLElement, nodeIds?: ReadonlySet<string>) {
+  const pairs: Array<[Element, Element]> = [];
+  const copy = (element: Element): Element => {
+    // React Flow puts its nodes directly inside the viewport's nodes container.
+    // Keep native deep cloning for everything else, including SVG and templates.
+    const walkChildren = nodeIds && (element === source || element.classList.contains("react-flow__nodes"));
+    const clone = element.cloneNode(!walkChildren) as Element;
+    pairs.push([element, clone]);
+    if (walkChildren) {
+      for (const child of Array.from(element.childNodes)) {
+        if (child.nodeType !== 1) {
+          clone.appendChild(child.cloneNode(true));
+          continue;
+        }
+        const part = child as Element;
+        if (part.matches(".react-flow__node[data-id]") && !nodeIds.has(part.getAttribute("data-id")!)) continue;
+        clone.appendChild(copy(part));
+      }
+    } else {
+      const originals = element.querySelectorAll("*");
+      const copies = clone.querySelectorAll("*");
+      if (originals.length !== copies.length) {
+        throw new ExportError({
+          stage: "clone-content",
+          code: "SERIALIZE_FAILED",
+          message: "The live board changed while its export clone was being prepared.",
+          diagnostics: { renderer: "dom-foreign-object" },
+        });
+      }
+      originals.forEach((original, index) => pairs.push([original, copies[index]]));
+    }
+    return clone;
+  };
+  return { clone: copy(source) as HTMLElement, pairs };
 }
 
 function filterByIds(
@@ -1232,14 +1255,14 @@ export function cloneReactFlowViewport(
   }
 
   try {
-    const clone = sourceViewport.cloneNode(true) as HTMLElement;
-    const pairs = pairedElements(sourceViewport, clone);
+    const nodeIds = options.nodeIds === undefined ? undefined : new Set(options.nodeIds);
+    const { clone, pairs } = cloneViewportForExport(sourceViewport, nodeIds);
     const includedNodeIds = filterByIds(
       clone,
       ".react-flow__node[data-id]",
-      options.nodeIds
+      nodeIds
     );
-    filterIdentifiedNodeElements(clone, options.nodeIds);
+    filterIdentifiedNodeElements(clone, nodeIds);
     const includedEdgeIds = filterByIds(
       clone,
       ".react-flow__edge[data-id]",

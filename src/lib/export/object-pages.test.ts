@@ -8,6 +8,34 @@ const node = (id: string, x: number, y: number, data: Record<string, unknown> = 
 const edge = (id: string, source: string, target: string): Edge => ({ id, source, target });
 const ids = (pages: ReturnType<typeof resolveObjectPageExportPlan>) => pages.map(page => page.nodeIds);
 
+test("a zero-height empty sticky does not block a whole board of tables", () => {
+  const blank: Node = { id: "blank", type: "sticky", position: { x: 30, y: 60 }, style: { width: 180 }, data: { text: "" } };
+  const table = { ...node("table", 0, 0), type: "table", measured: { width: 0, height: 0 } };
+  const visible = { ...blank, id: "visible", style: { width: 180, height: 100 } };
+  const nodes = [blank, table, visible];
+  const before = structuredClone(nodes);
+  let skipped = 0;
+  const pages = resolveObjectPageExportPlan({ kind: "board" }, nodes, [], {
+    padding: 0, onSkipEmptySticky: () => { skipped++; },
+  });
+  assert.equal(skipped, 1);
+  assert.deepEqual(ids(pages), [["table"], ["visible"]]);
+  assert.deepEqual(pages[0].bounds, { x: 0, y: 0, width: 100, height: 60 });
+  assert.deepEqual(nodes, before);
+  assert.throws(() => resolveObjectPageExportPlan({ kind: "board" }, [blank], []), { code: "EMPTY_SCOPE" });
+  assert.throws(() => resolveObjectPageExportPlan({ kind: "selection", nodeIds: ["blank"] }, nodes, []), { code: "INVALID_BOUNDS" });
+  assert.throws(() => resolveObjectPageExportPlan({ kind: "board" }, nodes, [], { padding: -1 }), { code: "INVALID_BOUNDS" });
+  for (const other of [
+    { ...blank, data: { text: "पठति" } },
+    { ...blank, data: { text: "", richText: "<p>पठति</p>" } },
+    { ...blank, data: { text: "", mediaAttachments: [{ id: "image" }] } },
+    { ...blank, type: "table" },
+  ]) {
+    assert.throws(() => resolveObjectPageExportPlan({ kind: "board" }, [table, other], []),
+      { code: "INVALID_BOUNDS", userMessage: /\(30, 60\)/ });
+  }
+});
+
 test("independent objects get separate pages despite overlapping bounds and cross-links", () => {
   const nodes = [node("a", 0, 0), node("b", 50, 10), node("hidden", 0, 0)];
   nodes[2].hidden = true;
