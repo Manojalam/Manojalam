@@ -82,14 +82,14 @@ const EMPTY_EXTENT: Readonly<Extent> = {
 
 function finiteDimension(value: unknown): number | undefined {
   if (typeof value === "number") {
-    return Number.isFinite(value) && value >= 0 ? value : undefined;
+    return Number.isFinite(value) && value > 0 ? value : undefined;
   }
   if (typeof value !== "string") return undefined;
 
   const trimmed = value.trim();
   if (!/^-?(?:\d+\.?\d*|\.\d+)(?:px)?$/i.test(trimmed)) return undefined;
   const parsed = Number.parseFloat(trimmed);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 }
 
 function modelNodeSize(node: Node): { width: number; height: number } {
@@ -632,6 +632,23 @@ export function computeTightExportBounds(
   target: ResolvedExportTarget,
   options: TightExportBoundsOptions = {}
 ): ExportBounds {
+  const bounds = measureExportBounds(target, options);
+  if (!bounds) {
+    throw new ExportError({
+      stage: "resolve-bounds",
+      code: "INVALID_BOUNDS",
+      message: "The selected content has no measurable export bounds.",
+      diagnostics: { scopeKind: target.scopeKind },
+    });
+  }
+  return bounds;
+}
+
+/** A missing rectangle is distinct from a broken viewport or invalid settings. */
+export function measureExportBounds(
+  target: ResolvedExportTarget,
+  options: TightExportBoundsOptions = {}
+): ExportBounds | null {
   const padding = options.padding ?? 24;
   if (!Number.isFinite(padding) || padding < 0) {
     throw new ExportError({
@@ -656,14 +673,7 @@ export function computeTightExportBounds(
   if (fromModel) includeRect(extent, fromModel);
 
   const unpadded = extentBounds(extent);
-  if (!unpadded) {
-    throw new ExportError({
-      stage: "resolve-bounds",
-      code: "INVALID_BOUNDS",
-      message: "The selected content has no measurable export bounds.",
-      diagnostics: { scopeKind: target.scopeKind },
-    });
-  }
+  if (!unpadded) return null;
 
   const bounds = {
     x: unpadded.x - padding,

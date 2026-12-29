@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { parseHTML } from "linkedom";
 import {
   clearBoardDependentExportBackgrounds,
+  cloneViewportForExport,
   compositeExportColor,
   configureStandaloneSvgViewport,
   DOM_EXPORT_COMPUTED_STYLE_PROPERTIES,
@@ -15,6 +17,31 @@ import {
   waitForDomExportFontReadiness,
 } from "./dom-renderer";
 import { ExportError } from "./errors";
+
+test("a page clone skips other tables and pairs each retained element with its original", () => {
+  const { document } = parseHTML(`<div class="react-flow__viewport"><svg><path /></svg>
+    <div class="react-flow__nodes">
+      <div class="react-flow__node" data-id="a"><table><tr><td>A</td></tr></table></div>
+      <div class="react-flow__node" data-id="b"><table><tr><td>B</td></tr></table></div>
+    </div><div data-export-node-id="b">overlay</div></div>`);
+  const viewport = document.querySelector<HTMLElement>(".react-flow__viewport")!;
+  const before = viewport.outerHTML;
+  const { clone, pairs } = cloneViewportForExport(viewport, new Set(["b"]));
+  assert.equal(clone.querySelectorAll("table").length, 1);
+  assert.equal(clone.querySelector("td")?.textContent, "B");
+  assert.ok(clone.querySelector("svg path") && clone.querySelector("[data-export-node-id]"));
+  assert.equal(pairs.length, clone.querySelectorAll("*").length + 1);
+  for (const [original, copy] of pairs) {
+    assert.ok(viewport.contains(original) && clone.contains(copy));
+    assert.equal(original.tagName, copy.tagName);
+    if (original !== viewport && !original.classList.contains("react-flow__nodes")) {
+      assert.equal(original.outerHTML, copy.outerHTML);
+    }
+  }
+  assert.equal(cloneViewportForExport(viewport, new Set()).clone.querySelectorAll("table").length, 0);
+  assert.equal(cloneViewportForExport(viewport).clone.outerHTML, before);
+  assert.equal(viewport.outerHTML, before);
+});
 
 test("retains Sanskrit link underline placement and thickness in exported styles", () => {
   for (const property of ["text-decoration-thickness", "text-decoration-skip-ink", "text-underline-position", "text-underline-offset"] as const) {

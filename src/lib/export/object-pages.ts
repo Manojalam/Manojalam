@@ -1,7 +1,8 @@
 import type { Edge, Node } from "@xyflow/react";
 import { buildHierarchy } from "../layout/hierarchy";
 import { isStandaloneFrameNode } from "../canvas/frame-collision";
-import { computeTightExportBounds, resolveExportTarget, type TightExportBoundsOptions } from "./bounds";
+import { measureExportBounds, resolveExportTarget, type TightExportBoundsOptions } from "./bounds";
+import { ExportError } from "./errors";
 import type { HierarchySectionExport } from "./hierarchy-sections";
 import type { ExportBounds, ExportScope } from "./types";
 
@@ -13,6 +14,7 @@ export interface ObjectPageExport extends HierarchySectionExport {
 export interface ObjectPageExportOptions extends TightExportBoundsOptions {
   order?: ExportPageOrder;
   reverse?: boolean;
+  onSkipEmptySticky?: () => void;
 }
 
 /** Across rows or down columns, with nearby leading edges forming a band. */
@@ -40,6 +42,14 @@ export function orderExportPages<T extends { bounds: ExportBounds; index: number
 function label(node: Node | undefined, fallback: string): string {
   const text = node?.data.text ?? node?.data.title ?? node?.data.label;
   return typeof text === "string" && text.trim() ? text.trim().replace(/\s+/g, " ").slice(0, 100) : fallback;
+}
+
+function isEmptySticky(node: Node): boolean {
+  const { data } = node;
+  return node.type === "sticky" && data.text === "" && !data.richText
+    && !data.label && !data.notes && !data.cardTemplateId && !data.sampleTemplateId
+    && !data.cardFieldValues && !data.sampleEntries && !data.mediaAttachments
+    && !data.internalFillRegions && !data.externalNote;
 }
 
 /**
@@ -175,6 +185,23 @@ export function resolveObjectPageExportPlan(
         || (selectedObjectIds.has(edge.source) && selectedObjectIds.has(edge.target)));
       target.edgeIds = target.edges.map(edge => edge.id);
     }
+    const bounds = measureExportBounds(target, options);
+    if (!bounds) {
+      const root = byId.get(rootIds[0])!;
+      // Older boards can contain a blank sticky with only a width. React Flow
+      // keeps it invisible. Never discard a sized note or any filled object.
+      if (scope.kind === "board" && target.nodes.length === 1 && isEmptySticky(root)) {
+        options.onSkipEmptySticky?.();
+        continue;
+      }
+      const position = `(${Math.round(root.position.x)}, ${Math.round(root.position.y)})`;
+      throw new ExportError({
+        stage: "resolve-bounds",
+        code: "INVALID_BOUNDS",
+        userMessage: `Could not measure the ${root.type ?? "object"} at ${position}. Try measuring again or resize that object on the board.`,
+        diagnostics: { scopeKind: scope.kind },
+      });
+    }
     pages.push({
       id: `object-page:${[...rootIds].sort().map(encodeURIComponent).join(":")}`,
       index: pages.length,
@@ -184,8 +211,11 @@ export function resolveObjectPageExportPlan(
       childIds: authored.filter(id => !rootIds.includes(id)),
       nodeIds: target.renderNodeIds,
       edgeIds: target.edgeIds,
-      bounds: computeTightExportBounds(target, options),
+      bounds,
     });
+  }
+  if (!pages.length) {
+    throw new ExportError({ stage: "resolve-scope", code: "EMPTY_SCOPE" });
   }
   return orderExportPages(pages, options.order, options.reverse);
 }
