@@ -1,10 +1,25 @@
 # Board PDF export
 
-Export PDF downloads one continuous custom-size PDF directly, without a print
-dialog. The client prepares the full scope at identity zoom, embeds fonts and
+Export PDF downloads a PDF directly, without a print dialog. The client
+prepares the selected content at identity zoom, embeds fonts and
 images, removes controls, and unwraps SVG foreignObject into real HTML.
 /api/export-pdf renders it using serverless Chromium and Puppeteer. Fonts,
 HTML/SVG images and CSS backgrounds finish loading before capture.
+
+## Object pages
+
+The browser prepares up to six objects per print request. They share a Chromium
+session and embedded fonts. Only one request runs at a time while the browser
+prepares the next group. If a group exceeds the size limit, the exporter splits
+it and tries smaller groups. This grouping is independent of the number of
+objects the user wants on each finished page.
+
+While the board stays open, the browser retains up to 32 MB of rendered PDFs
+in memory. It checks each object's current printable content, including assets,
+dimensions, paper size and orientation, before reusing a sheet. Retry an
+interrupted export in the same tab to reuse completed groups. Changing the page
+order, grouping or margins only requires assembling the sheets again. Refreshing
+the board discards the cache.
 
 ## Searchable Sanskrit
 
@@ -35,7 +50,7 @@ not a tagged-accessibility PDF. Text inside images has no source layer.
 - Compressed requests are capped at 4 MB and decompressed HTML at 40 MB, beneath
   Vercel's 4.5 MB request limit. PDF responses stream. Oversized/failed exports
   report an error and offer the explicit fallback; no silent raster conversion.
-- Page size follows board bounds; above 14,400 points the board scales
+- In continuous mode, page size follows board bounds. Above 14,400 points the board scales
   proportionally onto one page. Unexpected pagination is rejected.
 - Glows/filters can be rasterized by Chromium. Vector text has no resolution
   setting. Image fallback retains resolution controls, lossless PNG, links,
@@ -48,6 +63,10 @@ References: [Puppeteer PDF options](https://pptr.dev/api/puppeteer.pdfoptions),
 [streaming responses](https://vercel.com/kb/guide/how-to-bypass-vercel-body-size-limit-serverless-functions).
 
 ## Verification
+
+Run `node scripts/run-object-page-pdf-smoke.mjs` with `BOARD_TEST_URL` set to
+the local app URL. Set `BOARD_PDF_SMOKE_SUITE=large` to check the 48-table
+fixture, including the last link in a tall table, reordered pages and a one-cell edit.
 
 npm run test:browser-pdf covers Unicode mappings, page bounds, document
 construction, inert content and existing DOM/raster/PDF regressions.

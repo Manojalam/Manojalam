@@ -44,12 +44,14 @@ page.on('request', request => {
 await page.exposeFunction('__renderSmokePdf', async zipped => {
   nativeRequests++;
   const html = gunzipSync(Buffer.from(zipped)).toString('utf8');
+  const sheets = html.match(/<section\b[^>]*\bdata-board-print-page="\d+"/g)?.length ?? 0;
+  assert.ok(sheets >= 1 && sheets <= 6, 'Every native request has one to six object sheets');
+  assert.ok(Buffer.byteLength(html) <= 40_000_000 && zipped.length <= 4_000_000, 'The batch fits production limits');
   fs.writeFileSync(path.join(output, `${currentName}-request-${nativeRequests}.html`), html);
   const bytes = await renderBoardPdf(html);
   const document = await PDFDocument.load(bytes);
-  assert.equal(document.getPageCount(), 1, 'Each render request contains one object');
-  const renderedPage = document.getPage(0);
-  renderRequests.push({ name: currentName, width: renderedPage.getWidth(), height: renderedPage.getHeight() });
+  assert.equal(document.getPageCount(), sheets, 'The renderer returns exactly one page per object in a batch');
+  renderRequests.push({ name: currentName, sheets, sizes: document.getPages().map(sheet => sheet.getSize()) });
   return Array.from(bytes);
 });
 await page.evaluateOnNewDocument(() => {
@@ -151,18 +153,45 @@ async function checkLargeBoard() {
     style: { width: 2400 }, data: {
       text, fontFamily: 'Noto Serif Devanagari', fontSize: 24,
       ...(index === expected.length ? { layerId: 'hidden' } : {}),
-      table: { columns: [{ id: 'col', name: text, width: 2400 }], rows: [{ id: 'row', cells: ['पठति'] }] },
+      table: { columns: [{ id: 'col', name: text, width: 2400 }], rows: [
+        { id: 'row', cells: ['पठति'] },
+        // Test a scaled table taller than the paper before the last sheet of a
+        // batch. Chromium can retain searchable text while clipping the link.
+        ...(index === 1 ? [
+          { id: 'middle', cells: ['वदति'], minHeight: 1050 },
+          { id: 'bottom', cells: ['समाप्तिः'], richCells: { col: '<p><a href="https://example.com/bottom">समाप्तिः</a></p>' } },
+        ] : []),
+      ] },
     },
   }));
   nodes.push({ id: 'empty-note', type: 'sticky', position: { x: 5365, y: 1058 }, style: { width: 180 }, data: { text: '', color: 'yellow' } });
   await loadBoard('guest-object-pages-large', nodes, [], '[data-id="table-0"]',
     [{ id: 'hidden', name: 'Hidden', order: 0, visible: false, locked: false }]);
   assert.ok((await geometry()).length < expected.length, 'The fixture includes offscreen tables');
-  const pages = await exportPages({ name: 'large-whole-board', fit: 'content', margin: 2, paper: 'a4', expected });
+  const options = { fit: 'content', margin: 2, paper: 'a4', expected };
+  const pages = await exportPages({ ...options, name: 'large-whole-board', batches: Array(8).fill(6) });
   for (const [index, sheet] of pages.entries()) {
     assert.deepEqual(sheet.text.match(/पाठ[०-९]{2}/g), [expected[index]], 'Each page contains only its own visible table');
     assert.ok(sheet.text.includes('पठति') && !sheet.text.includes('गोप्यम्'), 'Table bodies are exported and hidden content stays private');
   }
+  assert.ok(pages[1].text.includes('समाप्तिः') && pages[1].links.includes('https://example.com/bottom'),
+    'The last row and its link print on the tall table');
+  const reversed = await exportPages({ ...options, name: 'large-reversed', reverse: true, margin: 12, expected: [...expected].reverse() });
+  assert.deepEqual(reversed.map(sheet => sheet.text), pages.map(sheet => sheet.text).reverse(),
+    'Changing order and margins reuses the original pages in the new order');
+  assert.ok(reversed[0].height > pages.at(-1).height, 'Recomposition applies the new margin to cached content');
+
+  const cell = '[data-id="table-0"] [data-cell-row="row"][data-cell-column="col"]';
+  await page.click(cell);
+  await page.waitForFunction(selector => document.activeElement?.matches(selector + ' [contenteditable=true]'), {}, cell);
+  await page.keyboard.press('End');
+  await page.keyboard.sendCharacter(' लिखति');
+  await page.mouse.click(600, 520);
+  await page.waitForFunction(selector => document.querySelector(selector + ' .ProseMirror')?.textContent === 'पठति लिखति', {}, cell);
+  const edited = await exportPages({ ...options, name: 'large-one-edited', batches: [1] });
+  assert.ok(edited[0].text.includes('पठति लिखति'), 'The edited table replaces its cached page');
+  assert.deepEqual(edited.slice(1).map(sheet => sheet.text), pages.slice(1).map(sheet => sheet.text),
+    'The remaining 47 tables retain their original text and order');
 }
 
 async function geometry() {
@@ -246,7 +275,8 @@ async function inspectPdf(bytes, expected, native, arrangement = 'auto', columns
   } finally { await task.destroy(); }
 }
 
-async function exportPages({ name, order = 'left-to-right', reverse = false, fallback = false, mode = 'objects', scope = 'Whole board', expected,
+// A warm export, image fallback or matrix fold must make no native requests.
+async function exportPages({ name, order = 'left-to-right', reverse = false, fallback = false, mode = 'objects', scope = 'Whole board', expected, batches = [],
   objectsPerPage = 1, arrangement = 'auto', columns = 2, fit = 'paper', margin = fit === 'content' ? 0 : 24, paper = 'letter', verifyDefaults = false }) {
   currentName = name;
   const native = !fallback && mode === 'objects';
@@ -339,7 +369,9 @@ async function exportPages({ name, order = 'left-to-right', reverse = false, fal
   await page.waitForFunction(() => !!window.__downloadedPdf, { timeout: Math.max(120_000, expected.length * 6000) });
   const bytes = new Uint8Array(await page.evaluate(() => window.__downloadedPdf));
   fs.writeFileSync(path.join(output, `${name}.pdf`), bytes);
-  assert.equal(nativeRequests - requestCount, native ? expected.flat().length : 0, 'Each native object is rendered separately before grouping; image and fold exports remain local');
+  assert.equal(nativeRequests - requestCount, batches.length, `${name} renders only uncached object batches`);
+  assert.deepEqual(renderRequests.slice(requestCount).map(request => request.sheets), batches,
+    `${name} renders the expected number of sheets in each request`);
   const pages = await inspectPdf(bytes, expected, native, arrangement, columns);
   if (fit === 'paper') assert.ok(pages.every(page => Math.abs(Math.min(page.width, page.height) - (paper === 'a4' ? 595.28 : 612)) < 1
     && Math.abs(Math.max(page.width, page.height) - (paper === 'a4' ? 841.89 : 792)) < 1), `Each object group fits one automatically oriented ${paper} sheet`);
@@ -360,7 +392,7 @@ try {
     const expected = ['आदिः', 'तालिका', 'समूहः', 'अन्तिमः', 'पञ्चमी'];
     for (const fallback of [false, true]) {
       const pages = await exportPages({ name: fallback ? 'defaults-image' : 'defaults-native', fallback,
-        fit: 'content', margin: 2, paper: 'a4', expected });
+        fit: 'content', margin: 2, paper: 'a4', expected, batches: fallback ? [] : [5] });
       assert.ok(Math.abs(pages[0].width - 841.89) < .1 && pages[0].height < 595,
         'The wide first object uses the A4 landscape width and trims unused height');
       assert.ok(Math.abs(pages.at(-1).height - 841.89) < .1 && pages.at(-1).width < 595,
@@ -371,7 +403,7 @@ try {
   const twoGroups = [['आदिः', 'तालिका'], ['समूहः', 'अन्तिमः'], ['पञ्चमी']];
   const threeGroups = [['आदिः', 'तालिका', 'समूहः'], ['अन्तिमः', 'पञ्चमी']];
   await exportPages({ name: 'arrangement-native-horizontal-two', arrangement: 'side-by-side', objectsPerPage: 2,
-    verifyDefaults: true, expected: twoGroups });
+    verifyDefaults: true, expected: twoGroups, batches: [5] });
   await exportPages({ name: 'arrangement-native-vertical-three', arrangement: 'stacked', objectsPerPage: 3,
     fit: 'content', expected: threeGroups });
   await exportPages({ name: 'arrangement-image-horizontal-three', arrangement: 'side-by-side', objectsPerPage: 3,
@@ -384,13 +416,13 @@ try {
   const sixObjects = [['आदिः', 'तालिका', 'समूहः', 'अन्तिमः', 'पञ्चमी', 'षष्ठः']];
   for (const fallback of [false, true]) for (const columns of [3, 2]) {
     await exportPages({ name: `arrangement-${fallback ? 'image' : 'native'}-grid-six-across-${columns}`,
-      arrangement: 'grid', columns, objectsPerPage: 6, fallback, expected: sixObjects });
+      arrangement: 'grid', columns, objectsPerPage: 6, fallback, expected: sixObjects, batches: !fallback && columns === 3 ? [6] : [] });
   }
   }
   if (suite === 'all') {
   await seed();
-  await exportPages({ name: 'objects-one-per-page', verifyDefaults: true, expected: ['आदिः', 'तालिका', 'समूहः', 'अन्तिमः', 'पञ्चमी'] });
-  await exportPages({ name: 'objects-two-per-page', objectsPerPage: 2, paper: 'a4', expected: [['आदिः', 'तालिका'], ['समूहः', 'अन्तिमः'], ['पञ्चमी']] });
+  await exportPages({ name: 'objects-one-per-page', verifyDefaults: true, expected: ['आदिः', 'तालिका', 'समूहः', 'अन्तिमः', 'पञ्चमी'], batches: [5] });
+  await exportPages({ name: 'objects-two-per-page', objectsPerPage: 2, paper: 'a4', expected: [['आदिः', 'तालिका'], ['समूहः', 'अन्तिमः'], ['पञ्चमी']], batches: [5] });
   await exportPages({ name: 'objects-three-down', objectsPerPage: 3, order: 'top-to-bottom', expected: [['आदिः', 'समूहः', 'पञ्चमी'], ['तालिका', 'अन्तिमः']] });
   await exportPages({ name: 'objects-two-reversed', objectsPerPage: 2, reverse: true, expected: [['पञ्चमी', 'अन्तिमः'], ['समूहः', 'तालिका'], ['आदिः']] });
   await exportPages({ name: 'objects-eight-per-page', objectsPerPage: 8, expected: [['आदिः', 'तालिका', 'समूहः', 'अन्तिमः', 'पञ्चमी']] });
@@ -402,7 +434,8 @@ try {
       'Native and image paths use the same grouped content-fit geometry');
   });
   await page.$eval('[data-id="first"]', element => element.click());
-  await exportPages({ name: 'objects-selection', scope: 'Selection', expected: ['आदिः'] });
+  // Selection changes the computed corner styling of this shape.
+  await exportPages({ name: 'objects-selection', scope: 'Selection', expected: ['आदिः'], batches: [1] });
   await exportPages({ name: 'selection-content-zero', scope: 'Selection', fit: 'content', expected: ['आदिः'] });
   await exportPages({ name: 'selection-content-margin', scope: 'Selection', fit: 'content', margin: 12, expected: ['आदिः'] });
   await seed(true);

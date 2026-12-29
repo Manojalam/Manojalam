@@ -98,7 +98,9 @@ page.on('request', request => {
 await page.exposeFunction('__renderShobhikaPdf', async zipped => {
   nativeRequests++;
   const html = gunzipSync(Buffer.from(zipped)).toString('utf8');
-  pdfRequests.push({ phase: currentName, rawBytes: Buffer.byteLength(html), gzipBytes: zipped.length });
+  const sheets = html.match(/<section\b[^>]*\bdata-board-print-page="\d+"/g)?.length ?? 0;
+  const fontFaces = html.match(/@font-face\s*\{[^}]*\bShobhika\b[^}]*\}/gi) ?? [];
+  pdfRequests.push({ phase: currentName, sheets, fontFaces: fontFaces.length, rawBytes: Buffer.byteLength(html), gzipBytes: zipped.length });
   fs.writeFileSync(path.join(output, `${currentName}-${nativeRequests}.html`), html);
   return Array.from(await renderBoardPdf(html));
 });
@@ -194,7 +196,21 @@ async function exportPdf(mode, fallback = false) {
   const bytes = new Uint8Array(await page.evaluate(() => window.__downloadedPdf));
   await Promise.all(fontReads);
   fs.writeFileSync(path.join(output, `${currentName}.pdf`), bytes);
-  assert.equal(nativeRequests - nativeBefore, fallback ? 0 : mode === 'objects' && !combinedRequest ? phrases.length : 1);
+  const requests = pdfRequests.slice(nativeBefore);
+  if (fallback) assert.equal(requests.length, 0, 'Image export stays local');
+  else if (mode === 'whole') assert.equal(requests.length, 1, 'Whole-board rendering makes one request');
+  else {
+    assert.ok(requests.every(request => request.sheets >= 1 && request.sheets <= 6), 'Each batch has one to six object sheets');
+    assert.equal(requests.reduce((count, request) => count + request.sheets, 0), phrases.length, 'Each object renders exactly once');
+    assert.ok(requests.every(request => request.rawBytes <= 40_000_000 && request.gzipBytes <= 4_000_000),
+      'Every batch stays within production limits');
+    // The five 28-row tables previously exceeded 40 MB with all inherited
+    // variables duplicated. The compact snapshots now fit in a single job.
+    if (!largeObjects || combinedRequest || tableRows <= 28) assert.equal(requests.length, 1, 'Share one print job when the pages fit');
+    for (const request of requests) if (request.sheets > 1) {
+      assert.equal(request.fontFaces, 2, 'A batch embeds each Shobhika weight only once');
+    }
+  }
   let fontNames = [];
   if (!fallback) {
     const structure = await PDFDocument.load(bytes);
@@ -217,6 +233,10 @@ async function exportPdf(mode, fallback = false) {
       const annotations = (await sheet.getAnnotations()).filter(item => item.url).map(item => item.url);
       const expected = mode === 'objects' ? [index - 1] : [0, 1];
       for (const target of expected) { assert.ok(text.includes(phrases[target]), text); assert.ok(annotations.includes(links[target])); }
+      if (mode === 'objects') {
+        assert.deepEqual([...new Set(annotations)], [links[index - 1]], 'Each sheet contains only its own object link');
+        assert.deepEqual(phrases.filter(phrase => text.includes(phrase)), [phrases[index - 1]], 'Each sheet contains only its own heading');
+      }
       assert.equal(text.match(/क्षत्रियः ज्ञानम्/g)?.length, expected.length * (largeObjects ? tableRows : 1), 'Original Sanskrit appears once per source row');
       pages.push({ text, links: annotations });
     }
@@ -228,10 +248,6 @@ async function exportPdf(mode, fallback = false) {
   }
   assert.deepEqual(await geometry(), before, 'Export leaves the board unchanged');
   reports.push({ name: currentName, pages, fontNames, byteLength: bytes.length });
-  if (largeObjects && tableRows >= 28) {
-    assert.ok(pdfRequests.every(request => request.rawBytes < 40_000_000 && request.gzipBytes < 4_000_000), 'Every individual request stays within production limits');
-    assert.ok(pdfRequests.reduce((sum, request) => sum + request.rawBytes, 0) > 40_000_000, 'Combined markup exceeds the former single-request limit');
-  }
   if (fault === 'first-fail') { assert.equal(fontDirectAttempts, 2); assert.equal(proxyRequests.length, 0); }
   if (fault === 'direct-fail') { assert.equal(fontDirectAttempts, 2); assert.equal(proxyRequests.length, 1); }
   if (await page.$('[role="dialog"]')) await page.locator('[role="dialog"] button::-p-text(Cancel)').click();

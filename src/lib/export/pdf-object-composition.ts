@@ -1,5 +1,6 @@
 import type { PDFDocument, PDFObject, PDFPage } from "pdf-lib";
 import { resolvePrintPdfPagePlacement } from "./pdf";
+import { matchesPrintSheet } from "./pdf-merge";
 import { resolvePdfObjectPageLayouts, type PdfObjectLayoutOptions } from "./pdf-object-layout";
 
 type PdfLibrary = typeof import("pdf-lib");
@@ -108,11 +109,7 @@ export async function arrangeBoardPdfObjects(
   const crops = sizes.map((size, index): PdfBox => {
     const page = source.getPage(index);
     const original = resolvePrintPdfPagePlacement(size.width, size.height, settings.paperSize, settings.orientation, 24);
-    const media = page.getMediaBox();
-    // Chromium rounds paper dimensions slightly; large differences mean the
-    // source was rendered with different settings, so guessing would crop it.
-    if (Math.abs(page.getWidth() - original.pageWidth) > 2 || Math.abs(page.getHeight() - original.pageHeight) > 2
-      || media.x !== 0 || media.y !== 0 || page.getRotation().angle % 360 !== 0) {
+    if (!matchesPrintSheet(page, original)) {
       throw new Error(`Object ${index + 1} has unexpected PDF page dimensions. Please retry the export.`);
     }
     return { left: original.imageX, bottom: page.getHeight() - original.imageY - original.imageHeight,

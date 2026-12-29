@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { parseHTML } from "linkedom";
 import { ExportError } from "./errors";
-import { embedDomExportAssets, validateFetchedExportAsset } from "./resources";
+import { createExportFontCache, embedDomExportAssets, validateFetchedExportAsset } from "./resources";
 
 const pngBytes = Uint8Array.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -117,6 +117,34 @@ function assertExactFont(css: string) {
   assert.deepEqual(Buffer.from(data[1], "base64"), shobhika);
 }
 
+test("concurrent and later PDF pages fetch and encode each font once per export", async t => {
+  let requests = 0;
+  await withFontDom(async () => {
+    requests += 1;
+    return fontResponse();
+  }, async root => {
+    const encode = t.mock.method(FileReader.prototype, "readAsDataURL");
+    const fontCache = createExportFontCache();
+    const page = (cache = fontCache, signal?: AbortSignal) => embedDomExportAssets(root.cloneNode(true) as Element, {
+      fontCache: cache, strictFontEmbedding: true, signal,
+    });
+    const pages = await Promise.all([page(), page()]);
+    pages.push(await page());
+    for (const result of pages) {
+      assert.equal(result.embeddedFontCount, 1);
+      assert.equal(result.proxiedRemoteAssetCount, 0);
+      assertExactFont(result.fontFaceCss);
+    }
+    await assert.rejects(page(fontCache, AbortSignal.abort()),
+      (error: unknown) => error instanceof ExportError && error.code === "ABORTED");
+    assert.equal(requests, 1);
+    assert.equal(encode.mock.callCount(), 1);
+    await page(createExportFontCache());
+    assert.equal(requests, 2);
+    assert.equal(encode.mock.callCount(), 2);
+  });
+});
+
 test("a failed same-origin font fetch retries once with cache reload and embeds the same bytes", async () => {
   const requests: RequestInit[] = [];
   await withFontDom(async (url, init) => {
@@ -147,10 +175,13 @@ test("persistent direct font failure uses the safe proxy after exactly one reloa
     assert.deepEqual(JSON.parse(String(init?.body)), { url: fontUrl, kind: "font" });
     return fontResponse();
   }, async root => {
-    const result = await embedDomExportAssets(root, { strictFontEmbedding: true });
+    const fontCache = createExportFontCache();
+    for (const page of [root, root.cloneNode(true) as Element]) {
+      const result = await embedDomExportAssets(page, { strictFontEmbedding: true, fontCache });
+      assert.equal(result.proxiedRemoteAssetCount, 1);
+      assertExactFont(result.fontFaceCss);
+    }
     assert.deepEqual(urls, [fontUrl, fontUrl, "/api/export-asset"]);
-    assert.equal(result.proxiedRemoteAssetCount, 1);
-    assertExactFont(result.fontFaceCss);
   });
 });
 
@@ -199,9 +230,12 @@ test("HTML and invalid font bytes are never cached or embedded as fonts", async 
     () => new Response(htmlBytes, { headers: { "content-type": "font/otf" } }),
   ]) {
     let count = 0;
-    await withFontDom(async () => { count += 1; return invalid(); }, async root => {
-      await assert.rejects(embedDomExportAssets(root, { strictFontEmbedding: true }), /font MIME|recognizable font bytes/i);
+    await withFontDom(async () => { count += 1; return count <= 3 ? invalid() : fontResponse(); }, async root => {
+      const options = { strictFontEmbedding: true, fontCache: createExportFontCache() };
+      await assert.rejects(embedDomExportAssets(root, options), /font MIME|recognizable font bytes/i);
       assert.equal(count, 3);
+      assertExactFont((await embedDomExportAssets(root, options)).fontFaceCss);
+      assert.equal(count, 4);
     });
   }
 });

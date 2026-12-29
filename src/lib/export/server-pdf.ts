@@ -49,7 +49,9 @@ export async function renderBoardPdf(html: string, signal?: AbortSignal) {
       if (sheets.some((sheet, index) => sheet.dataset.boardPrintPage !== String(index))) throw new Error("Invalid PDF page order.");
       const roots = sheets.length ? sheets : [document.body];
       let wordCount = 0;
-      return roots.map((root, pageIndex) => {
+      const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+      const fontTargets = new Set<Element>();
+      const pages = roots.map((root, pageIndex) => {
         type Rect = { left: number; top: number; right: number; bottom: number };
         const pageBox = root.getBoundingClientRect();
         if (!pageBox.width || !pageBox.height) throw new Error("A PDF page has no visible bounds.");
@@ -91,12 +93,11 @@ export async function renderBoardPdf(html: string, signal?: AbortSignal) {
         };
         const push = (text: string, rect: Rect, parent: Element) => {
           if (!text.trim()) return;
-          parent.setAttribute("data-pdf-font-check", "");
+          fontTargets.add(parent);
           words.push({ text: text.replace(/\s+/gu, " "), x: (rect.left - pageBox.left) * .75, y: (rect.top - pageBox.top) * .75, width: (rect.right - rect.left) * .75, height: (rect.bottom - rect.top) * .75 });
           if (++wordCount > 100_000) throw new Error("The board contains too much text for one PDF export.");
         };
         const range = document.createRange();
-        const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
         while (walker.nextNode()) {
           const node = walker.currentNode;
@@ -138,6 +139,9 @@ export async function renderBoardPdf(html: string, signal?: AbortSignal) {
         }
         return { pageIndex, words };
       });
+      // Finish all layout reads before marking each text parent for inspection.
+      for (const element of fontTargets) element.setAttribute("data-pdf-font-check", "");
+      return pages;
     });
     if (blockedResource) throw new Error("The PDF contains a resource that was not embedded.");
     // Inspect the fonts actually used for glyphs, not merely declared CSS.

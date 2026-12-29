@@ -13,6 +13,13 @@ const URL_FUNCTION_PATTERN = /url\(\s*(?:(['"])(.*?)\1|([^)]*?))\s*\)/gi;
 
 export type ExportAssetKind = "image" | "style" | "font";
 
+type AssetCache = Map<string, Promise<{ dataUrl: string; proxied: boolean }>>;
+
+/** Share validated font data across pages of a single export. */
+export function createExportFontCache(): AssetCache {
+  return new Map();
+}
+
 export interface ExportAssetReport {
   embeddedImageCount: number;
   embeddedStyleAssetCount: number;
@@ -28,6 +35,7 @@ export interface ExportAssetOptions {
   /** Server PDFs cannot use the source computer's installed fallback fonts. */
   portableFonts?: boolean;
   localFontFaces?: EmbeddedLocalFont[];
+  fontCache?: AssetCache;
   baseUrl?: string;
   signal?: AbortSignal;
   fontTimeoutMs?: number;
@@ -51,7 +59,8 @@ interface AssetContext {
   signal?: AbortSignal;
   preserveRemoteReferences: boolean;
   substituteInaccessibleRemoteAssets: boolean;
-  cache: Map<string, Promise<string>>;
+  cache: AssetCache;
+  fontCache?: AssetCache;
   fallbacks: Map<string, string>;
   embeddedByKind: Record<ExportAssetKind, Set<string>>;
   proxiedRemoteAssets: Set<string>;
@@ -547,7 +556,6 @@ async function proxyFetchDataUrl(
 
   const blob = await validatedResponseBlob(response, kind);
   abortIfRequested(context.signal);
-  context.proxiedRemoteAssets.add(url);
   return blobToDataUrl(blob);
 }
 
@@ -581,48 +589,51 @@ async function fetchDataUrl(
 ): Promise<string> {
   abortIfRequested(context.signal);
   const cacheKey = `${kind}\u0000${url}`;
-  const cached = context.cache.get(cacheKey);
-  if (cached) return cached;
+  const cache = kind === "font" && context.fontCache ? context.fontCache : context.cache;
+  let pending = cache.get(cacheKey);
+  if (!pending) {
+    pending = requestAsset(url, kind, context).catch(error => {
+      cache.delete(cacheKey);
+      throw error;
+    });
+    cache.set(cacheKey, pending);
+  }
+  const asset = await pending;
+  abortIfRequested(context.signal);
+  if (asset.proxied) context.proxiedRemoteAssets.add(url);
+  return asset.dataUrl;
+}
 
-  const pending = (async () => {
-    try {
-      return await directFetchDataUrl(url, kind, context);
-    } catch (cause) {
-      abortIfRequested(context.signal);
-      let directCause = cause instanceof ExportError ? cause : assetFetchError(url, kind, cause);
-      if (isAbortFailure(directCause)) throw directCause;
-      const parsed = new URL(url);
-      const retryLocalFont = kind === "font" && ["http:", "https:"].includes(parsed.protocol)
-        && parsed.origin === window.location.origin;
-      if (retryLocalFont) {
-        try {
-          // Bypass a stale failed response once, then use the existing safe
-          // proxy if this browser still cannot fetch the exact public font.
-          return await directFetchDataUrl(url, kind, context, "reload");
-        } catch (retryCause) {
-          abortIfRequested(context.signal);
-          directCause = retryCause instanceof ExportError ? retryCause : assetFetchError(url, kind, retryCause);
-          if (isAbortFailure(directCause)) throw directCause;
-        }
-      }
-      if (!retryLocalFont && !isRemoteUrl(url)) throw directCause;
-
+async function requestAsset(url: string, kind: ExportAssetKind, context: AssetContext) {
+  try {
+    return { dataUrl: await directFetchDataUrl(url, kind, context), proxied: false };
+  } catch (cause) {
+    abortIfRequested(context.signal);
+    let directCause = cause instanceof ExportError ? cause : assetFetchError(url, kind, cause);
+    if (isAbortFailure(directCause)) throw directCause;
+    const parsed = new URL(url);
+    const retryLocalFont = kind === "font" && ["http:", "https:"].includes(parsed.protocol)
+      && parsed.origin === window.location.origin;
+    if (retryLocalFont) {
       try {
-        return await proxyFetchDataUrl(url, kind, context);
-      } catch (proxyCause) {
+        // Bypass a stale failed response once, then use the existing safe
+        // proxy if this browser still cannot fetch the exact public font.
+        return { dataUrl: await directFetchDataUrl(url, kind, context, "reload"), proxied: false };
+      } catch (retryCause) {
         abortIfRequested(context.signal);
-        if (isAbortFailure(proxyCause)) throw assetFetchError(url, kind, proxyCause);
-        throw combinedAssetFetchError(url, kind, directCause, proxyCause);
+        directCause = retryCause instanceof ExportError ? retryCause : assetFetchError(url, kind, retryCause);
+        if (isAbortFailure(directCause)) throw directCause;
       }
     }
-  })();
+    if (!retryLocalFont && !isRemoteUrl(url)) throw directCause;
 
-  context.cache.set(cacheKey, pending);
-  try {
-    return await pending;
-  } catch (error) {
-    context.cache.delete(cacheKey);
-    throw error;
+    try {
+      return { dataUrl: await proxyFetchDataUrl(url, kind, context), proxied: true };
+    } catch (proxyCause) {
+      abortIfRequested(context.signal);
+      if (isAbortFailure(proxyCause)) throw assetFetchError(url, kind, proxyCause);
+      throw combinedAssetFetchError(url, kind, directCause, proxyCause);
+    }
   }
 }
 
@@ -1038,6 +1049,7 @@ export async function embedDomExportAssets(
     preserveRemoteReferences: options.preserveRemoteReferences ?? false,
     substituteInaccessibleRemoteAssets: options.substituteInaccessibleRemoteAssets ?? false,
     cache: new Map(),
+    fontCache: options.fontCache,
     fallbacks: new Map(),
     embeddedByKind: {
       image: new Set(),

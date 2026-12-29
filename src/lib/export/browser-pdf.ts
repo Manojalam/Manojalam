@@ -1,10 +1,10 @@
 import { prepareReactFlowDomSvg, DOM_EXPORT_EDITOR_UI_SELECTORS, type PrepareDomExportSvgOptions } from "./dom-renderer";
 import { resolvePdfPageSize, resolvePrintPdfPagePlacement, type PdfPageOrientation, type PdfPaperSize } from "./pdf";
-import { documentFontFaces } from "./resources";
+import { createExportFontCache, documentFontFaces } from "./resources";
 import { customExportFilename } from "./filename";
 import { firstFontFamily } from "./portable-fonts";
 import { readLocalPdfFonts, type LocalFontData } from "./local-fonts";
-import { renderNativePdfPages, requestNativePdfHtml } from "./pdf-page-requests";
+import { NativePdfPageCache, renderNativePdfPages, requestNativePdfHtml } from "./pdf-page-requests";
 import type { PdfObjectLayoutOptions } from "./pdf-object-layout";
 import type { ExportBounds } from "./types";
 
@@ -25,6 +25,18 @@ export interface DownloadBoardPdfOptions extends PrepareDomExportSvgOptions {
 }
 
 export interface BrowserPdfPageSource { source: string; width: number; height: number }
+
+// Drop all rendered sheets with the board. Hash the actual printable snapshot,
+// including embedded assets, so editing a cell, link, style or font invalidates
+// that object. Page order, layout and trim margins are applied after printing.
+const boardCaches = new WeakMap<HTMLElement, NativePdfPageCache>();
+async function printKey(page: BrowserPdfPageSource, options: DownloadBoardPdfOptions) {
+  if (!globalThis.crypto?.subtle) return undefined;
+  const geometry = JSON.stringify([page.width, page.height, options.pdfPaperSize, options.pdfOrientation]);
+  const data = await new Blob([geometry, page.source]).arrayBuffer();
+  const hash = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+}
 
 function printableContent(doc: Document, source: string) {
   const parsed = new DOMParser().parseFromString(source, "image/svg+xml");
@@ -98,7 +110,8 @@ export function createBrowserPdfPagesDocument(
     @page { margin: 0; }
     html, body { margin: 0; padding: 0; }
     *, *::before, *::after { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-    .board-print-page { position: relative; overflow: hidden; break-inside: avoid; break-after: page; }
+    /* Keep Chromium from paginating tall table rows at their unscaled height. */
+    .board-print-page { position: relative; contain: strict; overflow: hidden; break-inside: avoid; break-after: page; }
     .board-print-page:last-child { break-after: auto; }
     .board-print-page-content { position: absolute; transform-origin: 0 0; }
     ${placements.map((page, index) => `@page boardPage${index} { size: ${page.pageWidth}pt ${page.pageHeight}pt; margin: 0; }`).join("\n")}
@@ -124,7 +137,7 @@ export function createBrowserPdfPagesDocument(
       if (id) { const next = `pdf-page-${index}-${id}`; ids.set(id, next); element.id = next; }
     });
     const rewritePaintReferences = (value: string) => value.replace(/url\(\s*(["']?)#([^)'"\s]+)\1\s*\)/g, (original, quote: string, id: string) => ids.has(id) ? `url(${quote}#${ids.get(id)}${quote})` : original);
-    content.querySelectorAll("*").forEach(element => {
+    content.querySelectorAll(ids.size ? "*" : "style").forEach(element => {
       for (const attribute of Array.from(element.attributes)) {
         const value = rewritePaintReferences(attribute.value);
         if (value !== attribute.value) element.setAttribute(attribute.name, value);
@@ -232,9 +245,12 @@ export async function downloadBoardPdf(options: DownloadBoardPdfOptions) {
   const fontWindow = window as Window & { queryLocalFonts?: () => Promise<LocalFontData[]> };
   const localFontFaces = await readLocalPdfFonts(needed, fontWindow.queryLocalFonts?.bind(window));
   await waitForBrowserPdfResources(document, options.signal, options.viewport);
+  const fontCache = createExportFontCache();
   const preparePage = async (target: { bounds: ExportBounds; nodeIds?: readonly string[]; edgeIds?: readonly string[] }) => {
     options.signal?.throwIfAborted();
-    const prepared = await prepareReactFlowDomSvg({ ...options, ...target, localFontFaces, preserveNativeEffects: true, portableFonts: true, strictFontEmbedding: true });
+    // Only the final HTML and PDF use the title. The outer SVG is discarded.
+    const prepared = await prepareReactFlowDomSvg({ ...options, ...target, title: undefined,
+      localFontFaces, fontCache, preserveNativeEffects: true, portableFonts: true, strictFontEmbedding: true });
     if (target.nodeIds?.some(id => !prepared.includedNodeIds.includes(id))) throw new Error("Some board objects are still rendering. Retry in a moment.");
     if (prepared.assets.warnings.length) throw new Error("Some board fonts or images could not be prepared. Retry or use the image PDF fallback.");
     return prepared;
@@ -242,13 +258,19 @@ export async function downloadBoardPdf(options: DownloadBoardPdfOptions) {
   let bytes: Uint8Array;
   if (pages) {
     const sourceSizes: { width: number; height: number }[] = [];
-    bytes = await renderNativePdfPages({
+    const cache = boardCaches.get(options.viewport) ?? new NativePdfPageCache();
+    boardCaches.set(options.viewport, cache);
+    bytes = await renderNativePdfPages<BrowserPdfPageSource>({
       pageCount: pages.length, title: options.title, signal: options.signal, onProgress: options.onProgress,
+      cache, cacheKey: page => printKey(page, options),
+      sourceLength: page => page.source.length,
+      placement: page => resolvePrintPdfPagePlacement(page.width, page.height, options.pdfPaperSize, options.pdfOrientation, 24),
       preparePage: async index => {
-        const prepared = await preparePage(pages[index]);
-        sourceSizes.push({ width: prepared.width, height: prepared.height });
-        return createBrowserPdfPagesDocument([prepared], options.title, options.pdfPaperSize, options.pdfOrientation).html;
+        const { source, width, height } = await preparePage(pages[index]);
+        sourceSizes[index] = { width, height };
+        return { source, width, height };
       },
+      createDocument: group => createBrowserPdfPagesDocument(group, options.title, options.pdfPaperSize, options.pdfOrientation).html,
     });
     if (options.pdfLayout) {
       const { arrangeBoardPdfObjects } = await import("./pdf-object-composition");

@@ -465,7 +465,7 @@ export function locateReactFlowViewport(container: HTMLElement): HTMLElement {
   });
 }
 
-function inlineComputedStyle(source: Element, target: Element): void {
+function inlineComputedStyle(source: Element, target: Element, inheritVariables = false): void {
   if (
     !(source instanceof HTMLElement || source instanceof SVGElement)
     || !(target instanceof HTMLElement || target instanceof SVGElement)
@@ -479,11 +479,15 @@ function inlineComputedStyle(source: Element, target: Element): void {
   // Custom properties are needed by nested SVG/HTML content and exported
   // next/font declarations. Browsers enumerate inherited custom properties in
   // computed style, while the second loop covers authored inline variables.
+  // In a print document the clone already inherits from its copied parent.
+  // Keep the full set on the root and any changes or inline overrides below it.
+  const inherited = inheritVariables && target.parentElement && source.parentElement
+    ? window.getComputedStyle(source.parentElement) : undefined;
   for (let index = 0; index < computed.length; index += 1) {
     const property = computed.item(index);
     if (!property.startsWith("--")) continue;
     const value = computed.getPropertyValue(property);
-    if (value) target.style.setProperty(property, value);
+    if (value && value !== inherited?.getPropertyValue(property)) target.style.setProperty(property, value);
   }
   for (let index = 0; index < source.style.length; index += 1) {
     const property = source.style.item(index);
@@ -1288,7 +1292,7 @@ export function cloneReactFlowViewport(
     for (const [source, target] of pairs) {
       if (!retainedTargets.has(target)) continue;
       abortIfRequested(options.signal);
-      inlineComputedStyle(source, target);
+      inlineComputedStyle(source, target, options.preserveNativeEffects);
       copyLiveElementState(source, target);
       if (source instanceof HTMLCanvasElement && target instanceof HTMLCanvasElement) {
         convertCanvas(source, target);
